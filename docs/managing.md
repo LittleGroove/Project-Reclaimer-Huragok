@@ -113,19 +113,25 @@ whole list; for a typed value, `-` puts the default back
 (or takes out a line whose absence means something, such as `mcc_folder`), `none`
 empties a list, and Enter leaves it as it was.
 
-`settings.toml` is read as Huragok starts, so what you change here takes effect at its next
-start, and the servers keep running through that. The dashboard says so in red until then:
-`settings.toml has changed since Huragok started: it takes effect when Huragok starts again
-(the servers keep running)`. `commands.toml`, the word lists, the interval messages and
-`discord.toml` apply within seconds.
+**A change applies as soon as it's saved**, here or in the file itself: Huragok reads
+`settings.toml` again within half a minute of it changing (at once when this window wrote it).
+A part whose section changed takes its new settings where it stands, and one switched on or off
+starts or stops. A few settings wait for Huragok's next start, because they decide what it
+starts with: `backend`, `servers`, the folders (`servers_folder`, `server_folder`,
+`dedicated_config`), `database`, `log_file`, how the servers are run (`[process]`, `[docker]`,
+`[command]`) and the relay. The dashboard says in red which ones are waiting:
+`settings.toml: backend changes when Huragok starts again (the servers keep running);
+everything else applied as it was saved`. A `settings.toml` that can't be read is said in red
+too, and Huragok keeps the settings it had until it's put right. `commands.toml`, the word
+lists, the interval messages and `discord.toml` apply within seconds, as before.
 
 **A change that would stop Huragok starting is never written.** It's made on a copy of
 the file first, and the copy is read the way Huragok reads `settings.toml` as it
 starts, every part's own check included (`check` does the same): `Not changed
 ([server_updates] repository = not a repository): server_updates.repository: 'not a
 repository' should look like owner/name`. A problem the file had already doesn't
-stop another change. Edits to `settings.toml` apply when Huragok starts again: close
-the window (Q; the servers keep running) and start it again. A server's own Huragok
+stop another change. A change applies as soon as it's written (the few that wait for
+Huragok's next start say so). A server's own Huragok
 settings (autostart, its daily restart, priority, Vergil on it, whether it's restarted
 for mod updates) are on that server's page instead (**H**), where they're in force at
 once.
@@ -628,8 +634,9 @@ The Discord bot's typed console sends its lines through these same checks, at th
 Discord role gives: [discord.md](discord.md).
 
 Adding or removing a moderator is adding or deleting their block in
-`settings.toml`, which is read as Huragok starts: close it (**Q**) and start it
-again. The servers keep running meanwhile; no server restarts.
+`settings.toml`. The relay is one of the few things that wait for Huragok's next
+start: close it (**Q**) and start it again. The servers keep running meanwhile; no
+server restarts.
 
 It isn't encrypted (neither is the server's console): keep `address =
 "127.0.0.1"` and give moderators an SSH tunnel (`ssh -L 50176:127.0.0.1:50176
@@ -648,6 +655,71 @@ Huragok's ranks, channels, features, messages, tickets, the typed console, repor
 Contact staff, a check and a test post. `/huragok setup` in Discord does the same with Discord's
 own pickers, and both write `discord.toml`, which Huragok reads again within seconds of it changing.
 It's off until you set it up. [discord.md](discord.md) goes from nothing to a bot that answers.
+
+## Moving to another computer: export and import
+Your players and your Discord setup can go from one Huragok to another, the new one on any system. Everything
+else is the new install's own, so you set it up fresh.
+
+**In the window: D → E (Import and export).**
+1. **Import:** asks where the zip is (its path, or the folder it's in), shows what it would add (writing nothing),
+   then asks yes or no. Huragok starts again to take it in, before anything opens the database. The servers keep
+   running.
+2. **What gets exported:** every part, plus the bot's token and retiring this install afterwards, each on or off
+   like any other setting. Each is off until you pick it.
+3. **Export:** what's picked, asked once more, then written beside settings.toml. Every pick goes off again
+   afterwards, so the next export is picked afresh.
+4. **Stats keys:** shown once an import kept some. Puts them into the server folders of the same name.
+
+The picks are `settings.toml`'s `[export]`. `start.cmd export --use-settings` exports what's picked there. Server folders aren't part of it: set the servers up again
+on the new computer, with the same names, because their cases, stats and boards go by name.
+
+```text
+start.cmd export                                 on the old computer: asks which parts, then writes the zip
+./start.sh import huragok-export-<date>.zip --check   on the new one: what it would add, writing nothing
+./start.sh import huragok-export-<date>.zip           ...and adds it
+```
+
+**What can go in** (all of it unless you pick; `--only database,discord` picks on the command line):
+
+| Part | What |
+|---|---|
+| `database` | Players and every name they used, notes, cases, strikes, mutes, kicks with a time, `!novote`, probation, requests, chat (`!said`), every ban and the admins Huragok made, stats, leaderboards and seasons, and Discord's records (`/link`s, tickets, appeals, the boards' messages) |
+| `ranks` | Faculty, moderators and members from commands.toml |
+| `discord` | discord.toml as it is: the bot, which roles are which rank, channels, and every feature and whether it's on. The bot's token is in it unless you say no (or `--without-token`) |
+| `words` | Vergil's word list and banned names |
+| `stats-keys` | Each server's stats key, its identity with the stats service |
+| `ban-lists` | Each server's own ban list, for reference: VPN allowances and admins added at a server's console |
+
+**Import adds; it doesn't replace.**
+- What the new install already has stays: its own players, games and stats are kept, and the old ones go beside
+  them.
+- A player in both is one player, with the stats from both.
+- The old install's case, ticket and game numbers stay as they were, so the numbers on Discord's cards still match.
+  A row of the new install's own on one of those numbers is renumbered.
+- A rank held in both keeps the higher one.
+- Bans and the admins Huragok made go onto each server's own list by themselves once the server runs.
+- The Discord setup is the exported one. Exported without its token, the new install keeps its own.
+- The word list is the exported one when the new install still has the template. Otherwise the new install's own
+  stays, and the exported one is kept in `records/imported/`.
+- Banned names are added to the new install's.
+- A stats key goes into the server folder of the same name, if that folder has no key of its own yet. Set up later,
+  `import --place-keys` puts it in.
+- A copy of everything import changes is kept first, in `records/before-import-<time>/`.
+- `logs/import.log` and `logs/export.log` say what happened, and `report` includes them.
+
+**What import leaves behind:** timed toggles and the keys toggles wrote (they belong to the old servers' settings
+files), and which report files the old computer had read.
+
+**One import of an install's database.** A second one would count the same head-to-heads twice, so it's refused.
+Export at the switch, or use `--check` to look first. Import also refuses an export from a newer Huragok: update
+this one first.
+
+**Keep the zip private.** It holds the bot's token (unless left out), webhook links, players' IP addresses and
+chat. Move it by USB or a private message.
+
+**Only one computer runs the bot.** Two Huragoks with the same token run the same bot twice. Stop the old one, or
+export with `--final`: that also turns the old install's bot off and start-at-boot off, and Huragok won't start in
+that folder until `export --undo-final`.
 
 ## What a server plays next
 The dashboard's GAME column shows the game under way and, when one is set, the

@@ -486,6 +486,11 @@ HELP_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("check", "check the settings, servers and commands without starting anything"),
         ("report", "one zip of the logs, what check says and this computer's facts, to send to whoever is helping "
                    "(passwords, tokens and keys taken out)"),
+        ("export [--only PARTS] [--without-token] [--final]", "this install's players and Discord in one zip for "
+                                                              "another Huragok: the database, ranks, the Discord "
+                                                              "setup, word lists, stats keys, ban lists"),
+        ("import <zip> [--check]", "add an export to this install: what's here stays, ranks and bans apply again "
+                                   "(--check: a look only)"),
         ("new <name> [--all | --one-server --free-ports --console]", "a new server folder in SERVERS/: the program's "
                                                                      "own dedicated init and nothing more, then its "
                                                                      "quick actions, each shown before it's written"),
@@ -579,8 +584,10 @@ def build_parser() -> argparse.ArgumentParser:
     checking.set_defaults(func=check.cmd_check)
 
     from .report import add_parser as add_report
+    from .transfer import add_parsers as add_transfer
 
     add_report(commands)
+    add_transfer(commands)
 
     stop = commands.add_parser("stop", help="Stop servers (all of them and Huragok when none is named)")
     stop.add_argument("servers", nargs="*", help="server names; none: every server, then Huragok")

@@ -36,10 +36,13 @@ ALREADY_RUNNING = 4  # start: Huragok already runs from this folder
 NOT_RUNNING = 5  # status: Huragok isn't running from this folder
 
 
+MOVED = 6  # start: `export --final` retired this folder (records/moved.json): another computer runs it now
+
+
 RELAUNCH = 10  # exit code of the supervisor itself: a new version is installed, run it
 
 
-DELIBERATE = (0, SET_UP, ALREADY_RUNNING)  # ends the start loop takes as they are
+DELIBERATE = (0, SET_UP, ALREADY_RUNNING, MOVED)  # ends the start loop takes as they are
 
 
 def load_settings(path: str) -> Settings:

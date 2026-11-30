@@ -26,7 +26,16 @@ from .priority import PRIORITIES
 from .priority import DEFAULT as DEFAULT_PRIORITY
 from .tomledit import read_toml, remove_table_key, remove_top_key, set_table_key, set_top_key
 
-APPLIES = "when Huragok starts again (the servers keep running meanwhile)"
+APPLIES = "as soon as it's saved (a few wait for Huragok's next start: the backend, which servers, the folders, the relay)"
+# What a running Huragok can't take as the file changes: settings.RESTART_ONLY as the host's settings name them
+WAIT_FOR_START_GROUPS = ("files", "relay")
+WAIT_FOR_START_KEYS = {("", "backend"), ("", "servers"), ("", "server_folder"), ("", "servers_folder"),
+                       ("", "dedicated_config"), ("", "database"), ("", "log_file")}
+
+
+def waits_for_start(setting: "HostSetting") -> bool:
+    """A change Huragok takes at its next start, not as the file is saved (settings.RESTART_ONLY)."""
+    return setting.group in WAIT_FOR_START_GROUPS or (setting.section, setting.key) in WAIT_FOR_START_KEYS or         setting.section in ("process", "docker", "command")
 WATCHDOG_ACTIONS = ("watch", "act", "actnow")
 BACKENDS = ("process", "docker", "command", "attach")
 SHARE = ("game", "content")
@@ -562,6 +571,6 @@ def remove_relay_user(path: Path, name: str) -> None:
     apply(path, lambda copy: remove_array_block(copy, ("relay", "user"), name), f"moderator {name} taken out")
 
 
-__all__ = ["APPLIES", "GROUPS", "GROUP_TITLES", "SETTINGS", "HostSetting", "HostSettingsError", "RelayUser",
+__all__ = ["APPLIES", "waits_for_start", "GROUPS", "GROUP_TITLES", "SETTINGS", "HostSetting", "HostSettingsError", "RelayUser",
            "add_relay_user", "apply", "backend_of", "catalogue", "change_relay_user", "check_relay_user", "current",
            "find", "hint", "parse", "problems", "relay_users", "remove_relay_user", "show", "summary", "write"]

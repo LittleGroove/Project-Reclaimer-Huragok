@@ -481,8 +481,8 @@ logs what it would do, but doesn't kick, mute, ban or tell anyone. A strike the 
 give acts all the same (see [Vergil on each server](#vergil-on-each-server)). A `settings.toml` without that line (or
 without an `[automod]` section at all) runs automod live, so keep the line until
 you mean it. Watch its lines for a while (in the window they're tagged `VRGL`; in
-`logs/huragok.log` they start `part.automod:`), then set `dry_run = false` and start
-Huragok again (`settings.toml` is read as it starts), or switch one server at a
+`logs/huragok.log` they start `part.automod:`), then set `dry_run = false` (it applies
+as soon as it's saved), or switch one server at a
 time on its page in D (applied at once, see [Vergil on each server](#vergil-on-each-server)).
 Dry-run strikes and mutes are kept apart: going live starts everyone from zero. `!strike <player> name`,
 `!banname`, `!banword` and `!unbanword` still change their file in dry run (the

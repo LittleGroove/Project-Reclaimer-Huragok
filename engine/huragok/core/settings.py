@@ -24,7 +24,7 @@ import difflib
 import os
 import re
 import string
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +51,7 @@ def launcher(default: str = "start.cmd" if os.name == "nt" else "./start.sh") ->
 BACKENDS = ("attach", "process", "docker", "command")
 BACKEND_ALIASES = {"windows": "process"}  # 0.1 called the process backend `windows`
 CORE_TABLES = {"rcon", "keepalive", "updates", "restarts", "process", "windows", "docker", "command", "server",
-               "setup", "relay", "server_updates", "workshop_updates"}
+               "setup", "relay", "server_updates", "workshop_updates", "export"}
 PROGRAM_CHECK_MINUTES = 15.0  # how often Huragok looks for a Project Reclaimer release (0.7.0, answer 27)
 PROGRAM_CHECK_MIN_MINUTES = 5.0  # GitHub answers 60 looks an hour without signing in, Huragok's own updates' too
 RELAY_ROLES = ("moderator", "admin", "faculty")
@@ -70,6 +70,7 @@ KNOWN_KEYS: dict[str, set[str]] = {
     "keepalive": {"hang_seconds", "check_seconds", "act"},
     "rcon": {"use_host_key", "command_timeout"},
     "updates": {"check", "check_hours", "auto_update", "install_on_server_restart", "beta", "repository"},
+    "export": {"database", "ranks", "discord", "token", "words", "stats_keys", "ban_lists", "final"},  # EXPORT_KEYS
     "server_updates": {"check", "check_minutes", "check_hours", "install", "repository", "follow", "fallback"},
     # restart (0.7.0); 0.6's install, check_minutes, adopt and layouts are still accepted and do nothing (load() reads
     # install = "off" as restart = false until the update step, updates/hostfiles.py, takes the lines out)
@@ -158,6 +159,29 @@ class UpdateSettings:
     auto_update: bool = False  # true: a new version installs itself once found; false: the host says when (U)
     beta: bool = False  # true: beta releases (GitHub pre-releases) too; false: full releases only
     repository: str = "LittleGroove/Project-Reclaimer-Huragok"
+
+
+@dataclass
+class ExportSettings:
+    """[export]: what D -> Import and export puts in the next export (commandline/transfer.py's parts), each off until
+    picked, and all off again once an export is written: the next one is picked afresh."""
+
+    database: bool = False
+    ranks: bool = False
+    discord: bool = False
+    token: bool = False  # the Discord bot's token, with discord
+    words: bool = False
+    stats_keys: bool = False
+    ban_lists: bool = False
+    final: bool = False  # retire this folder once it's written (export --final)
+
+    def parts(self) -> list[str]:
+        picked = {"database": self.database, "ranks": self.ranks, "discord": self.discord, "words": self.words,
+                  "stats-keys": self.stats_keys, "ban-lists": self.ban_lists}
+        return [part for part, on in picked.items() if on]
+
+
+EXPORT_KEYS = ("database", "ranks", "discord", "token", "words", "stats_keys", "ban_lists", "final")
 
 
 RENAMED_REPOSITORIES = {  # a settings.toml written before the rename names the old address
@@ -289,6 +313,7 @@ class Settings:
     command_timeout: float = 10.0
     keepalive: KeepaliveSettings = field(default_factory=KeepaliveSettings)
     updates: UpdateSettings = field(default_factory=UpdateSettings)
+    export: ExportSettings = field(default_factory=ExportSettings)
     restarts: RestartSettings = field(default_factory=RestartSettings)
     setup: SetupSettings = field(default_factory=SetupSettings)
     relay: RelaySettings = field(default_factory=RelaySettings)
@@ -375,6 +400,98 @@ class Settings:
         return ServerSettings(self, server)
 
 
+# settings.toml read again while Huragok runs ---------------------------------------------------------------------
+
+# Read again, these change only what Huragok starts with: which folders it looks after, how it runs them, where its
+# database and log are, and the relay's ports (bound once). They wait for the next start, said as waiting.
+RESTART_ONLY = ("servers_folder", "single_folder", "config_name", "backend", "backend_options", "only", "database",
+                "log_file", "relay")
+# What Huragok keeps up itself as it runs: never taken from the file read again (the servers it found since, and its
+# own path).
+KEPT_RUNNING = ("path", "servers", "problems")
+# What each field is called in settings.toml, for what's said about it.
+FIELD_NAMES = {"single_folder": "server_folder", "config_name": "dedicated_config", "backend_options": "[process]",
+               "only": "servers", "use_host_key": "[rcon] use_host_key", "command_timeout": "[rcon] command_timeout",
+               "server_overrides": "[[server]]"}
+
+
+@dataclass
+class Reloaded:
+    applied: list[str] = field(default_factory=list)  # settings.toml's names of what applies now
+    waiting: list[str] = field(default_factory=list)  # ...of what waits for the next start
+    parts: list[str] = field(default_factory=list)  # parts whose section changed: started again with it
+
+
+# settings.toml's own lines above every [section], by their names there
+TOP_LEVEL = {"servers_folder", "backend", "database", "log_file", "name", "dry_run", "follow_renames"}
+
+
+def _named(name: str) -> str:
+    """A field as the host reads it in settings.toml: a line (backend), a [section], or [[server]]."""
+    if name in FIELD_NAMES:
+        return FIELD_NAMES[name]
+    if name == "permissions":
+        return "commands.toml"
+    return name if name in TOP_LEVEL else f"[{name}]"
+
+
+def _into(old: Any, new: Any) -> None:
+    """`new`'s values into `old`, the same object: whatever holds `old` (the update service holds [updates]) sees them."""
+    for each in fields(old):
+        value = getattr(new, each.name)
+        current = getattr(old, each.name)
+        if is_dataclass(current) and not getattr(type(current), "__dataclass_params__").frozen and                 type(current) is type(value):
+            _into(current, value)
+        elif isinstance(current, dict) and isinstance(value, dict):
+            current.clear()
+            current.update(value)
+        elif isinstance(current, list) and isinstance(value, list):
+            current[:] = value
+        else:
+            setattr(old, each.name, value)
+
+
+def reload_into(current: Settings, new: Settings) -> Reloaded:
+    """settings.toml as read again (`new`) applied to the running Huragok's settings (`current`), in place. What can
+    change while it runs does; what can't (RESTART_ONLY) keeps its value and is said as waiting. A part whose section
+    changed, or every part when dry_run did, is named: the caller starts it again with its new settings."""
+    reloaded = Reloaded()
+    for each in fields(Settings):
+        name = each.name
+        if name in KEPT_RUNNING:
+            continue
+        old, value = getattr(current, name), getattr(new, name)
+        if old == value:
+            continue
+        if name in RESTART_ONLY:
+            reloaded.waiting.append(_named(name))
+            continue
+        if name == "parts":
+            for part in sorted(set(old) | set(value)):
+                if old.get(part) != value.get(part):
+                    reloaded.parts.append(part)
+                    if part in value and part in old:
+                        _into(old[part], value[part])
+                    elif part in value:
+                        old[part] = value[part]
+            reloaded.applied += [f"[{part}]" for part in reloaded.parts]
+            continue
+        if name == "dry_run":
+            reloaded.parts = sorted(set(reloaded.parts) | set(current.parts))
+        if is_dataclass(old) and type(old) is type(value) and not getattr(type(old), "__dataclass_params__").frozen:
+            _into(old, value)
+        elif isinstance(old, dict) and isinstance(value, dict):
+            old.clear()
+            old.update(value)
+        elif isinstance(old, list) and isinstance(value, list):
+            old[:] = value
+        else:
+            setattr(current, name, value)
+        if name not in ("retired", "notes", "unlisted"):  # what `check` says of the file: kept up, not news
+            reloaded.applied.append(_named(name))
+    return reloaded
+
+
 def load(path: str | os.PathLike[str]) -> Settings:
     path = Path(path).resolve()
     top = Table(_read_toml(path, ": start Huragok once to make it"))
@@ -416,6 +533,7 @@ def load(path: str | os.PathLike[str]) -> Settings:
     rcon = top.table("rcon")
     keep = top.table("keepalive")
     updates = top.table("updates")
+    exporting = top.table("export")
     restarts = top.table("restarts")
     setup = top.table("setup")  # share, packages_folder, auto_update and download_game_files: RETIRED, never read
     relay = top.table("relay")
@@ -514,6 +632,7 @@ def load(path: str | os.PathLike[str]) -> Settings:
             beta=updates.get("beta", bool, False),
             repository=repository,
         ),
+        export=ExportSettings(**{key: exporting.get(key, bool, False) for key in EXPORT_KEYS}),
         restarts=RestartSettings(
             warn_seconds=restarts.numbers("warn_seconds", [300, 180, 60, 30]),
             after_game_seconds=seconds(restarts, "after_game_seconds", 15.0),

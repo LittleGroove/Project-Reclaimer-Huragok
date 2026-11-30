@@ -28,7 +28,8 @@ from .shell import console as out
 
 LOG_TAIL = 20_000_000  # bytes kept of each log: its end, where the trouble is
 LOG_FILES = ("*.log", "*.log.[0-9]", "*.txt", "*.json")  # logs/ itself: huragok.log and its old ones, consoles, faulted-*
-RECORDS = ("running-servers.json", "last-update.json", "live.json", "program-releases.json", "files.json")
+RECORDS = ("running-servers.json", "last-update.json", "live.json", "program-releases.json", "files.json", "imports.json",
+           "moved.json")
 TAKEN_OUT = '"(taken out)"'
 # key = value where the key names a secret: whole lines and inline tables alike
 SECRET = re.compile(r"""(?im)(^|[{,\s])((?:[\w.-]*?)(?:password|passwd|token|secret|webhook|key)[\w.-]*\s*=\s*)"""

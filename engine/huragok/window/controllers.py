@@ -74,6 +74,7 @@ class Controller(Protocol):
     async def verb(self, verb: str, server: str = "all", **options: Any) -> list[tuple[str, Result]]: ...
     def request_quit(self) -> None: ...
     def refresh_settings(self) -> Any: ...  # the Settings, with the server folders as they are now
+    def settings_saved(self) -> None: ...  # settings.toml was just written: read it again now
     def discover(self) -> None: ...  # look for server folders now (a new one was just made)
     def watch(self, server: str, listener: Callable[[Any], None]) -> Callable[[], None]: ...  # a server's events
     def card(self, server: str) -> list[tuple[str, list[tuple[str, str, str | None]]]]: ...  # V: its status card
@@ -92,6 +93,12 @@ class LocalController:
 
     def refresh_settings(self) -> Any:
         return self.supervisor.settings  # kept current by the supervisor's own discovery
+
+    def settings_saved(self) -> None:
+        """settings.toml was just written here: the running Huragok reads it again now, not at its next look."""
+        from ..core.background import background
+
+        background(self.supervisor.reload_settings(force=True), "reading settings.toml again", log)
 
     def discover(self) -> None:
         self.supervisor.superintendent.discover()
@@ -192,6 +199,9 @@ class RemoteController:
         self.is_running = is_running
         self._live: dict[str, Any] = {}
         self._live_read = 0.0
+
+    def settings_saved(self) -> None:
+        """The running Huragok reads settings.toml again by itself within half a minute."""
 
     def refresh_settings(self) -> Any:
         from ..core.tables import ConfigError

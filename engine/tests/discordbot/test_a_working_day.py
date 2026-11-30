@@ -337,8 +337,24 @@ def test_the_settings_file_changing_is_said(tmp_path: Path, run: Any, fake: Fake
         async with fleet(tmp_path, up=(FIRST,)) as (huragok, _):
             await up(huragok)
             assert not huragok._settings_waiting()
+            # Since 0.7.0 settings.toml applies as it's saved: touched but unchanged, nothing applies or waits...
             later = time.time() + 60
             os.utime(huragok.settings.path, (later, later))
-            assert "takes effect when Huragok starts again" in huragok._settings_waiting()[0]
+            reloaded = await huragok.reload_settings()
+            assert reloaded is not None and not reloaded.applied and not reloaded.waiting
+            assert not huragok._settings_waiting()
+            # ...and what only a start takes (the backend) is said as waiting, the rest applied
+            from huragok.core.tomledit import set_table_key, set_top_key
+
+            backend = "attach" if huragok.settings.backend != "attach" else "process"
+            set_top_key(huragok.settings.path, "backend", backend)
+            set_table_key(huragok.settings.path, "updates", "beta", True)
+            later += 60
+            os.utime(huragok.settings.path, (later, later))
+            reloaded = await huragok.reload_settings()
+            assert reloaded is not None and "[updates]" in reloaded.applied and "backend" in reloaded.waiting
+            assert huragok.settings.updates.beta is True and huragok.settings.backend != backend
+            assert "backend" in huragok._settings_waiting()[0] and "when Huragok starts again" in \
+                huragok._settings_waiting()[0]
 
     run(scenario())

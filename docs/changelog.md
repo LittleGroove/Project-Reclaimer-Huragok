@@ -98,6 +98,39 @@
 - **A crash Python can't catch** (inside a library written in C) leaves where every thread was in logs/crash.log, on macOS and Linux (on Windows it would also write exceptions a library catches itself).
 - **What a Mac couldn't do is in the log:** caffeinate missing or refused (with how to keep the Mac awake instead), `launchctl enable` refused when W is turned on, and start.sh's own lines when launchd starts it (no Python, packages that won't install), which went nowhere: logs/start.log.
 
+**Huragok's own settings apply as they're saved.** Until now, settings.toml was read only as Huragok started, so a change made in D (or in the file) did nothing until Huragok was closed and opened again. On the first Mac, turning on betas and pressing U still said beta.4 was the newest.
+- **settings.toml is read again** within half a minute of changing, and at once when the window wrote it.
+- **What changed applies where it stands:** the update service's settings, restarts, the watchdog's and Vergil's settings, `[[server]]` blocks, and the rest.
+- **A part switched on starts, and one switched off stops.**
+- **A value a part can't use** leaves it on what it had, and says why.
+- **A few settings wait for the next start, said in red:** the backend, which servers, the folders, the database and log, how the servers are run, and the relay. They decide what Huragok starts with.
+- **A file that can't be read** keeps the settings Huragok had, said in red.
+
+**Export and import: your players and Discord onto another Huragok** (plans/export-import.md; docs/managing.md, "Moving to another computer"):
+- **`start.cmd export`** writes one zip. You pick its parts:
+  - **the database:** players, cases, strikes, mutes, bans and admins, stats, leaderboards, seasons, and Discord's records;
+  - **ranks:** faculty, moderators, members;
+  - **the Discord setup:** discord.toml, with which features are on, and with or without the bot's token;
+  - **Vergil's word lists;**
+  - **each server's stats key;**
+  - **each server's ban list,** for reference.
+- **`./start.sh import <zip>`** adds what the zip holds to any install, on any system. What's there stays:
+  - A player in both is one player with the stats from both.
+  - Case, ticket and game numbers stay as Discord's cards quote them.
+  - A rank in both keeps the higher one.
+  - Bans go onto every server's list by themselves.
+  - The old servers' own settings state is left behind.
+  - `--check` shows what it would add, writing nothing.
+  - A copy of what it changes is kept first.
+- **Every other setting starts fresh.** The server folders are set up again with the same names.
+- **In the window: D → E, Import and export.**
+  - **Import** asks where the zip is, shows what it would add, asks yes or no, then starts Huragok again to take it in. The servers keep running.
+  - **What gets exported** lists every part, the bot's token and retiring this install, each on or off like any other setting, all off until picked.
+  - **Export** asks once more, writes the zip, and turns every pick off again.
+  - **Stats keys** puts kept keys in place.
+  - The picks are settings.toml's `[export]`. `export --use-settings` exports them from the command line.
+- **`export --final`** also retires the old folder: its bot off, start-at-boot off, and Huragok won't start there until `--undo-final`. Two Huragoks never run one bot.
+
 **What the first real Mac found** (the host's logs, 29 November 2026: 0.7.0-beta.4, Project Reclaimer 0.10.11, macOS 27.2.1). A player joined from outside and played; these were wrong:
 - **Q closed nothing.** Putting the terminal back as the window closed was interrupted (macOS), the error wasn't one Huragok caught, so it ended "with an error" and the start loop started it again. Under launchd a close would have been taken for a crash too. It's tried again now, and a close is a close whatever the terminal does (Linux too).
 - **Every stop said the server was "starting again in 1 s".** On Linux and macOS the stop signal went to the server's whole process group: each server died of it before Project Reclaimer's own supervisor could stop it, and the supervisor said so. It now goes to the supervisor alone, which stops its servers itself ("asked to stop: stopping every server"; checked on a real 0.10.11 server). Anything left in the group after it ends is told to end.

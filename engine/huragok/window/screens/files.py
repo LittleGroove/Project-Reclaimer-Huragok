@@ -52,7 +52,7 @@ from ..controllers import Row
 from ..whoswho import Known, find
 from .base import Screens
 
-FILES =("S", "C", "A", "N", "I")  # D's letters for Huragok's own files
+FILES =("S", "C", "A", "N", "I", "E")  # D's letters for Huragok's own files (E: import and export)
 EVERY_TIMES = ("5m", "10m", "15m", "30m", "45m", "1h", "2h")  # D -> I's times to pick from (T types another)
 ROLE_TEXT = {"faculty": "you, and whoever claims the Discord bot: everything", "moderator": "what they can do is exactly what the commands give them",
              "member": "regulars, friends, clan: no vote can kick them"}
@@ -104,6 +104,9 @@ class FileScreens(Screens):
         except (MessageError, OSError) as error:
             about = f"can't be read: {error}"
         files.append(("I", "Interval messages", MESSAGES_FILE, about))
+        transfer_summary = getattr(self, "_transfer_summary", None)  # D → E: TransferScreens (screens/transfer.py)
+        if transfer_summary is not None:
+            files.append(("E", "Import and export", "a zip", transfer_summary(settings)))
         return files
 
     def _settings_summary(self, settings: Any) -> str:
@@ -141,6 +144,8 @@ class FileScreens(Screens):
             await self._banned_names(settings)
         elif key == "I":
             await self._interval_messages(settings, None)
+        elif key == "E":
+            await self._transfer(settings)  # type: ignore[attr-defined]  # TransferScreens
 
     # S: settings.toml ---------------------------------------------------------------------------
 
@@ -265,8 +270,12 @@ class FileScreens(Screens):
             await self.wait_any_key(8)
             return
         shown = "taken out of the file" if new is None else f"= {hs.show(setting, new)}"
-        self.note(f"{setting.where} {shown}, written to {path.name}. Applies {hs.APPLIES}: close this window (Q; "
-                  "the servers keep running) and start it again.", "green")
+        getattr(self.controller, "settings_saved", lambda: None)()  # read again now, not at the next look
+        if hs.waits_for_start(setting):
+            self.note(f"{setting.where} {shown}, written to {path.name}. It applies when Huragok starts again: close "
+                      "this window (Q; the servers keep running) and start it again.", "green")
+        else:
+            self.note(f"{setting.where} {shown}, written to {path.name}, and applied now.", "green")
 
     async def _relay_moderators(self, path: Path) -> None:
         while True:
@@ -314,7 +323,7 @@ class FileScreens(Screens):
         if role is None:
             return
         hs.add_relay_user(path, name, password, role)
-        self.note(f"{name.strip()} added as {role}. Applies {hs.APPLIES}.", "green")
+        self.note(f"{name.strip()} added as {role}. The relay takes it when Huragok starts again.", "green")
 
     async def _change_moderator(self, path: Path, user: hs.RelayUser) -> None:
         choice = await self.choose(f"{user.name}?", [("R", "Their role", user.role), ("P", "A new password"),
@@ -323,14 +332,14 @@ class FileScreens(Screens):
             role = await self._relay_role(user.role)
             if role is not None and role != user.role:
                 hs.change_relay_user(path, user.name, role=role)
-                self.note(f"{user.name} is {role} now. Applies {hs.APPLIES}.", "green")
+                self.note(f"{user.name} is {role} now. The relay takes it when Huragok starts again.", "green")
         elif choice == "P":
             password = await self.prompt_line("  Their new password (8 to 128 characters)", secret=True)
             if password:
                 if problem := hs.check_relay_user(path, user.name, password, user.role, replacing=user.name):
                     raise hs.HostSettingsError(problem)
                 hs.change_relay_user(path, user.name, password=password)
-                self.note(f"{user.name}'s password changed. Applies {hs.APPLIES}.", "green")
+                self.note(f"{user.name}'s password changed. The relay takes it when Huragok starts again.", "green")
         elif choice == "X" and await self.prompt_yes_no(f"  Take {user.name} out?", False):
             hs.remove_relay_user(path, user.name)
             self.note(f"{user.name} taken out. Applies {hs.APPLIES}.", "green")

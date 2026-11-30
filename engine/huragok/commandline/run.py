@@ -18,7 +18,7 @@ from ..core.lock import AlreadyRunning
 from ..core.settings import COMMANDS_FILE, Settings, load
 from ..core.tables import ConfigError
 from . import common, firstrun, logsetup
-from .common import ALREADY_RUNNING, FAILED, RELAUNCH
+from .common import ALREADY_RUNNING, FAILED, MOVED, RELAUNCH
 from .shell import console as out
 
 
@@ -113,11 +113,25 @@ def run_huragok(args: argparse.Namespace) -> int:
     recent = RecentLog() if menu_mode else None
     logsetup.setup(settings, args.verbose, console=not menu_mode, recent=recent)
     keep_crash_log(settings)
+    from .transfer import import_at_start, moved_text
+
+    if (moved := moved_text(settings)) is not None:  # `export --final`: another computer runs these players now
+        logging.getLogger("huragok").error("%s", moved)
+        if menu_mode:
+            out.fail(moved)
+        return MOVED
     try:
         held = lock.take(settings)
     except AlreadyRunning as error:
         out.fail(f"Huragok is already running from this folder (process {error.pid}).")
         return ALREADY_RUNNING
+    # An import asked for in the window (D -> E): before anything opens the database, and before the update steps,
+    # which then run on the imported files as far as the old install hadn't
+    imported = import_at_start(settings)
+    for line in imported:
+        logging.getLogger("huragok").info("import: %s", line)
+    if imported:  # commands.toml's ranks and the rest as the import left them
+        settings = common.load_settings(args.config)
     settings = bring_files_up_to_date(args, settings)
     relaunch = False
 

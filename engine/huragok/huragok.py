@@ -36,7 +36,8 @@ from .core.logs import RecentLog
 from .core.part import Part
 from .core.requests import Result
 from .core.runner import PartRunner, handler_time_limit
-from .core.settings import Settings
+from .core.settings import Reloaded, Settings, load, reload_into
+from .core.tables import ConfigError
 from .core.storage import Storage
 from .games.files import DEPOTS, KINDS, LABELS
 from .lore import SUPERINTENDENT
@@ -62,6 +63,8 @@ class Huragok:
     def __init__(self, settings: Settings, *, storage: Storage | None = None, recent: RecentLog | None = None) -> None:
         self.settings = settings
         self._settings_read = self._settings_changed_at()
+        self._settings_error = ""  # settings.toml changed and can't be read: what's wrong
+        self._settings_pending: list[str] = []  # changed in settings.toml, taken at the next start (RESTART_ONLY)
         self.bus = EventBus()
         self.storage = storage or Storage(settings.database)
         self.recent = recent  # the window's recent lines
@@ -131,17 +134,102 @@ class Huragok:
             return 0.0
 
     def _settings_waiting(self) -> list[str]:
-        """settings.toml is read as Huragok starts: edited since, it looks done and isn't."""
-        return ["settings.toml has changed since Huragok started: it takes effect when Huragok starts again (the servers keep running)"] if self._settings_changed_at() > self._settings_read else []
+        """What of settings.toml as it is now this Huragok isn't running with: a file that can't be read, or what only
+        a start takes (the rest applies as it's saved)."""
+        lines = []
+        if self._settings_error:
+            lines.append(f"settings.toml can't be read ({self._settings_error}): Huragok keeps the settings it had "
+                         "until it's put right")
+        if self._settings_pending:
+            lines.append(f"settings.toml: {', '.join(self._settings_pending)} change{'s' if len(self._settings_pending) == 1 else ''} "
+                         "when Huragok starts again (the servers keep running); everything else applied as it was saved")
+        return lines
 
     async def _watch_settings(self) -> None:
-        said = False
         while True:
             await asyncio.sleep(SETTINGS_LOOK_SECONDS)
-            waiting = bool(self._settings_waiting())
-            if waiting != said:
-                said = waiting
-                self.refresh_problems()
+            try:
+                await self.reload_settings()
+            except Exception:  # noqa: BLE001 - a reading gone wrong never ends the watching
+                log.exception("Couldn't read settings.toml again; it's tried again when it changes")
+
+    async def reload_settings(self, *, force: bool = False) -> Reloaded | None:
+        """settings.toml read again when it has changed (or asked, `force`: the window just wrote it), and applied
+        while Huragok runs (0.7.0: until then every change waited for a restart, the host's call, 30 November 2026).
+        What can't change while it runs waits, said as waiting (settings.RESTART_ONLY)."""
+        changed = self._settings_changed_at()
+        if not force and changed <= self._settings_read:
+            return None
+        self._settings_read = changed
+        try:
+            new = await asyncio.to_thread(load, self.settings.path)
+        except ConfigError as error:
+            self._settings_error = str(error)
+            log.error("settings.toml changed, but can't be read: %s. Huragok keeps the settings it had until it's "
+                      "put right", error)
+            self.refresh_problems()
+            return None
+        self._settings_error = ""
+        reloaded = reload_into(self.settings, new)
+        self._settings_pending = reloaded.waiting  # what differs from the start's values, as the file is now
+        for name in reloaded.parts:
+            await self._part_settings_changed(name)
+        if reloaded.applied or reloaded.waiting:
+            log.info("settings.toml read again: %s%s", f"{', '.join(reloaded.applied)} applied now" if reloaded.applied
+                     else "nothing that applies now",
+                     f"; {', '.join(reloaded.waiting)} when Huragok starts again" if reloaded.waiting else "")
+            self.bus.emit("supervisor.settings_reloaded", None, applied=reloaded.applied, waiting=reloaded.waiting)
+        self.refresh_problems()
+        return reloaded
+
+    async def _part_settings_changed(self, name: str) -> None:
+        """A part whose section changed: switched on (started), off (stopped), or its settings put in place, in the
+        same dict it reads them from (part.config is its context's)."""
+        cls = PARTS.get(name)
+        if cls is None or name not in self.settings.parts:
+            return
+        part_settings = self.settings.parts[name]
+        runner = self.runners.get(name)
+        if runner is not None and not part_settings.enabled:
+            await runner.stop()
+            self.vergil.commands.unregister_part(runner)
+            del self.runners[name]
+            log.info("%s switched off (settings.toml)", name)
+            return
+        if runner is None:
+            if not part_settings.enabled:
+                return
+            self.part_problems.pop(name, None)
+            try:
+                runner = self._make_runner(cls)
+            except Exception as error:  # noqa: BLE001 - a setting it can't use: it stays off, and says why
+                self.part_problems[name] = f"a setting it can't use ({type(error).__name__}: {error})"
+                log.error("%s not started: [%s] %s", name, name, error)
+                return
+            self.runners[name] = runner
+            self.spawn(name, runner.run, restart=False)
+            log.info("%s switched on (settings.toml)", name)
+            return
+        config = runner.part.ctx.config
+        before = dict(config)
+        config.clear()
+        config.update({**cls.defaults, **part_settings.options})
+        try:
+            runner.part.check_config()
+        except Exception as error:  # noqa: BLE001 - a value it can't use: it keeps what it had, and says why
+            config.clear()
+            config.update(before)
+            log.error("%s keeps its settings from before: [%s] %s", name, name, error)
+            return
+        runner.part.ctx.dry_run = self.settings.dry_run or part_settings.dry_run
+        changed = getattr(runner.part, "settings_changed", None)
+        if changed is not None:
+            try:
+                result = changed()
+                if asyncio.iscoroutine(result):
+                    await result
+            except Exception:  # noqa: BLE001 - the part carries on with what it had
+                log.exception("%s couldn't take its new settings", name)
 
     # Parts -------------------------------------------------------------------------------------------------
 

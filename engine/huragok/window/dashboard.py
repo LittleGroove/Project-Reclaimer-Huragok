@@ -30,6 +30,7 @@ from .screens.files import FileScreens
 from .screens.games import GameScreens
 from .screens.manage import ManageScreens
 from .screens.setup import SetupScreens
+from .screens.transfer import TransferScreens
 from .tui import Interruptions, Keyboard, Terminal, cells, cut, event_colour, pad
 from .whoswho import Found, on_server
 
@@ -135,7 +136,7 @@ def players_on(rows: list[Row]) -> list[str]:
 # The menu ----------------------------------------------------------------------------------------
 
 
-class Menu(SetupScreens, ManageScreens, GameScreens, FileScreens, DiscordScreens):
+class Menu(SetupScreens, ManageScreens, GameScreens, FileScreens, DiscordScreens, TransferScreens):
     """Every screen is written the same way: a title, then sections headed by where you are (a path like
     `LG Test Server › What it plays › Playlists`), numbered or lettered lists in aligned columns, a menu
     block of [key] options, and one question. Log lines and server events that arrive while a question
