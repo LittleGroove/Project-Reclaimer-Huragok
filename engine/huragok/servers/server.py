@@ -37,6 +37,7 @@ import asyncio
 import json
 import logging
 import re
+import signal
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
@@ -111,6 +112,7 @@ WAIT_RECHECK = 30.0  # a server waiting to start (game files, its port) looks ag
 
 
 QUIT_WAIT = 10.0  # after RCON `quit`, how long the process gets to end (S1b: under a second) before the usual stop
+ANNOUNCE_SECONDS = 3.0  # a stop waits at most this long for its last chat line ("shutting down now") to go through
 
 OWN_STATUS_SECONDS = 120.0  # status.json written this recently: the server on its port runs from its own folder
 SUPERVISION_LOOK = 5.0  # a stopped server's supervision.json is read at most this often
@@ -306,6 +308,7 @@ class ServerManager:
         self.cause_said = ""  # the cause of its failed starts last told (known_cause), so it's said once
         self.stop_failed = ""  # why the last stop left the process running ("" when it didn't)
         self.revive = False  # the next start follows a death or a failed start: see Backend.revive
+        self.adopted = False  # this run was picked up, not started by this Huragok: its exit code can't be had
         self.started: float | None = None  # when this run began (Unix seconds)
         self.health = "healthy"  # the watchdog's word, for the dashboard
         self.health_reasons: list[str] = []  # what the watchdog saw
@@ -600,7 +603,7 @@ class ServerManager:
         self._save()
         self.state.players.clear()
         start = self.backend.revive(self.server) if self.revive else self.backend.start(self.server)
-        self.revive = False
+        self.revive, self.adopted = False, False
         self._run_task("start", start)
         self._set_phase("booting")
         log.info("[%s] starting; allowing %s for it to answer", self.name, format_duration(self.setting("ready_seconds")))
@@ -872,14 +875,14 @@ class ServerManager:
         self.task_error = None
         self.task = asyncio.ensure_future(coroutine)
 
-    def _say(self, text: str) -> None:
-        """A chat line whose answer only matters if it went wrong."""
+    def _say(self, text: str) -> asyncio.Task[Any] | None:
+        """A chat line whose answer only matters if it went wrong. Returns its task, for a stop that waits for it."""
         if getattr(self.client, "no_console", False):  # nothing can be said on a server without a console: warned once
             log.debug("[%s] not announced (no console): %s", self.name, text)
-            return
+            return None
         if not self.client.connected:
             self.note(f"could not announce (RCON not connected): {text}", 60)
-            return
+            return None
 
         async def send() -> None:
             try:
@@ -887,11 +890,20 @@ class ServerManager:
             except RconError as error:
                 log.warning("[%s] could not announce (%s): %s", self.name, error, text)
 
-        background(send(), f"[{self.name}] an announcement", log)
+        return background(send(), f"[{self.name}] an announcement", log)
+
+    async def _stop_after(self, said: asyncio.Task[Any] | None) -> None:
+        """The stop, once the last chat line ("shutting down now") is through, or ANNOUNCE_SECONDS on. On a Mac the stop
+        signal is instant and the line was lost every time with players on (29 Nov 2026); Windows' Ctrl+Break helper
+        was slow enough to hide it."""
+        if said is not None and not said.done():
+            await asyncio.wait({said}, timeout=ANNOUNCE_SECONDS)
+        await self.backend.stop(self.server)
 
     def _adopt(self) -> None:
         """Someone else started it, or a closed supervisor did: take it from here. Nothing about it changes."""
         self.started = self.backend.started_at(self.server) or time.time()
+        self.adopted = True
         self.record.wanted, self.record.faulted, self.record.fault_reason = "running", False, ""
         self._save()
         self._set_phase("running")
@@ -910,7 +922,11 @@ class ServerManager:
         code = self.backend.exit_code(self.server)
         how = f" ({sysinfo.exit_text(code)})" if code is not None else ""  # a signal by name: SIGKILL, SIGSEGV
         if self.backend.sees_processes:
-            log.error("[%s] the server exited on its own after %s%s", self.name, format_duration(uptime), how)
+            # A run picked up after Huragok itself started again isn't its child: how it ended can't be known
+            unknown = "" if code is not None or not self.adopted else \
+                " (its exit code can't be known: Huragok picked this run up after starting again, so didn't start it)"
+            log.error("[%s] the server exited on its own after %s%s%s", self.name, format_duration(uptime), how,
+                      unknown)
         else:  # no process to watch: its console and status.json went quiet, so it died or hung
             log.error("[%s] the server stopped answering after %s (RCON gone and status.json not written for %s): "
                       "it died or hung", self.name, format_duration(uptime), format_duration(INFERRED_ALIVE_SECONDS))
@@ -937,7 +953,9 @@ class ServerManager:
         in words, and whatever stops the program itself from running (macOS's quarantine ends it with signal 9)."""
         if hint := sysinfo.signal_hint(code, uptime):
             log.error("[%s] %s", self.name, hint)
-        for problem in self.backend.program_problems(self.server):
+        if code is not None and code != -getattr(signal, "SIGKILL", 9):
+            return  # it ran and ended itself (an exit code), or crashed: its own last lines say why, not the quarantine
+        for problem in [*self.backend.program_problems(self.server), *self.backend.program_notes(self.server)]:
             log.error("[%s] maybe why: %s", self.name, problem)
 
     def _fail(self, why: str, *, kill: bool = False, show_output: bool = False) -> None:
@@ -1145,9 +1163,10 @@ class ServerManager:
         self.stop_manual = bool(countdown and countdown.manual)
         self.stop_failed = ""
         self.flags.pop("stop", None)
+        said = None
         if self.state.connected and self.players:
-            self._say(callout("now", "Server is restarting now: join again in a minute or two." if coming_back
-                              else "Server is shutting down now."))
+            said = self._say(callout("now", "Server is restarting now: join again in a minute or two." if coming_back
+                                     else "Server is shutting down now."))
         if coming_back:
             self.fleet.bus.emit("server.restarting", self.name, reason=label, by=self.stop_by)
         if coming_back and self.backend.restart_only:
@@ -1155,7 +1174,7 @@ class ServerManager:
             self._set_phase("restarting")
             return
         log.info("[%s] %s: stopping the server", self.name, "restart" if coming_back else "stop")
-        self._run_task("stop", self.backend.stop(self.server))
+        self._run_task("stop", self._stop_after(said))
         self._set_phase("stopping")
 
     def _started_elsewhere(self) -> bool:

@@ -328,8 +328,9 @@ class Settings:
         return seen
 
     def server(self, name: str) -> ServerConfig:
-        """A server by its name (any case); else by its slug (lg-test-server); else by its number in the list (2,
-        or #2), as the window numbers them. A server really named "2" always wins over the second server."""
+        """A server by its name (any case); else by its slug (lg-test-server); else by its folder's name in SERVERS/
+        when that folder holds it alone; else by its number in the list (2, or #2), as the window numbers them. A
+        server really named "2" always wins over the second server."""
         wanted = name.strip()
         for server in self.servers:
             if server.name.lower() == wanted.lower():
@@ -337,6 +338,9 @@ class Settings:
         for server in self.servers:
             if server.slug == wanted.lower():
                 return server
+        in_folder = [server for server in self.servers if server.folder.name.lower() == wanted.lower()]
+        if len(in_folder) == 1:
+            return in_folder[0]
         number = wanted.removeprefix("#")
         if number.isascii() and number.isdecimal() and 1 <= int(number) <= len(self.servers):
             return self.servers[int(number) - 1]

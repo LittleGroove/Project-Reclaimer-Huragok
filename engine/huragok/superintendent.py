@@ -302,7 +302,10 @@ class Superintendent:
             if any(s.name == name for s in found) or server.folder in broken or name in handled:
                 continue  # a folder that can't be read for now isn't gone: its server is kept as it was
             manager = self.fleet.managers.get(name)
-            if manager is not None and manager.phase in SETTLED and not manager.alive:
+            # Waiting to try again (backoff) or about to start, it isn't running either: forgotten now, not tried from
+            # a folder that's gone (a host moving folders on the first Mac, 29 Nov 2026: two starts failed with "No
+            # such file", and a server that wasn't running was said to be)
+            if manager is not None and manager.phase in SETTLED | {"backoff", "preparing"} and not manager.alive:
                 log.info("[%s] its server folder is gone (%s); forgetting it", name, server.folder)
                 self.remove_server(name)
             elif manager is not None:

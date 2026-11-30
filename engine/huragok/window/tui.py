@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import codecs
+import errno
 import logging
 import math
 import os
@@ -366,20 +367,43 @@ class Keyboard:
                 tty.setcbreak(fd)
             except (OSError, ValueError, ImportError):
                 self._saved = None
+            except Exception:  # noqa: BLE001 - termios.error isn't an OSError: keys still come, a line at a time
+                logging.getLogger(__name__).warning("couldn't put the terminal in single-key mode", exc_info=True)
+                self._saved = None
         self._thread = threading.Thread(target=self._read_windows if os.name == "nt" else self._read_posix,
                                         name="keyboard", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
+        """The terminal put back as it was. Never raises: a close must end as a close. On a Mac (0.7.0-beta.4) the
+        put-back was interrupted (EINTR, a termios.error, which isn't an OSError) at nearly every Q, so Huragok ended
+        "with an error" and the start loop started it again."""
         self._stop.set()
-        if os.name != "nt" and self._saved is not None:
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(0.5)  # its select() wakes every 0.1 s: off the terminal before the terminal is put back
+        if os.name == "nt" or self._saved is None:
+            return
+        saved, self._saved = self._saved, None
+        try:
+            import termios
+        except ImportError:
+            return
+        # Waiting for the output to drain can be interrupted: tried again, then put back without waiting.
+        for when in (termios.TCSADRAIN, termios.TCSADRAIN, termios.TCSADRAIN, termios.TCSANOW):
             try:
-                import termios
-
-                termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, self._saved)
-            except (OSError, ValueError, ImportError):
-                pass
-            self._saved = None
+                termios.tcsetattr(sys.stdin.fileno(), when, saved)
+                return
+            except termios.error as error:
+                if error.args and error.args[0] == errno.EINTR:
+                    continue
+                logging.getLogger(__name__).debug("terminal not put back: %s", error)
+                return
+            except (OSError, ValueError):
+                return
+            except Exception:  # noqa: BLE001 - see the docstring
+                logging.getLogger(__name__).debug("terminal not put back", exc_info=True)
+                return
 
     def _push(self, key: str) -> None:
         self.loop.call_soon_threadsafe(self.queue.put_nowait, key)

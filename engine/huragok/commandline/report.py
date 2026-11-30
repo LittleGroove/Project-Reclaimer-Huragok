@@ -124,6 +124,8 @@ def _facts_text(home: Path, settings: Settings | None, problem: str) -> str:
             if program is not None:
                 for problem_text in sysinfo.program_problems(program):
                     lines.append(f"    PROBLEM {problem_text}")
+                for note in sysinfo.program_notes(program):
+                    lines.append(f"    warning: {note}")
         if not settings.servers:
             lines.append("  none found")
     return "\n".join(lines) + "\n"

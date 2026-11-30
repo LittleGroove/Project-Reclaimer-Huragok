@@ -98,6 +98,17 @@
 - **A crash Python can't catch** (inside a library written in C) leaves where every thread was in logs/crash.log, on macOS and Linux (on Windows it would also write exceptions a library catches itself).
 - **What a Mac couldn't do is in the log:** caffeinate missing or refused (with how to keep the Mac awake instead), `launchctl enable` refused when W is turned on, and start.sh's own lines when launchd starts it (no Python, packages that won't install), which went nowhere: logs/start.log.
 
+**What the first real Mac found** (the host's logs, 29 November 2026: 0.7.0-beta.4, Project Reclaimer 0.10.11, macOS 27.2.1). A player joined from outside and played; these were wrong:
+- **Q closed nothing.** Putting the terminal back as the window closed was interrupted (macOS), the error wasn't one Huragok caught, so it ended "with an error" and the start loop started it again. Under launchd a close would have been taken for a crash too. It's tried again now, and a close is a close whatever the terminal does (Linux too).
+- **Every stop said the server was "starting again in 1 s".** On Linux and macOS the stop signal went to the server's whole process group: each server died of it before Project Reclaimer's own supervisor could stop it, and the supervisor said so. It now goes to the supervisor alone, which stops its servers itself ("asked to stop: stopping every server"; checked on a real 0.10.11 server). Anything left in the group after it ends is told to end.
+- **"Server is shutting down now." never reached the players.** The stop went out before the last chat line got there (Windows' Ctrl+Break helper was slow enough to hide it). A stop now waits up to 3 seconds for that line.
+- **A server folder copied from Windows broke the check that holds a server without its game files.** Its `[workshop] steamcmd` named Windows' SteamCMD; raising that warning failed ("got multiple values for argument 'server'"), and the check before a start failed with it, so a server with no game files was started, five times, and faulted.
+- **A config error was blamed on the quarantine.** A server that refused its dedicated.toml (exit code 1, "an RCON password is one line of 8 to 128 characters") got "maybe why: macOS may stop project-reclaimer...". A maybe-why is said only when signal 9 ends a server now: an exit code is the program's own answer, and its last lines say why.
+- **The quarantine is a warning, not a PROBLEM.** The host's Mac ran a quarantined Project Reclaimer program, as GitHub's Macs do. `check` still says how to take it off, and it's still a maybe-why for signal 9.
+- **A folder moved while its server waited to try again** was said to be "still running", and was started twice from a folder that wasn't there. It's forgotten at once now when it isn't running.
+- **`restart test-pr-mac-server`** (the folder's name) found no server. A folder's name works now wherever a server's name does, when that folder holds one server.
+- **A server Huragok picked up after starting again** said nothing of how it ended when it died: it says its exit code can't be known (Huragok didn't start that run).
+
 ## 0.6.4
 **The watchdog's `no_joins` counts only players really trying to get in.** On 7 Nov 2026 it restarted our test server three times in 16 minutes as "nobody can join" (22:53, 22:57 and 23:09). Each time, a game was going on and players were getting in.
 

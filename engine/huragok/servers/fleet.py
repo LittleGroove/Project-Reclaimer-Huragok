@@ -75,7 +75,9 @@ class Fleet:
         self.managers.pop(name, None)
 
     def find(self, ref: str) -> ServerManager | None:
-        """By name (any case), then data-folder name, then list position (#2, or 2 when no server is called 2)."""
+        """By name (any case), then data-folder name, then its folder's name in SERVERS/ when that folder holds that
+        server alone (`restart test-pr-mac-server` on the first Mac named the folder), then list position (#2, or 2
+        when no server is called 2)."""
         ref = ref.strip()
         for name, manager in self.managers.items():
             if name.lower() == ref.lower():
@@ -83,6 +85,9 @@ class Fleet:
         for manager in self.managers.values():
             if manager.server.slug == ref.lower():
                 return manager
+        in_folder = [m for m in self.managers.values() if m.server.folder.name.lower() == ref.lower()]
+        if len(in_folder) == 1:
+            return in_folder[0]
         number = ref[1:] if ref.startswith("#") else ref
         if number.isascii() and number.isdecimal():  # "²" is a digit to Python, not a position
             index = int(number)

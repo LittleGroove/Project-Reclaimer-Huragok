@@ -174,6 +174,8 @@ def cmd_check(args: argparse.Namespace) -> int:
             ok = False
         if priority_warning:
             out.warn(priority_warning)
+        for note in backend.program_notes(server):
+            out.warn(f"warning: {note}")
         retired = retired_warning(server.folder, server.name)  # playlists by player count, set up before 0.7.0
         if retired:
             out.warn(f"warning: {retired[0]}")

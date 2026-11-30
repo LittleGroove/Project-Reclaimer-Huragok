@@ -184,8 +184,13 @@ class Backend:
         return []
 
     def program_problems(self, server: ServerConfig) -> list[str]:
-        """What stops the server program itself from running here (not marked as a program, macOS's quarantine, the
-        program for another system): said again when a server dies at once. Only the process backend knows."""
+        """What stops the server program itself from running here (not marked as a program, the program for another
+        system): said again when a server dies at once. Only the process backend knows."""
+        return []
+
+    def program_notes(self, server: ServerConfig) -> list[str]:
+        """What may stop the server program running here, but needn't (macOS's quarantine): a warning in `check`, and
+        a maybe-why when signal 9 ends the server. Only the process backend knows."""
         return []
 
     async def stop_all(self) -> list[str]:
@@ -371,8 +376,8 @@ class ProcessBackend(Backend):
 
     The process outlives us: its own process group (Windows) or session (Linux), no
     window of its own, output to logs/console-<server>.log, stdin from nowhere. A
-    clean stop is Ctrl+Break (Windows) or SIGINT (Linux): `dedicated` prints
-    "Stopping every server... All servers stopped." and exits in under a second.
+    clean stop is Ctrl+Break (Windows: "Stopping every server... All servers stopped.") or SIGINT to `dedicated`
+    alone (Linux, macOS: "asked to stop: stopping every server"); it exits in about two seconds.
     On Linux 0.10's own program runs as it is, and 0.9's Windows one through `wine`, unless [process] command says
     otherwise (a `wine` before {executable} there is left out for 0.10's own program, which wine can't run).
     Its processes are kept at [process] priority (High unless set otherwise; priority.py).
@@ -457,6 +462,13 @@ class ProcessBackend(Backend):
             return []  # another program starts it: the host's own words
         exe = self.executable_for(server)
         return sysinfo.program_problems(exe) if exe is not None else []
+
+    def program_notes(self, server: ServerConfig) -> list[str]:
+        template = self.template_for(server)
+        if template and "{executable}" not in template[0]:
+            return []
+        exe = self.executable_for(server)
+        return sysinfo.program_notes(exe) if exe is not None else []
 
     def auto_update_problems(self, server: ServerConfig) -> list[str]:
         """auto_update replaces the program file a server runs: that file must be its alone, and writable."""
@@ -656,15 +668,27 @@ class ProcessBackend(Backend):
                 log.warning("[%s] couldn't send Ctrl+Break to process %s (%s: %s)", managed.server.name, managed.pid,
                             type(error).__name__, error)
                 return False
+        # `dedicated` itself, not its process group: told alone, it stops its servers ("asked to stop: stopping every
+        # server", 2 s). Sent to the whole group (before 0.7.0-beta.5), each server died of the signal first and
+        # `dedicated` said it was starting it again, then stopped (0.10.11 on Linux and on the first Mac, 29 Nov 2026).
         try:
-            os.killpg(os.getpgid(managed.pid), signal.SIGINT)
+            os.kill(managed.pid, signal.SIGINT)
             return True
+        except OSError:
+            return False
+
+    @staticmethod
+    def _end_leftovers(managed: Managed) -> None:
+        """Linux/macOS: anything still in the group `dedicated` led once it has ended (a server it didn't stop) is told
+        to end, so nothing keeps the port. Its group is its own (start_new_session), numbered as its process was."""
+        if os.name == "nt":
+            return
+        try:
+            os.killpg(managed.pid, signal.SIGTERM)
         except (ProcessLookupError, PermissionError, OSError):
-            try:
-                os.kill(managed.pid, signal.SIGINT)
-                return True
-            except OSError:
-                return False
+            return  # none left: the usual case
+        log.warning("[%s] a process of its own outlived `dedicated` (process group %s): told to end",
+                    managed.server.name, managed.pid)
 
     async def stop(self, server: ServerConfig, timeout: float | None = None) -> None:
         """Stop it cleanly, or end it. Raises LifecycleError, keeping it as ours, when the process outlives that."""
@@ -683,6 +707,7 @@ class ProcessBackend(Backend):
                     self.drain(server)
                     raise LifecycleError(f"couldn't end process {managed.pid}: it's still running after being "
                                          "told to stop and then ended")
+            await asyncio.to_thread(self._end_leftovers, managed)  # every run here was started in a session of its own
         self.drain(server)
         self.managed.pop(server.name, None)
         self.priorities.forget(server.name)

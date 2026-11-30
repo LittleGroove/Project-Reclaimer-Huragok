@@ -84,13 +84,14 @@ def test_a_mac_names_the_linux_program_a_missing_run_mark_and_the_quarantine(tmp
     assert found[0] == (f"{linux} is the Linux program: macOS needs project-reclaimer from Project Reclaimer's "
                         "-macos-aarch64.zip download")
     mac = program(tmp_path / "mac", MAC_PROGRAM)
-    found = sysinfo.program_problems(mac)
-    assert found == [f"macOS may stop project-reclaimer the moment it starts (signal 9): it came from a web browser's "
-                     f"download and still carries macOS's quarantine. Take it off once, in Terminal: xattr -dr "
-                     f"com.apple.quarantine \"{mac.parent}\""]
+    # The quarantine is a warning, not a problem: the first real Mac ran a quarantined program (29 Nov 2026)
+    assert sysinfo.program_problems(mac) == []
+    assert sysinfo.program_notes(mac) == [
+        f"project-reclaimer still carries macOS's quarantine (it came from a web browser's download): macOS may stop it "
+        f"with signal 9 as it starts. Take it off once, in Terminal: xattr -dr com.apple.quarantine \"{mac.parent}\""]
     assert ("xattr", "-p", "com.apple.quarantine", str(mac)) in asked
     count = len(asked)
-    sysinfo.program_problems(mac)
+    sysinfo.program_notes(mac)
     assert len(asked) == count  # asked once while the file is as it was
     monkeypatch.setattr(sysinfo.os, "access", lambda path, mode: False)
     monkeypatch.setattr(sysinfo, "ask", lambda *command, **_: (1, "No such xattr"))
@@ -158,8 +159,8 @@ def test_a_server_killed_at_once_logs_the_signal_and_maybe_why(tmp_path: Path, m
         def exit_code(self, server):
             return -9
 
-        def program_problems(self, server):
-            return ["macOS may stop project-reclaimer the moment it starts (signal 9): the quarantine"]
+        def program_notes(self, server):
+            return ["project-reclaimer still carries macOS's quarantine: macOS may stop it with signal 9 as it starts"]
 
     system_as(monkeypatch, "macos")
     clock, settings, backend, fleet, manager, client, state, seen = build_world(tmp_path, monkeypatch,
@@ -173,7 +174,7 @@ def test_a_server_killed_at_once_logs_the_signal_and_maybe_why(tmp_path: Path, m
         text = caplog.text
         assert "the server exited while it was starting (ended by signal 9" in text
         assert "macOS ends a program with signal 9 when it won't let it run" in text
-        assert "maybe why: macOS may stop project-reclaimer the moment it starts" in text
+        assert "maybe why: project-reclaimer still carries macOS's quarantine" in text
         caplog.clear()
         await cycle(manager, clock, 5)
         assert manager.phase == "booting"
@@ -185,7 +186,34 @@ def test_a_server_killed_at_once_logs_the_signal_and_maybe_why(tmp_path: Path, m
         await cycle(manager, clock, 3600)
         text = caplog.text
         assert "the server exited on its own after" in text and "(ended by signal 9" in text
-        assert "maybe why: macOS may stop project-reclaimer the moment it starts" in text
+        assert "maybe why: project-reclaimer still carries macOS's quarantine" in text
+
+
+def test_a_server_that_ends_itself_is_never_blamed_on_the_quarantine(tmp_path: Path, monkeypatch, run,
+                                                                     caplog) -> None:
+    """The first Mac (29 Nov 2026): a server refused its dedicated.toml (exit code 1, "an RCON password is one line of
+    8 to 128 characters") and the log's maybe-why named the quarantine. An exit code is the program's own answer."""
+    class Refused(FakeBackend):
+        def exit_code(self, server):
+            return 1
+
+        def program_notes(self, server):
+            return ["project-reclaimer still carries macOS's quarantine: macOS may stop it with signal 9 as it starts"]
+
+    system_as(monkeypatch, "macos")
+    clock, settings, backend, fleet, manager, client, state, seen = build_world(tmp_path, monkeypatch,
+                                                                                backend_type=Refused)
+
+    async def scenario() -> None:
+        fleet.boot()
+        await cycle(manager, clock)
+        backend.up.clear()
+        await cycle(manager, clock, 1)
+        assert "the server exited while it was starting (exit code 1)" in caplog.text
+        assert "quarantine" not in caplog.text and "maybe why" not in caplog.text
+
+    caplog.set_level(logging.INFO)
+    run(scenario())
 
     caplog.set_level(logging.INFO)
     run(scenario())

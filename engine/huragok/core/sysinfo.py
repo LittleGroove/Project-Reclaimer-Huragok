@@ -253,13 +253,17 @@ def program_problems(path: Path) -> list[str]:
     if not os.access(path, os.X_OK):
         found.append(f"{path.name} isn't marked as a program (unpacked without it): in a terminal, "
                      f"chmod +x \"{path}\"")
-    if quarantined(path):
-        # Whether macOS then refuses it depends on the Mac (GitHub's Macs ran it): Project Reclaimer's own README says
-        # to take it off, and that's harmless either way
-        found.append(f"macOS may stop {path.name} the moment it starts (signal 9): it came from a web browser's "
-                     f"download and still carries macOS's quarantine. Take it off once, in Terminal: "
-                     f"xattr -dr {QUARANTINE} \"{path.parent}\"")
     return found
+
+
+def program_notes(path: Path) -> list[str]:
+    """What may stop this server program running here, but needn't: macOS's quarantine. A warning, not a problem: the
+    first real Mac (29 Nov 2026) ran a quarantined Project Reclaimer program, as GitHub's Macs do. Project Reclaimer's
+    own README says to take it off, and that's harmless either way; it's named as a maybe-why when signal 9 ends one."""
+    if os.name == "nt" or not path.is_file() or not quarantined(path):
+        return []
+    return [f"{path.name} still carries macOS's quarantine (it came from a web browser's download): macOS may stop it "
+            f"with signal 9 as it starts. Take it off once, in Terminal: xattr -dr {QUARANTINE} \"{path.parent}\""]
 
 
 def exit_text(code: int) -> str:

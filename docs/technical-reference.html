@@ -1517,7 +1517,7 @@ figcaption { color: var(--quiet); font-size: 13px; margin-top: 6px; }
 <tr>
 <td>Clean stop</td>
 <td>Ctrl+Break, sent by a helper process (<code>_ctrl-break</code>, 10 s) that attaches to the server's console; if the helper fails or times out, the kill runs at once</td>
-<td>SIGINT to the process group</td>
+<td>SIGINT to <code>dedicated</code> alone, which stops its servers itself ("asked to stop: stopping every server"); once it has ended, SIGTERM to anything left in its process group. Sent to the whole group (before 0.7.0-beta.5), each server died of the signal first and <code>dedicated</code> said it was starting it again</td>
 </tr>
 <tr>
 <td>Hard stop</td>
@@ -1873,8 +1873,9 @@ figcaption { color: var(--quiet); font-size: 13px; margin-top: 6px; }
 <li><strong>FileWatcher:</strong> reads it within a second and publishes <code>log.roster_lost</code> (lost, of, present, the engine's JSON).</li>
 <li><strong>Watchdog:</strong> at least 8 lost, at least half of those on, none left: the <code>dead</code> case is new and set to <code>actnow</code>. It emits <code>watchdog.health</code> (critical) and, since nobody is left to warn, asks for a restart with no countdown, reason "the server dropped its players", by Watchdog.</li>
 <li><strong>ServerManager:</strong> counts an automatic restart (logged when there are many in an hour) and goes straight to stopping.</li>
-<li><strong>ProcessBackend:</strong> sends Ctrl+Break through the helper process (SIGINT on Linux).</li>
-<li><strong>Server program:</strong> <code>dedicated</code> prints "All servers stopped." and exits, usually in under a second; after 30 s it would be killed.</li>
+<li><strong>ServerManager:</strong> with players on, waits up to 3 s for its last chat line ("Server is restarting now") to go through before the stop.</li>
+<li><strong>ProcessBackend:</strong> sends Ctrl+Break through the helper process (Windows), or SIGINT to <code>dedicated</code> alone (Linux, macOS).</li>
+<li><strong>Server program:</strong> <code>dedicated</code> prints "All servers stopped." (Windows) or "asked to stop: stopping every server" and exits, in about two seconds; after 30 s it would be killed.</li>
 <li><strong>ServerManager:</strong> the next tick sees the process gone, and because the stop was a restart, goes to launch.</li>
 <li><strong>ProcessBackend:</strong> starts <code>dedicated run</code> again, detached, output appended to the console log.</li>
 <li><strong>RconClient:</strong> wakes on the <code>server.started</code> console line, signs in with the new host key; the manager moves from booting to running.</li>

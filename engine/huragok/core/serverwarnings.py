@@ -142,9 +142,10 @@ class Warnings:
         """The newest Project Reclaimer version any rule was checked on."""
         return max((rule.checked for rule in self.rules.values() if rule.checked), key=version_key, default="")
 
-    def set(self, server: str, rule_id: str, key: str = "", *, about: Path | str | None = None, source: str = "",
+    def set(self, server: str, rule_id: str, key: str = "", /, *, about: Path | str | None = None, source: str = "",
             **fields: Any) -> ServerWarning | None:
-        """The warning, raised (said once) or kept up to date. None for a rule warnings.toml doesn't have."""
+        """The warning, raised (said once) or kept up to date. None for a rule warnings.toml doesn't have. The first three
+        are positional only, so a rule's text may name {server} (steamcmd-missing does) without the call breaking."""
         rule = self.rules.get(rule_id)
         if rule is None:
             log.warning("[%s] a warning for a rule warnings.toml doesn't have: %s", server, rule_id)
