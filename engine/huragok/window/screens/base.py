@@ -404,8 +404,8 @@ class Screens:
         """Show a running server's console lines about Workshop items as they appear; Esc stops watching."""
         from ...servers.logs import FileTail
 
-        path = settings.console_log(server.slug)
-        tail = FileTail(path, from_start=False)
+        path, rotated, *_ = settings.console_logs(server.slug)
+        tail = FileTail(path, rotated, from_start=False)  # a start meanwhile may rotate it to .1: its end is read there
         tail.read_lines()
         self.note(f"watching {path.name} (Esc stops; the server keeps going)", "cyan")
         waited = 0.0

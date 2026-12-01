@@ -2,7 +2,8 @@
 
 Nothing can be moved in Discord, and only a transcript keeps who said what and when. So the file comes first, and if it can't be posted nothing's touched: nothing's ever lost, and the worst a failure in the middle can do
 is post a transcript twice. The deleting is tidy.py's, so a restart picks it up where it was. Without Manage Messages nothing happens at all: clearing only the bot's replies would leave questions with no answers.
-It's checked for once a minute by one request a channel, and only reads messages when one of them has been quiet long enough. Imported with the bot alone.
+It's checked for once a minute by one request a channel, and only reads messages when one of them has been quiet long enough. A channel Discord refuses to let it read isn't
+asked again until Discord's read again, as a refused channel isn't posted to (part.refused). Imported with the bot alone.
 """
 
 from __future__ import annotations
@@ -102,7 +103,7 @@ async def sweep(part: DiscordPart) -> None:
         return  # on and working: a console waiting on a channel anyone can read ignores what's said there, and so does this
     for channel in channels(config, facts):
         channel_id = str(channel.get("id"))
-        if part.status.clock() < part.console_retry.get(channel_id, 0.0):
+        if part.status.clock() < part.console_retry.get(channel_id, 0.0) or f"reading:{channel_id}" in part.feeds.blocked:
             continue
         if why := why_not(config, facts, channel):
             if channel_id not in part.console_said:
@@ -122,14 +123,23 @@ async def _clear(part: DiscordPart, channel: str, name: str, quiet: float) -> No
     now = part.status.clock()
     if part.console_running.get(channel) or now - part.console_touched.get(channel, 0.0) < quiet:
         return
-    last = str((await to_thread(rest.call, "GET", f"/channels/{channel}", config.token)).get("last_message_id") or "")
+    try:
+        last = str((await to_thread(rest.call, "GET", f"/channels/{channel}", config.token)).get("last_message_id") or "")
+    except rest.DiscordError as error:
+        part.refused(f"reading:{channel}", error)
+        raise
     mark = part.status.stored(KEPT + channel)[1]
     if not mark:  # the first look at this channel: what's in it was there before it was the console's, which may be anything. Only what's said from now on is ever touched
         part.status.store(KEPT + channel, value=last or "0")
         return
     if not last or int(last) <= int(mark) or now - tidy.time_of(last) < quiet:
         return
-    messages = [message for message in await to_thread(_read, config.token, channel, mark) if int(message["id"]) <= int(last)]  # what's said while this reads wasn't quiet: it's for next time
+    try:
+        read = await to_thread(_read, config.token, channel, mark)
+    except rest.DiscordError as error:
+        part.refused(f"reading:{channel}", error)
+        raise
+    messages = [message for message in read if int(message["id"]) <= int(last)]  # what's said while this reads wasn't quiet: it's for next time
     if not messages:
         part.status.store(KEPT + channel, value=last)
         return

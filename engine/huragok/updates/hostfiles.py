@@ -12,7 +12,8 @@ looked after); records/files.json lists the steps done. A step:
 - leaves files the version before can still read: a new version that fails to start is put back by the start
   loop, and the version put back runs on the files as they are by then;
 - changes TOML only through tomledit, which writes nothing but the change and keeps the host's comments;
-- copies each file to records/previous-files/<version>/ before the first change made to it.
+- copies each file to records/previous-files/<version>/ before the first change made to it (without the bot's token
+  or the moderators' console passwords: the copies stay for good).
 A step that fails is logged and tried again at the next start; the program reads the old form meanwhile. `always`
 steps (new commands, new starter packages) run at every start: they only add what's missing.
 
@@ -35,10 +36,10 @@ import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from .. import __version__
-from ..core.files import write_atomic
+from ..core.files import copy_without, read_kept, write_atomic
 from ..core.handsoff import HANDS_OFF_RECORD, hands_off_lines  # noqa: F401 - hands_off_lines: the tests' way in
 
 log = logging.getLogger(__name__)
@@ -177,18 +178,155 @@ class Context:
         target = self.records / BACKUPS / __version__ / (name or path.name)
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, target)
-            if path.name == "discord.toml":  # a password has no business in a folder of old copies, and each update would leave another
-                target.write_text(without_secrets(target.read_text(encoding="utf-8")), encoding="utf-8")
+            # A password has no business in a folder of old copies, and each update would leave another: the bot's
+            # token out of discord.toml's, the moderators' console passwords out of settings.toml's.
+            scrub = without_secrets if path.name == "discord.toml" else \
+                without_passwords if path == self.settings_path or path.name == "settings.toml" else None
+            if scrub is None:
+                shutil.copy2(path, target)
+            else:
+                copy_without(path, target, scrub)
+                shutil.copystat(path, target)  # its time, and on Linux and macOS its privacy (600)
         self.backed_up.add(path)
 
 
-SET_TOKEN = re.compile(r'''^(\s*token\s*=\s*)"[^"]*"''', re.M)
+def secret_value(key: str) -> re.Pattern[str]:
+    """`key = "…"` as TOML writes a string (in either quotes, or either's three-quote form over several lines), where the
+    key starts a line or follows { or , in an inline table, never inside a comment of its own: group 1 is all before the
+    value, group 2 the value."""
+    return re.compile(
+        rf"""((?:^|[{{,])[ \t]*["']?{key}["']?[ \t]*=[ \t]*)"""
+        r'''("""(?:[^"\\]|\\[\s\S]|"(?!""))*"{3,5}|\'\'\'(?:[^']|'(?!''))*'{3,5}|"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')''',
+        re.M)
+
+
+SET_TOKEN = secret_value("token")  # discord.toml: the bot's token
+SET_PASSWORD = secret_value("password")  # settings.toml: each moderator's console password, [[relay.user]]
 WEBHOOK_ADDRESS = re.compile(r"https://(?:[\w-]+\.)?discord(?:app)?\.com/api/webhooks/[^\s\"',\]}]+")
+START_OVER_COPIES = "discord.before-start-over-*.toml"  # beside discord.toml: what starting the bot over kept
+BEFORE_IMPORT = "before-import-"  # in records/, then when: the files an import replaced (commandline/transfer.py)
+
+
+def without_token(text: str) -> str:
+    """discord.toml with the bot's token empty."""
+    return SET_TOKEN.sub(r'\1""', text)
 
 
 def without_secrets(text: str) -> str:
-    return WEBHOOK_ADDRESS.sub("(left out of this copy)", SET_TOKEN.sub(r'\1""', text))
+    """discord.toml as an update's copy keeps it: the token empty, each webhook's address left out."""
+    return WEBHOOK_ADDRESS.sub("(left out of this copy)", without_token(text))
+
+
+def without_passwords(text: str) -> str:
+    """settings.toml as a copy keeps it: each moderator's console password empty, which can never sign anyone in (and a
+    file put back from the copy says which ones to set again when it's read)."""
+    return SET_PASSWORD.sub(r'\1""', text)
+
+
+# A server folder's dedicated.toml: its console passwords, which Huragok's kept versions of the file go without
+# (core/versions.py, records/settings/<folder's slug>/dedicated.toml/<when>/; content/quickactions.py's HISTORY).
+SERVER_FILE_VERSIONS = "settings"
+SET_RCON_PASSWORD = secret_value("rcon_password")  # a server's own, in its [[server]] block (or [defaults])
+SET_RCON_DOTTED = secret_value(r"rcon[ \t]*\.[ \t]*password")  # rcon.password = "…" at the top of the file
+RCON_INLINE = re.compile(r"""[ \t]*["']?rcon["']?[ \t]*=[ \t]*\{[^}\r\n]*""")  # rcon = { …, up to a password in it
+TABLE_HEADER = re.compile(r"""^[ \t]*(\[\[?)[ \t]*([^\[\]\r\n]+?)[ \t]*\]\]?[ \t]*(?:#[^\r\n]*)?\r?$""", re.M)
+
+
+def console_passwords(text: str) -> list[tuple[re.Match[str], str]]:
+    """Each console password in a server folder's dedicated.toml, in the file's order, with where it is: "rcon.password"
+    ([rcon] password, which every server in the folder uses), "server[0].rcon_password" (the first [[server]] block's
+    own), "defaults.rcon_password". A join password (password in [defaults] or a [[server]] block) is none of them:
+    the players are told it."""
+    tables: list[tuple[int, str]] = [(0, "")]  # (where each table starts, its name: "rcon", "server[1]")
+    counts: dict[str, int] = {}
+    for header in TABLE_HEADER.finditer(text):
+        name = ".".join(part.strip().strip("\"'") for part in header.group(2).split("."))
+        if header.group(1) == "[[":
+            counts[name] = counts.get(name, 0) + 1
+            name = f"{name}[{counts[name] - 1}]"
+        tables.append((header.end(), name))
+
+    def table_at(position: int) -> str:
+        return next(name for start, name in reversed(tables) if start <= position)
+
+    found: list[tuple[re.Match[str], str]] = []
+    for match in SET_PASSWORD.finditer(text):
+        table = table_at(match.start())
+        line = text.rfind("\n", 0, match.start()) + 1
+        if table == "rcon" or table == "" and RCON_INLINE.fullmatch(text, line, match.start() + 1):
+            found.append((match, "rcon.password"))
+    found += [(match, "rcon.password") for match in SET_RCON_DOTTED.finditer(text) if table_at(match.start()) == ""]
+    for match in SET_RCON_PASSWORD.finditer(text):
+        table = table_at(match.start())
+        found.append((match, f"{table}.rcon_password" if table else "rcon_password"))
+    return sorted(found, key=lambda spot: spot[0].start())
+
+
+def _empty(value: str) -> bool:
+    """A TOML string as written ("…", '…' or either's three-quote form) that holds nothing."""
+    return not value.strip("\"'\r\n")
+
+
+def without_console_passwords(text: str) -> tuple[str, list[str]]:
+    """A server folder's dedicated.toml as a kept version holds it: each console password empty, the rest as it was;
+    and where each one taken out was, so the version put back keeps the one the file has then (with_console_passwords).
+    An empty one is left as it is, and not listed: the server had no console there."""
+    taken = [(match, where) for match, where in console_passwords(text) if not _empty(match.group(2))]
+    for match, _ in reversed(taken):
+        text = text[:match.start(2)] + '""' + text[match.end(2):]
+    return text, [where for _, where in taken]
+
+
+def _console_password_now(where: str, then: dict[str, Any], now: dict[str, Any]) -> str:
+    """The console password the file has now in the place `where` names in a kept version: a [[server]] block's
+    found by its name (blocks may have moved), else by its place."""
+    table, _, key = where.rpartition(".")
+    here: Any = now
+    if table:
+        name, _, index = table.partition("[")
+        here = now.get(name)
+        if index:
+            number = int(index.rstrip("]"))
+            blocks = [block for block in (here if isinstance(here, list) else []) if isinstance(block, dict)]
+            old = then.get(name)
+            old_block = old[number] if isinstance(old, list) and number < len(old) else None
+            named = str(old_block.get("name") or "") if isinstance(old_block, dict) else ""
+            same = [block for block in blocks if named and str(block.get("name") or "").casefold() == named.casefold()]
+            here = same[0] if same else blocks[number] if not named and number < len(blocks) else None
+    value = here.get(key) if isinstance(here, dict) else None
+    return value if isinstance(value, str) else ""
+
+
+def with_console_passwords(text: str, left_out: Iterable[str], current: str) -> tuple[str, list[str]]:
+    """A kept version of a dedicated.toml (`text`) as it's put back: each console password it was kept without
+    (`left_out`) is the one `current`, the file as it is now, has in the same place, so putting a version back never
+    takes a server's console away. A password the version had none of stays empty. Returns (the text, the places the
+    file has none to keep now: empty, to set again)."""
+    import tomllib
+
+    from ..core.tomledit import _toml_value
+
+    wanted = set(left_out)
+    if not wanted:
+        return text, []
+    try:
+        now = tomllib.loads(current)
+    except tomllib.TOMLDecodeError:
+        now = {}
+    try:
+        then = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        then = {}
+    missing: list[str] = []
+    for match, where in reversed(console_passwords(text)):
+        if where not in wanted or not _empty(match.group(2)):
+            continue
+        value = _console_password_now(where, then, now)
+        if value:
+            text = text[:match.start(2)] + _toml_value(value) + text[match.end(2):]
+        else:
+            missing.insert(0, where)
+    return text, missing
 
 
 @dataclass(frozen=True)
@@ -1183,6 +1321,81 @@ def discord_old_copies(ctx: Context) -> list[str]:
     return changed
 
 
+def _scrub_in_place(copy: Path, scrub: Callable[[str], str], dry: bool) -> bool:
+    """A kept copy with `scrub`'s secrets taken out, its time kept (it says when the file was as it is): whether it had
+    any. A dry run only looks."""
+    text, _ = read_kept(copy)
+    if scrub(text) == text:
+        return False
+    if not dry:
+        times = copy.stat()
+        copy_without(copy, copy, scrub)
+        os.utime(copy, ns=(times.st_atime_ns, times.st_mtime_ns))
+    return True
+
+
+def relay_passwords_out_of_copies(ctx: Context) -> list[str]:
+    """Up to 0.7.0, an update kept settings.toml in records/previous-files/<version>/ as it stood, each moderator's
+    console password ([[relay.user]]) in plain text, for good: they come out of every copy, the rest kept as it was."""
+    folder = ctx.records / BACKUPS
+    copies = sorted({copy for name in {"settings.toml", ctx.settings_path.name} for copy in folder.glob(f"*/{name}")})
+    return [f"records/{BACKUPS}/{copy.parent.name}/{copy.name}: the moderators' console passwords ([[relay.user]]) taken "
+            "out of this old copy" for copy in copies if copy.is_file() and _scrub_in_place(copy, without_passwords, ctx.dry)]
+
+
+def start_over_copies(ctx: Context) -> list[str]:
+    """Up to 0.7.0, starting the bot over (J in the window) kept discord.toml beside itself with the token in it, one
+    copy each time: the token comes out of each (the bot's own file has it), the rest kept as it was. Webhooks'
+    addresses stay: the new file started without them, so the copy is the only place they're written."""
+    return [f"{copy.name}: the bot's token taken out of this copy, kept when the bot was started over (discord.toml "
+            "has the token)" for copy in sorted(ctx.home.glob(START_OVER_COPIES))
+            if copy.is_file() and _scrub_in_place(copy, without_token, ctx.dry)]
+
+
+def before_import_copies(ctx: Context) -> list[str]:
+    """Up to 0.7.0, an import that replaced discord.toml (commandline/transfer.py) kept the old one in
+    records/before-import-<when>/ with the token in it: the token comes out of each (discord.toml has the one in
+    force), the rest kept as it was. Nothing else set aside there holds a secret."""
+    return [f"records/{copy.parent.name}/{copy.name}: the bot's token taken out of this copy, kept when an import "
+            "replaced it (discord.toml has the token in force)" for copy in sorted(ctx.records.glob(f"{BEFORE_IMPORT}*/discord.toml"))
+            if copy.is_file() and _scrub_in_place(copy, without_token, ctx.dry)]
+
+
+def console_passwords_out_of_versions(ctx: Context) -> list[str]:
+    """Up to 0.7.0, each version of a server folder's dedicated.toml Huragok kept (around a quick action, a repair or a
+    version put back: records/settings/<folder's slug>/dedicated.toml/<when>/) held its console passwords, for good:
+    they come out of each, the rest kept as it was and its time too, and its about.json notes where each was, so
+    putting the version back keeps the one the file has then."""
+    from ..core.versions import ABOUT
+
+    changed: list[str] = []
+    for copy in sorted(ctx.records.glob(f"{SERVER_FILE_VERSIONS}/*/*/*/*")):
+        if copy.name != copy.parent.parent.name or not copy.is_file():
+            continue  # a version's folder holds the file under its own name, and about.json
+        text, encoding = read_kept(copy)
+        clean, taken = without_console_passwords(text)
+        if not taken:
+            continue
+        changed.append(f"records/{copy.parent.relative_to(ctx.records).as_posix()}: the console passwords taken out "
+                       f"of this kept version of {copy.name}")
+        if ctx.dry:
+            continue
+        times = copy.stat()
+        write_atomic(copy, clean, encoding=encoding, newline="")
+        os.utime(copy, ns=(times.st_atime_ns, times.st_mtime_ns))
+        about_path = copy.parent / ABOUT
+        try:
+            about = json.loads(about_path.read_text(encoding="utf-8"))
+            about_times = about_path.stat()
+        except (OSError, ValueError):
+            continue  # a version without one isn't listed, so it's never put back
+        if isinstance(about, dict):
+            about["left_out"] = list(dict.fromkeys([*(about.get("left_out") or []), *taken]))
+            write_atomic(about_path, json.dumps(about, indent=2) + "\n")
+            os.utime(about_path, ns=(about_times.st_atime_ns, about_times.st_mtime_ns))
+    return changed
+
+
 def discord_appeals_channel(ctx: Context) -> list[str]:
     """Appeals have a channel of their own to set, which is reports until someone does, so nothing moves today."""
     from ..core.tomledit import set_table_key
@@ -1889,6 +2102,12 @@ STEPS: list[Step] = [
     Step("0.6.0/watchdog-memory", "[watchdog] memory only warns unless turned on", watchdog_memory),
     Step("0.6.1/discord-built", "what 0.6.0 kept as notes, for what's built now, back as it was set", discord_built),
     Step("0.7.0/every-server-moderation", "[automod] across_servers on: moderation is every server's", every_server_moderation),
+    Step("0.7.0/relay-passwords-out-of-copies", "the moderators' console passwords out of old copies of settings.toml",
+         relay_passwords_out_of_copies),
+    Step("0.7.0/start-over-copies", "the bot's token out of the copies starting it over kept", start_over_copies),
+    Step("0.7.0/before-import-copies", "the bot's token out of the copies an import set aside", before_import_copies),
+    Step("0.7.0/console-passwords-out-of-versions", "the servers' console passwords out of the versions of "
+         "dedicated.toml Huragok kept", console_passwords_out_of_versions),
     # settled: 0.6.x stops at a section it doesn't know ([stats]), so a 0.7.0 that fails to start (its start loop puts
     # the old version back), or a host going back by hand in its first minutes, would leave a settings.toml the old
     # version can't read. 0.7.0 reads the old form meanwhile (core/settings.py OUTGOING, RETIRED, install = "off").

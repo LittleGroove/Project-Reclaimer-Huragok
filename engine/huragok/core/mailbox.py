@@ -2,7 +2,8 @@
 
 A request is one JSON file in records/requests/, picked up within a second by the
 supervisor, which answers in <id>.reply.json. A request nobody picked up for ten
-minutes is thrown away: it isn't what anyone wants any more.
+minutes is thrown away: it isn't what anyone wants any more. A reply nobody took is
+cleared once it's an hour old.
 """
 
 from __future__ import annotations
@@ -149,11 +150,17 @@ def reply(records: Path, request_id: str, ok: bool, message: str, text: str = ""
 
 
 def clear_old_replies(records: Path, older_than: float = 3600) -> None:
+    """Replies nobody took (whoever asked gave up waiting, or closed) once `older_than` seconds old. The running
+    supervisor's fleet calls it as it starts, then every few minutes (servers/fleet.py)."""
     path = records / FOLDER
     if not path.is_dir():
         return
     cutoff = time.time() - older_than
-    for file in path.glob("*.reply.json"):
+    try:
+        replies = list(path.glob("*.reply.json"))
+    except OSError:
+        return  # looked at again in a few minutes
+    for file in replies:
         try:
             if file.stat().st_mtime < cutoff:
                 file.unlink()

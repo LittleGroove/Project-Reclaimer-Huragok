@@ -33,10 +33,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from ..core import versions
-from ..core.files import read_text, write_atomic
+from ..core.files import read_kept, read_text, write_atomic
 from ..core.serverfolders import slugify
 from ..core.tomledit import read_toml, remove_array_block, set_server_setting, set_table_key
 from ..program.settings import every_block
+from ..updates.hostfiles import SERVER_FILE_VERSIONS, with_console_passwords, without_console_passwords
 from . import newserver
 from .newserver import FIRST_PORT, MAX_PORT, generate_password
 
@@ -45,7 +46,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-HISTORY = "settings"  # core/versions.py's kind: records/settings/<folder's slug>/dedicated.toml/<when>/
+HISTORY = SERVER_FILE_VERSIONS  # core/versions.py's kind: records/settings/<folder's slug>/dedicated.toml/<when>/
 PASSWORD_LENGTH = 24
 KEY_LINE = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*$")
 
@@ -140,6 +141,51 @@ def history(settings: Settings, path: Path) -> list[versions.Version]:
     return versions.versions(settings.records, HISTORY, owner_of(path), path.name)
 
 
+def keep_version(settings: Settings, owner: str, path: Path, how: str) -> versions.Version | None:
+    """A server folder's dedicated.toml kept in its history (core/versions.keep), without its console passwords: the
+    versions stay for good, and the file itself has them. Raises OSError."""
+    return versions.keep(settings.records, HISTORY, owner, path, how, scrub=without_console_passwords)
+
+
+def keep_current_version(settings: Settings, owner: str, path: Path) -> versions.Version | None:
+    """Before Huragok writes over a server folder's dedicated.toml at the host's asking: the file as it is, kept as
+    keep_version keeps it when it isn't the newest version (core/versions.keep_current). Raises OSError."""
+    return versions.keep_current(settings.records, HISTORY, owner, path, scrub=without_console_passwords)
+
+
+def put_back(settings: Settings, path: Path, version: versions.Version) -> list[str]:
+    """D → a server → F: a kept version of a server folder's dedicated.toml put back, the file as it is now kept
+    first (so that can be put back too). A version is kept without its console passwords: each it went without is
+    the one the file has now, so putting one back never takes a server's console away (one the version had none of
+    stays off, as it was). What's left to say: each it went without that the file has none of now, to set again.
+    Raises OSError."""
+    current = read_kept(path)[0] if path.is_file() else ""
+    text, missing = with_console_passwords(versions.read(version), version.left_out, current)
+    owner = owner_of(path)
+    keep_current_version(settings, owner, path)
+    write_atomic(path, text)
+    keep_version(settings, owner, path, f"put back: the version of {version.stamp}")
+    if not missing:
+        return []
+    import tomllib
+
+    try:
+        blocks = tomllib.loads(text).get("server")
+    except tomllib.TOMLDecodeError:
+        blocks = None
+
+    def place(where: str) -> str:
+        table, _, key = where.rpartition(".")
+        name, _, index = table.partition("[")
+        if name == "server" and index and isinstance(blocks, list) and int(index.rstrip("]")) < len(blocks):
+            block = blocks[int(index.rstrip("]"))]
+            return f"{block.get('name') if isinstance(block, dict) else 'a server'}'s {key}"
+        return f"[{table}] {key}" if table else key
+
+    return [f"{place(where)} is empty: the version had a password there, which kept versions go without, and the "
+            "file has none there now to keep. Set it again (no console until then)" for where in missing]
+
+
 def write(settings: Settings, action: QuickAction) -> versions.Version | None:
     """The quick action written, as shown: a version of the file kept first (when it can't be, nothing is written),
     then the text shown, then that kept too. None when there was nothing to write. Raises QuickActionError (nothing
@@ -148,10 +194,10 @@ def write(settings: Settings, action: QuickAction) -> versions.Version | None:
         return None
     if read_text(action.path) != action.before:
         raise QuickActionError(f"{action.where} changed since this was shown: nothing was written; look again")
-    versions.keep_current(settings.records, HISTORY, action.owner, action.path)
+    keep_current_version(settings, action.owner, action.path)
     write_atomic(action.path, action.after)
     try:
-        kept = versions.keep(settings.records, HISTORY, action.owner, action.path, f"quick action: {action.title}")
+        kept = keep_version(settings, action.owner, action.path, f"quick action: {action.title}")
     except OSError as error:
         log.warning("%s: written, but the new version couldn't be kept in its history: %s", action.where, error)
         kept = None
@@ -458,5 +504,5 @@ def _quoted(text: str) -> str:
 
 
 __all__ = ["HISTORY", "PASSWORD_LENGTH", "Line", "Ports", "QuickAction", "QuickActionError", "add_console",
-           "free_ports", "history", "known_ports", "look_at_ports", "one_server", "owner_of", "ports_in_use",
-           "steamcmd_lines", "taken_ports", "write"]
+           "free_ports", "history", "keep_current_version", "keep_version", "known_ports", "look_at_ports",
+           "one_server", "owner_of", "ports_in_use", "put_back", "steamcmd_lines", "taken_ports", "write"]

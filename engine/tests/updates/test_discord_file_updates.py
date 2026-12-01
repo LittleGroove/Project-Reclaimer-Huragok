@@ -158,6 +158,86 @@ def test_a_token_an_older_copy_kept_comes_out_of_it(tmp_path: Path) -> None:
     assert "a.real.token" not in left and "secret-part" not in left and 'guild = "5"' in left
 
 
+def test_a_copy_kept_when_the_bot_starts_over_never_holds_its_token(tmp_path: Path) -> None:
+    """Starting the bot over (J in the window) keeps discord.toml beside itself first: the new file has the token, so
+    the copy goes without it, the rest as it was (a webhook's address too: the new file starts without them)."""
+    from huragok.discordbot.config import make_file, set_token
+    from huragok.discordbot.startover import start_over
+
+    path = tmp_path / "discord.toml"
+    make_file(path)
+    set_token(path, "MTIz.start.over")
+    hook = "https://discord.com/api/webhooks/1/secret-part"
+    path.write_text(path.read_text(encoding="utf-8").replace('webhook = ""', f'webhook = "{hook}"', 1), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+    said = start_over(path, tmp_path / "none.sqlite3")
+    [copy] = tmp_path.glob("discord.before-start-over-*.toml")
+    kept = copy.read_text(encoding="utf-8")
+    assert "MTIz.start.over" not in kept
+    assert kept == before.replace('"MTIz.start.over"', '""')
+    assert load(path).token == "MTIz.start.over"  # the new file keeps it
+    assert not any("holds the token" in line for line in said) and any(copy.name in line for line in said)
+    # A file with a token and a variable's name too: the bot used the token, so the new file keeps both.
+    both = tmp_path / "both" / "discord.toml"
+    both.parent.mkdir()
+    make_file(both)
+    set_token(both, "MTIz.both")
+    both.write_text(both.read_text(encoding="utf-8").replace('token_variable = ""', 'token_variable = "MY_TOKEN"'), encoding="utf-8")
+    start_over(both, tmp_path / "none.sqlite3")
+    [copy] = both.parent.glob("discord.before-start-over-*.toml")
+    assert "MTIz.both" not in copy.read_text(encoding="utf-8")
+    assert load(both).data["token"] == "MTIz.both" and load(both).data["token_variable"] == "MY_TOKEN"
+
+
+def test_a_broken_file_started_over_keeps_its_token_in_the_new_file_only(tmp_path: Path) -> None:
+    """A file that can't be read is the likeliest reason to start over: its token still goes into the new file, and
+    not into the copy."""
+    from huragok.discordbot.startover import start_over
+
+    path = tmp_path / "discord.toml"
+    path.write_text('token = "MTIz.broken.file"\nthis isn\'t [ toml\n', encoding="utf-8")
+    start_over(path, tmp_path / "none.sqlite3")
+    [copy] = tmp_path.glob("discord.before-start-over-*.toml")
+    assert copy.read_text(encoding="utf-8") == 'token = ""\nthis isn\'t [ toml\n'
+    assert load(path).token == "MTIz.broken.file"
+
+
+def test_the_token_comes_out_of_copies_an_earlier_start_over_kept(tmp_path: Path) -> None:
+    """Before 0.7.0 a start-over's copy kept the token: it comes out once, the copy otherwise byte for byte as it was."""
+    settings = host(tmp_path)
+    old = b'mode = "bot"\r\ntoken = "MTIz.old.copy"\r\nguild = "5"\r\n'
+    copy = settings.parent / "discord.before-start-over-20261101-101010.toml"
+    readable = settings.parent / "discord.before-start-over-20261102-101010.toml"
+    readable.write_bytes(b'token = ""\nguild = "5"\n')  # nothing in it to take out: left as it is
+    copy.write_bytes(old)
+    said = migrate.pending(settings, settings.parent / "records", settings.parent / "PACKAGES")
+    assert any(copy.name in line for line in said) and copy.read_bytes() == old  # check changes nothing
+    changed = up_to_date(settings)
+    assert any(copy.name in line and "token" in line for line in changed)
+    assert copy.read_bytes() == b'mode = "bot"\r\ntoken = ""\r\nguild = "5"\r\n'
+    assert not any(readable.name in line for line in changed) and readable.read_bytes() == b'token = ""\nguild = "5"\n'
+    assert up_to_date(settings) == []  # once
+
+
+def test_the_token_comes_out_of_what_earlier_imports_set_aside(tmp_path: Path) -> None:
+    """Before 0.7.0 an import that replaced discord.toml kept the old one in records/before-import-<when>/ with the
+    token in it: it comes out once, the copy otherwise byte for byte as it was, and nothing else there is touched."""
+    settings = host(tmp_path)
+    aside = settings.parent / "records" / "before-import-20261101-101010"
+    aside.mkdir(parents=True)
+    old = b'mode = "bot"\r\ntoken = "MTIz.import.copy"\r\nguild = "5"\r\n'
+    (aside / "discord.toml").write_bytes(old)
+    (aside / "commands.toml").write_bytes(b'token = "not the bot\'s"\n')  # not a discord.toml: left as it is
+    said = migrate.pending(settings, settings.parent / "records", settings.parent / "PACKAGES")
+    assert any(aside.name in line and "discord.toml" in line for line in said)
+    assert (aside / "discord.toml").read_bytes() == old  # check changes nothing
+    changed = up_to_date(settings)
+    assert sum(aside.name in line and "token" in line for line in changed) == 1
+    assert (aside / "discord.toml").read_bytes() == b'mode = "bot"\r\ntoken = ""\r\nguild = "5"\r\n'
+    assert (aside / "commands.toml").read_bytes() == b'token = "not the bot\'s"\n'
+    assert up_to_date(settings) == []  # once
+
+
 def test_several_roles_on_a_ping_stay_as_they_are(tmp_path: Path) -> None:
     path = from_today(tmp_path, 'calls-called             = { channel = "reports", colour = "yellow", post = true, ping = ""', 'calls-called             = { channel = "reports", colour = "yellow", post = true, ping = ["1", "2"]')
     update(path)

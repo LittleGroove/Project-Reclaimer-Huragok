@@ -568,3 +568,31 @@ def test_d_puts_back_a_version_of_dedicated_toml_kept_around_a_quick_action(tmp_
     text = text_of(terminal)
     assert "History" in text and "Put back." in text
     assert config.read_text(encoding="utf-8") == original
+
+
+def test_putting_back_a_version_kept_without_the_console_password_keeps_the_one_the_server_has(tmp_path: Path,
+                                                                                               run) -> None:
+    """A kept version of dedicated.toml never holds the console password ([rcon] password): put back, the server keeps
+    the password its file has now, so D → F never takes its console away (or brings back one changed since)."""
+    from huragok.content.quickactions import keep_current_version, keep_version, owner_of
+    from huragok.core import versions
+    from huragok.core.settings import load
+
+    path = template_root(tmp_path)
+    config = path.parent / "SERVERS" / ALPHA / "dedicated.toml"
+    settings = load(path)
+    original = config.read_text(encoding="utf-8")
+    assert 'password = "secretsecret"' in original
+    first = keep_current_version(settings, owner_of(config), config)
+    assert first is not None and "secretsecret" not in versions.read(first)
+    assert versions.read(first) == original.replace('"secretsecret"', '""')
+    changed = original.replace('"secretsecret"', '"a-newer-secret"') + "\n# a quick action's line\n"
+    config.write_text(changed, encoding="utf-8")
+    keep_version(settings, owner_of(config), config, "quick action: a test")
+    menu, terminal = screen(path, ["1", "ENTER", "F", "ENTER", "2", "ENTER", "Y", "ESC", "ESC"])
+    run(menu.screen_settings())
+    assert "Put back." in text_of(terminal)
+    assert config.read_text(encoding="utf-8") == original.replace('"secretsecret"', '"a-newer-secret"')
+    assert load(path).server(ALPHA).rcon_password == "a-newer-secret"
+    for version in versions.versions(settings.records, "settings", owner_of(config), config.name):
+        assert "secret" not in versions.read(version)

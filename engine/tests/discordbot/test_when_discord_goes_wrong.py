@@ -12,7 +12,7 @@ from conftest import ALICE
 from test_audit_findings import FIRST, on, up  # noqa: F401
 from test_audit_findings import bot_file as audit_file
 from test_tickets import bot_file, fake, strike  # noqa: F401
-from testkit.fake_discord import FakeDiscord
+from testkit.fake_discord import GUILD, FakeDiscord
 from testkit.running import fleet, running, wait_for
 
 from huragok.discordbot.config import DiscordFileError, load, read, reload_if_changed
@@ -43,6 +43,25 @@ def test_a_burst_of_events_is_one_read_and_one_after_it(tmp_path: Path, run: Any
             await wait_for(lambda: part.looking == 0 and not part._look_again, timeout=20)
             await asyncio.sleep(0.2)
             assert len(fake.requests) - before <= 16  # two reads, of about seven requests: it was 210
+
+    run(scenario())
+
+
+def test_changes_in_discord_one_after_another_are_one_read_once_they_stop(tmp_path: Path, run: Any, fake: FakeDiscord) -> None:
+    """Each channel or role event read the whole Discord again, seven requests: a category dragged or permissions ticked
+    one at a time, or the bot's own renames, were a read each."""
+    async def scenario() -> None:
+        audit_file(tmp_path)
+        async with fleet(tmp_path, up=(FIRST,)) as (huragok, _):
+            part = await up(huragok)
+            await wait_for(lambda: part.looking == 0 and not part._look_again, timeout=15)
+            reads = lambda: fake.requests.count(("GET", f"/guilds/{GUILD}/channels"))  # noqa: E731 - one of a read's seven
+            before = reads()
+            for _ in range(5):
+                await part.client.on_guild_role_update(None, None)
+                await wait_for(lambda: part.looking == 0, timeout=10)  # each after the read before it is over
+            await wait_for(lambda: reads() > before and part.looking == 0 and not part._look_again, timeout=20)
+            assert reads() - before == 1 and not part._look_due
 
     run(scenario())
 

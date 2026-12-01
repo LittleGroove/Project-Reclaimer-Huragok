@@ -464,8 +464,7 @@ def run_repairs(settings: Settings, server: ServerConfig, plan: list[Repair],
     """The repairs the host said yes to, in order: (what was done, what couldn't be). A version of the server's
     dedicated.toml is kept before the first change to it, and after the last (content/quickactions.py's history):
     when the first can't be kept, nothing that changes the file is done. Slow: run it in a thread."""
-    from ..core import versions
-    from .quickactions import HISTORY, owner_of
+    from .quickactions import keep_current_version, keep_version, owner_of
 
     done: list[str] = []
     failed: list[str] = []
@@ -476,7 +475,7 @@ def run_repairs(settings: Settings, server: ServerConfig, plan: list[Repair],
             continue
         if repair.writes and kept is None:
             try:
-                versions.keep_current(settings.records, HISTORY, owner, server.config_path)
+                keep_current_version(settings, owner, server.config_path)
                 kept = True
             except OSError as error:
                 kept = False
@@ -495,7 +494,7 @@ def run_repairs(settings: Settings, server: ServerConfig, plan: list[Repair],
             say(said)
     if kept:
         try:
-            versions.keep(settings.records, HISTORY, owner, server.config_path, "repaired, as the host asked")
+            keep_version(settings, owner, server.config_path, "repaired, as the host asked")
         except OSError as error:
             log.warning("[%s] repaired, but its %s couldn't be kept in its history: %s", server.name,
                         server.config_path.name, error)

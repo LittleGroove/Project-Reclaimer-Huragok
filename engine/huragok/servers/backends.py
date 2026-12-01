@@ -33,14 +33,14 @@ import psutil
 
 from ..core import platforms, sysinfo
 from ..core.events import EventBus
-from ..core.files import write_atomic
+from ..core.files import replace, write_atomic
 from ..core.priority import PriorityKeeper
 from ..core.serverfolders import ServerConfig
-from ..core.settings import Settings, launcher
+from ..core.settings import CONSOLE_ROTATE_BYTES, Settings, launcher
 from ..core.tables import ConfigError, Table
 from ..program.dedicated import server_program, windows_program, without_wine
 from ..program.environment import server_environment
-from .logs import FileTail, parse_console_line
+from .logs import FileTail, open_shared, parse_console_line
 from .state import ServerState
 
 
@@ -94,6 +94,38 @@ def kill_tree(pid: int) -> None:
                 pass
     except psutil.Error:
         pass
+
+
+def rotate_console(paths: list[Path], server: str) -> None:
+    """As a server starts, before its process opens the file: its console log (paths: Settings.console_logs) over
+    CONSOLE_ROTATE_BYTES moves to .1, .1 to .2, and the oldest goes. Never while it runs: the server writes straight
+    into the file, and on Windows it can't be renamed while the server has it open. One that can't be moved (an editor
+    holding it, a process of the run before still running) is said, and this run is added to it as before."""
+    try:
+        if paths[0].stat().st_size <= CONSOLE_ROTATE_BYTES:
+            return
+    except OSError:
+        return  # not there yet: the server's first start
+    try:
+        for number in range(len(paths) - 2, -1, -1):  # the oldest first, so nothing is written over before it moves
+            if number == 0 or paths[number].exists():
+                replace(paths[number], paths[number + 1])
+    except OSError as error:
+        log.warning("[%s] couldn't rotate %s (%s): this run is added to it, and it's rotated at a later start",
+                    server, paths[0].name, error)
+
+
+def last_lines(path: Path, tail: int = 256 * 1024) -> list[str]:
+    """The lines with something on them in a file's last `tail` bytes ([] when it can't be read). Opened as the
+    server's other files are, so a start rotating it at that moment isn't refused."""
+    try:
+        with open_shared(path) as file:
+            file.seek(0, os.SEEK_END)
+            file.seek(max(0, file.tell() - tail))
+            lines = file.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return [line.rstrip() for line in lines if line.strip()]
 
 
 def memory_mb(pid: int | None) -> float | None:
@@ -375,7 +407,8 @@ class ProcessBackend(Backend):
     RECLAIMER_DEDICATED_ONLY, so restarting one server never touches the others.
 
     The process outlives us: its own process group (Windows) or session (Linux), no
-    window of its own, output to logs/console-<server>.log, stdin from nowhere. A
+    window of its own, output to logs/console-<server>.log (over 5 MB, rotated to .1 and .2
+    as it starts: rotate_console), stdin from nowhere. A
     clean stop is Ctrl+Break (Windows: "Stopping every server... All servers stopped.") or SIGINT to `dedicated`
     alone (Linux, macOS: "asked to stop: stopping every server"); it exits in about two seconds.
     On Linux 0.10's own program runs as it is, and 0.9's Windows one through `wine`, unless [process] command says
@@ -607,6 +640,7 @@ class ProcessBackend(Backend):
         logs = self.settings.logs
         logs.mkdir(parents=True, exist_ok=True)
         console_path = self.console_path(server)
+        rotate_console(self.settings.console_logs(server.slug), server.name)  # before the process has it open
         console_path.touch()
         tail = FileTail(console_path, from_start=False)
         tail.read_lines()  # start reading at today's end of the file
@@ -761,16 +795,13 @@ class ProcessBackend(Backend):
             self.bus.emit(name, managed.server.name, **data)
 
     def last_console_lines(self, server: ServerConfig, count: int = 200) -> list[str]:
-        path = self.console_path(server)
-        try:
-            with path.open("rb") as file:
-                file.seek(0, os.SEEK_END)
-                size = file.tell()
-                file.seek(max(0, size - 256 * 1024))
-                lines = file.read().decode("utf-8", errors="replace").splitlines()
-        except OSError:
-            return []
-        return [l.rstrip() for l in lines if l.strip()][-count:]
+        """Its console log's last `count` lines; with the end of the copy before it (.1) when this run's has fewer,
+        as when it was rotated as this run started."""
+        current, before, *_ = self.settings.console_logs(server.slug)
+        lines = last_lines(current)
+        if len(lines) < count:
+            lines = last_lines(before) + lines
+        return lines[-count:]
 
     async def stop_all(self) -> list[str]:
         if not self.managed:

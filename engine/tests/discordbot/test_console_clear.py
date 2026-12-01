@@ -483,3 +483,29 @@ def test_stickers_arent_mistaken_for_message_content_being_off() -> None:
     assert not consoleclear._read_blank([{"type": 0, "content": "", "author": {"id": "1"}, "sticker_items": [{"id": "1"}]}])
     assert consoleclear._read_blank([{"type": 0, "content": "", "author": {"id": "1"}}])
 
+
+
+def test_a_console_discord_wont_let_it_read_isnt_asked_again_until_discord_is_read(tmp_path: Path, run: Any, fake: FakeDiscord) -> None:
+    """Its look at the channel skipped the guard the outbox keeps: refused, it was asked again every ten minutes
+    whether or not anything had changed (10,000 refusals in 10 minutes block this PC's address)."""
+    async def scenario() -> None:
+        console_file(tmp_path)
+        async with running(tmp_path) as (huragok, _, _):
+            part = await up(huragok)
+            line, _ = await a_line(part, fake)
+            await wait_for(lambda: part.outbox.waiting == 0, timeout=10)
+            looked = lambda: fake.requests.count(("GET", f"/channels/{CONSOLE}"))  # noqa: E731
+            fake.refuse_next.append((f"/channels/{CONSOLE}", 403, {"message": "Missing Access", "code": 50001}, {}))
+            later(part, 11)
+            await consoleclear.sweep(part)
+            asked = looked()
+            later(part, 30)  # past its ten minutes' wait
+            await consoleclear.sweep(part)
+            assert looked() == asked and line not in fake.deleted  # Discord hasn't been read again
+            assert any("reading" in said for said in part.problems())  # the dashboard says why
+            part.look_at_discord()
+            await wait_for(lambda: part.looking == 0 and not part._look_again and not part.feeds.blocked, timeout=15)
+            await consoleclear.sweep(part)
+            await wait_for(lambda: line in fake.deleted, timeout=10)
+
+    run(scenario())

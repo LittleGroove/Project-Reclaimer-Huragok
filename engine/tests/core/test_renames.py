@@ -59,6 +59,25 @@ def test_every_table_naming_the_server_names_the_new_one(tmp_path: Path) -> None
         storage.close()
 
 
+def test_a_rename_takes_the_console_logs_rotated_away_along(tmp_path: Path) -> None:
+    """console-<slug>.log is rotated to .1 and .2 as the server starts: the older ones are its history too."""
+    from conftest import write_root
+
+    from huragok.core.renames import follow_rename
+    from huragok.core.settings import load
+
+    settings = load(write_root(tmp_path / "root", []))
+    folder = tmp_path / "a"
+    old, new = _server(folder, "Old", 46301, 1), _server(folder, "New", 46301, 1)
+    settings.logs.mkdir(parents=True, exist_ok=True)
+    names = ["console-old.log", "console-old.log.1", "console-old.log.2"]
+    for name in names:
+        (settings.logs / name).write_text(name, encoding="utf-8")
+    follow_rename(settings, None, old, new)
+    assert [(settings.logs / name.replace("-old", "-new")).read_text(encoding="utf-8") for name in names] == names
+    assert not any((settings.logs / name).exists() for name in names)
+
+
 def test_the_same_name_in_two_folders_keeps_the_one_already_looked_after(tmp_path: Path) -> None:
     """0.7.0, answer 31: the other is left off, and said, until one is renamed."""
     from conftest import write_server_folder

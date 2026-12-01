@@ -23,8 +23,8 @@ log = logging.getLogger(__name__)
 class Keepalive:
     """Notices a server that has stopped responding, and restarts it when the backend can.
 
-    Hung means both: status.json not rewritten (normally every 5 s) and RCON not
-    answering, each for hang_seconds. Two independent signals keep false alarms
+    Hung means both: status.json not rewritten (0.10.9 rewrites it about once a
+    minute) and RCON not answering, each for hang_seconds. Two independent signals keep false alarms
     rare; a slow server that still answers is the watchdog's business.
 
     Each run of a server is judged from when it came up: the files and replies of

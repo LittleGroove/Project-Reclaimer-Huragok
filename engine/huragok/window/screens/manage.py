@@ -336,10 +336,9 @@ class ManageScreens(Screens):
 
     async def _put_back_dedicated(self, settings: Any, server: Any) -> None:
         """D -> F: a version of the server's dedicated.toml kept around a quick action, put back as it was (the file as
-        it is now kept first, so that can be put back too). The server reads it at its next start."""
-        from ...content.quickactions import HISTORY, owner_of
-        from ...core import versions
-        from ...core.files import write_atomic
+        it is now kept first, so that can be put back too), its console passwords the file's own now: a version is kept
+        without them (content/quickactions.put_back). The server reads it at its next start."""
+        from ...content.quickactions import put_back
 
         kept = dedicated_history(settings, server.config_path)
         self.heading(server.name, "Settings", "History", note=f"{server.config_path.name}, newest first")
@@ -352,14 +351,13 @@ class ManageScreens(Screens):
                                         "now is kept first", False):
             return
         try:
-            versions.keep_current(settings.records, HISTORY, owner_of(server.config_path), server.config_path)
-            write_atomic(server.config_path, versions.read(version))
-            versions.keep(settings.records, HISTORY, owner_of(server.config_path), server.config_path,
-                          f"put back: the version of {version.stamp}")
+            said = put_back(settings, server.config_path, version)
         except OSError as error:
             self.note(f"Not put back: {error}", "yellow")
             return
         self.note(f"Put back. {server.name} reads it at its next start.", "green")
+        for line in said:
+            self.note(line, "yellow")
 
     async def _quick_actions(self, settings: Any, server: Any, row: Row) -> None:
         """D -> Q: the console for a server without one (content/quickactions.py), shown before it's written."""
@@ -720,7 +718,8 @@ class ManageScreens(Screens):
         from ...content import upkeep
 
         settings = self._settings()
-        self.heading("Clean up", note="what's safe to remove, with its size; chat logs and settings are never offered")
+        self.heading("Clean up", note="what can go, with its size and what it is; nothing goes unless you pick it, and "
+                                      "chat logs and the settings in use are never offered")
         leftovers = await self.slow(upkeep.cleanable, settings, note="measuring what's there (keys pressed meanwhile "
                                                                      "are ignored)…")
         if not leftovers:

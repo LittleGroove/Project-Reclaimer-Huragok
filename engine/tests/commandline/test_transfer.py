@@ -292,6 +292,41 @@ def test_without_the_token_this_installs_own_is_kept(tmp_path: Path) -> None:
     assert 'mode = "bot"' in text and 'token = "the-new-token"' in text
 
 
+def test_what_an_import_sets_aside_never_holds_the_bots_token(tmp_path: Path) -> None:
+    """An import that replaces discord.toml keeps the old one in records/before-import-<when>/ first, and the copy
+    stays for good: the token in force is in the new discord.toml (this install's own, when the export came without
+    one), never in the copy. The rest of the copy is as it was, a webhook's address too (the new file may lack it)."""
+    old = install(tmp_path / "old")
+    fill_old(old)
+    (tmp_path / "without").mkdir()
+    (tmp_path / "with").mkdir()
+    without = export_all(old, tmp_path / "without", parts=["discord"], token=False)
+    with_token = export_all(old, tmp_path / "with", parts=["discord"])
+    hook = "https://discord.com/api/webhooks/1/secret-part"
+
+    def imported(name: str, zip_path: Path, discord_text: str) -> tuple[str, str, list[str]]:
+        new = install(tmp_path / name)
+        discord = new.parent / "discord.toml"
+        discord.write_text(discord_text, encoding="utf-8")
+        lines = import_zip(new, zip_path, tmp_path).lines
+        [copy] = (new.parent / "records").glob("before-import-*/discord.toml")
+        return copy.read_text(encoding="utf-8"), discord.read_text(encoding="utf-8"), lines
+
+    fresh = (tmp_path / "old" / "discord.toml").read_text(encoding="utf-8").replace('"the-old-token"', '""')
+    own = fresh.replace('token = ""', 'token = "the-new-token"', 1).replace('webhook = ""', f'webhook = "{hook}"', 1)
+    # The export without a token: this install's own goes into the new file, and only there.
+    kept, now, lines = imported("new", without, own)
+    assert kept == own.replace('"the-new-token"', '""') and hook in kept
+    assert 'token = "the-new-token"' in now and 'mode = "bot"' in now
+    assert any("before-import-" in line and "without the token" in line for line in lines)
+    # The export with one: the export's is the one in force, and the one it replaced isn't kept anywhere.
+    kept, now, _ = imported("new-2", with_token, own)
+    assert "the-new-token" not in kept and "the-old-token" not in kept and 'token = "the-old-token"' in now
+    # A discord.toml that can't be read as a whole: its token is still the one kept, in the new file alone.
+    kept, now, _ = imported("new-3", without, 'token = "MTIz.broken.file"\nthis isn\'t [ toml\n')
+    assert kept == 'token = ""\nthis isn\'t [ toml\n' and 'token = "MTIz.broken.file"' in now
+
+
 def test_a_rank_held_in_both_keeps_the_higher(tmp_path: Path) -> None:
     from huragok.core.tomledit import add_to_list
 

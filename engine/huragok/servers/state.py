@@ -90,7 +90,7 @@ class ServerState:
 
     @property
     def status_age(self) -> float | None:
-        """Seconds since the server last rewrote status.json (every 5 s when healthy)."""
+        """Seconds since the server last rewrote status.json (about once a minute when healthy, on 0.10.9)."""
         return None if self.status_updated is None else max(0.0, time.time() - self.status_updated)
 
     def player_by_id(self, player_id: str) -> Player | None:

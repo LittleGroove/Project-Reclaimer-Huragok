@@ -30,6 +30,10 @@ from .state import ServerState
 
 log = logging.getLogger(__name__)
 
+# Replies in records/requests/ nobody took (a command line that gave up waiting, a second window closed meanwhile) are
+# cleared once an hour old (mailbox.clear_old_replies): looked for as Huragok starts, then this often.
+CLEAR_REPLIES_SECONDS = 600.0
+
 
 class Fleet:
     """Every server's manager, ticked together once a second; what a person (or a request file) can ask for."""
@@ -50,6 +54,7 @@ class Fleet:
         self.live_path = settings.live_file
         self._live_written = float("-inf")  # monotonic
         self._requests_tasks: set[asyncio.Task[None]] = set()
+        self._replies_cleared = float("-inf")  # monotonic: when replies nobody took were last cleared
         self.ports = PortWatch()
         self.warnings: Any = None  # the warnings catalogue (core/serverwarnings.py), set by the Superintendent  # whether a stopped server's port is taken, without holding the loop
         # More for records/live.json, from the supervisor: what the second window shows beyond the servers.
@@ -285,6 +290,10 @@ class Fleet:
     def _read_requests(self) -> None:
         from ..core import mailbox
 
+        mono = time.monotonic()
+        if mono - self._replies_cleared >= CLEAR_REPLIES_SECONDS:
+            self._replies_cleared = mono
+            mailbox.clear_old_replies(self.settings.records)
         try:
             requests = mailbox.read(self.settings.records)
         except OSError:

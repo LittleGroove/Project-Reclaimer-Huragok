@@ -799,3 +799,87 @@ def test_the_top_rank_is_faculty_in_every_file(tmp_path: Path) -> None:
     with closing(sqlite3.connect(database)) as db:
         assert [row[0] for row in db.execute("SELECT by_role FROM actions ORDER BY number")] == ["faculty", "admin", None]
     assert any("[owner] is [faculty]" in line for line in changed)
+
+
+# Old copies: a password has no business in a folder of them --------------------------------------------------------
+
+MODERATORS = ('[[relay.user]]\nname = "Alice"\npassword = "alice-says-\\"hi\\" twice"\nrole = "moderator"\n\n'
+              "[[relay.user]]\nname = 'Bob'\npassword = 'bobs literal passphrase'  # Bob's own\nrole = 'admin'\n\n")
+
+
+def test_a_copy_kept_before_an_update_never_holds_a_relay_password(tmp_path: Path) -> None:
+    """settings.toml is copied to records/previous-files/<version>/ before an update first changes it, and the copies
+    stay for good: each moderator's console password ([[relay.user]]) is taken out of the copy, the rest kept as it
+    was, the host's own file untouched."""
+    settings_path = host(tmp_path)
+    text = settings_path.read_text(encoding="utf-8")
+    at = text.index("# One block per moderator.")
+    settings_path.write_text(text[:at] + MODERATORS + text[at:], encoding="utf-8")
+    before = settings_path.read_text(encoding="utf-8")
+    assert [user.name for user in load(settings_path).relay.users] == ["Alice", "Bob"]
+    up_to_date(settings_path)
+    copy = settings_path.parent / "records" / "previous-files" / __version__ / "settings.toml"
+    kept = copy.read_text(encoding="utf-8")
+    assert "alice-says" not in kept and "bobs literal" not in kept
+    assert kept == before.replace('"alice-says-\\"hi\\" twice"', '""').replace("'bobs literal passphrase'", '""')
+    assert '# password = "a long passphrase only Alice knows"' in kept  # the template's example is a comment
+    users = read_toml(settings_path)["relay"]["user"]
+    assert [user["password"] for user in users] == ['alice-says-"hi" twice', "bobs literal passphrase"]
+    # Written as inline tables, on one line or over several, they come out too.
+    inline = ('[relay]\nuser = [{ name = "Carol", password = "carols-passphrase", role = "faculty" },\n'
+              "  {name='Dan',password='''dans passphrase''',role='moderator'}]\n")
+    assert migrate.without_passwords(inline) == ('[relay]\nuser = [{ name = "Carol", password = "", role = "faculty" },\n'
+                                                 "  {name='Dan',password=\"\",role='moderator'}]\n")
+
+
+def test_relay_passwords_come_out_of_the_copies_earlier_updates_kept(tmp_path: Path) -> None:
+    """Every update before this one kept settings.toml as it stood, passwords and all: they come out once, each copy
+    otherwise byte for byte as it was (its line endings too)."""
+    settings_path = host(tmp_path)
+    records = settings_path.parent / "records"
+    old = (b'[relay]\r\nenabled = true\r\n# password = "a long passphrase only Alice knows"\r\n\r\n[[relay.user]]\r\n'
+           b'name = "Alice"\r\npassword = "alice-long-passphrase"\r\nrole = "moderator"\r\n')
+    for version in ("0.5.0", "0.6.1"):
+        (records / migrate.BACKUPS / version).mkdir(parents=True)
+        (records / migrate.BACKUPS / version / "settings.toml").write_bytes(old)
+    said = migrate.pending(settings_path, records, settings_path.parent / "PACKAGES")
+    assert sum("0.5.0/settings.toml" in line or "0.6.1/settings.toml" in line for line in said) == 2
+    assert (records / migrate.BACKUPS / "0.5.0" / "settings.toml").read_bytes() == old  # check changes nothing
+    changed = up_to_date(settings_path)
+    assert sum("passwords" in line and "settings.toml" in line for line in changed) == 2
+    for version in ("0.5.0", "0.6.1"):
+        assert (records / migrate.BACKUPS / version / "settings.toml").read_bytes() == \
+            old.replace(b'"alice-long-passphrase"', b'""')
+    record = json.loads((records / "files.json").read_text(encoding="utf-8"))
+    assert "0.7.0/relay-passwords-out-of-copies" in record["steps"]
+    assert up_to_date(settings_path) == []  # once
+
+
+def test_console_passwords_come_out_of_the_versions_of_dedicated_toml_kept_before(tmp_path: Path) -> None:
+    """Up to 0.7.0, each version of a server's dedicated.toml kept around a quick action or a repair (records/settings/)
+    held its console passwords: they come out once, where each was noted in the version's about.json (putting it back
+    keeps the file's own then), each copy otherwise byte for byte as it was and its time kept. A join password stays."""
+    settings_path = host(tmp_path)
+    records = settings_path.parent / "records"
+    folder = records / "settings" / "alpha" / "dedicated.toml" / "20261101-101010"
+    folder.mkdir(parents=True)
+    old = (b'[rcon]\r\npassword = "console-secret"\r\n\r\n[defaults]\r\npassword = "join-us"\r\n\r\n'
+           b'[[server]]\r\nname = "Alpha"\r\nrcon_password = \'alphas-own\'\r\n')
+    copy = folder / "dedicated.toml"
+    copy.write_bytes(old)
+    (folder / "about.json").write_text(json.dumps({"time": 1.0, "how": "as Huragok first found it", "sha256": "x"}),
+                                       encoding="utf-8")
+    when = 1_700_000_000
+    import os
+
+    os.utime(copy, (when, when))
+    said = migrate.pending(settings_path, records, settings_path.parent / "PACKAGES")
+    assert any("records/settings/alpha/dedicated.toml/20261101-101010" in line for line in said)
+    assert copy.read_bytes() == old  # check changes nothing
+    changed = up_to_date(settings_path)
+    assert sum("console passwords" in line and "20261101-101010" in line for line in changed) == 1
+    assert copy.read_bytes() == old.replace(b'"console-secret"', b'""').replace(b"'alphas-own'", b'""')
+    assert copy.stat().st_mtime == when
+    about = json.loads((folder / "about.json").read_text(encoding="utf-8"))
+    assert about["left_out"] == ["rcon.password", "server[0].rcon_password"] and about["how"] == "as Huragok first found it"
+    assert up_to_date(settings_path) == []  # once

@@ -42,6 +42,7 @@ LOOKALIKE = 0.85  # how like a staff member's a name has to be, to say so
 LOOKS_THE_SAME = str.maketrans({"0": "o", "1": "l", "i": "l", "|": "l", "!": "l", "3": "e", "4": "a", "@": "a", "5": "s", "$": "s", "7": "t"})
 NAME_WAIT_SECONDS = 60.0  # a join with no name (0.10) waits this long for it (state.named): then its cards go with what's known
 NAMED_BY_ID = {"rcon.leave", "rcon.refused", "rcon.cheat"}  # the player as `id` and `name`, which 0.10 may leave blank
+REPEAT = "repeat:"  # [discord_posts] + kind + ":" + server: an ongoing problem's alert, said lately. Its value is when the problem began, its time when it was last said
 
 # Every event a feed cares about, and who makes its card. The ones that need more than the event are methods below.
 ABOUT_SOMEONE = (("target_id", "target_name"), ("player_id", "player_name"))
@@ -92,6 +93,9 @@ TAKES_NEWS_DOWN = {"server.restarted", "server.crashed", "server.stopped", "serv
 NEWS_THAT_GOES = {"servers-restart-planned", "servers-countdown", "seeding-wanted"}
 EVENTS = (*SIMPLE, "server.countdown_cancelled", "server.plan_cancelled", "commands.request_decided", "moderation.action", "moderation.seen", "server.stopped", "server.recovered", "rcon.phase", "rcon.join", "rcon.leave", "rcon.refused", "rcon.connected", "stats.game", "stats.season", "state.named")
 GALLERY_PER_POST = 10  # a message holds 10 cards
+STOPS = {"channel": "A channel stops being posted to", "webhook": "A channel stops being posted to", "threads": "Contact staff stops opening threads",
+         "members": "Huragok's roles stop being put right", "reading": "The console stops being cleared"}  # what a refusal stops, by its tag's kind: else a channel's name, topic or voice status
+DOING = {"rename": "renaming", "voice": "the voice status of", "threads": "opening threads in", "reading": "reading"}  # the dashboard's words for it: else "posts to"
 
 
 @dataclass
@@ -135,10 +139,47 @@ class Feeds:
         self.games: dict[str, float] = {}  # server -> when its game started: a `finished` without one is the next game's
         self.blocked: dict[str, str] = {}  # where it's posted -> why Discord refused it
         self.unnamed: dict[tuple[str, str], Event] = {}  # (server, player ID) -> a join with no name yet (0.10), until it has one
+        self.kept: Any = None  # the database, once the part has one (keep_in): what's been said of an ongoing problem outlives a restart
 
     @property
     def config(self) -> DiscordConfig:
         return self.part.file
+
+    # What's kept through a restart ---------------------------------------------------------------------------------
+
+    def _repeat_seconds(self) -> float:
+        return float(self.config.feed("alerts").get("repeat_minutes", 30) or 0) * 60
+
+    def keep_in(self, db: Any) -> None:
+        """Ongoing problems kept in the database from now on, and the ones a restart came in the middle of picked up
+        again: an alert said a minute before Huragok restarted isn't said again the moment it's back, and when the
+        problem's over its recovery still says for how long. What's past its `repeat_minutes` goes."""
+        self.kept = db
+        db.execute("DELETE FROM discord_posts WHERE key LIKE ? AND time <= ?", (REPEAT + "%", self.clock() - self._repeat_seconds()))
+        for row in db.query("SELECT key, value, time FROM discord_posts WHERE key LIKE ?", (REPEAT + "%",)):
+            kind, _, server = str(row["key"]).removeprefix(REPEAT).partition(":")
+            try:
+                since = float(row["value"])
+            except ValueError:
+                since = float(row["time"])
+            problem = self.problems.setdefault(server, Problem(since))
+            problem.since = min(problem.since, since)
+            problem.posted[kind] = float(row["time"])
+
+    def _said(self, server: str, kind: str) -> None:
+        """An ongoing problem's alert has just been said: kept, with what's out of its window gone."""
+        if self.kept is None:
+            return
+        problem = self.problems[server]
+        now = problem.posted[kind]
+        self.kept.execute("DELETE FROM discord_posts WHERE key LIKE ? AND time <= ?", (REPEAT + "%", now - self._repeat_seconds()))
+        self.kept.execute("INSERT OR REPLACE INTO discord_posts (key, message, value, time) VALUES (?, '', ?, ?)", (f"{REPEAT}{kind}:{server}", str(problem.since), now))
+
+    def _unsaid(self, server: str, kinds: Any) -> None:
+        """These of a server's problems are over: a new one is news, not a repeat, after a restart too."""
+        keys = [f"{REPEAT}{kind}:{server}" for kind in kinds]
+        if self.kept is not None and keys:
+            self.kept.execute(f"DELETE FROM discord_posts WHERE key IN ({', '.join('?' for _ in keys)})", keys)
 
     # What's happened -----------------------------------------------------------------------------------------------
 
@@ -202,6 +243,7 @@ class Feeds:
             self.part.tickets.slow_over(event.server or "")
             problem = self.problems.get(event.server or "")
             if problem is not None:  # it's over: slow again is news, not a repeat, and this was never downtime for a start to say it's back from
+                self._unsaid(event.server or "", [kind for kind in SLOW_KINDS if kind in problem.posted])
                 for kind in SLOW_KINDS:
                     problem.posted.pop(kind, None)
                 if not problem.posted:
@@ -381,6 +423,8 @@ class Feeds:
 
     def _recovered(self, event: Event) -> Card | None:
         problem = self.problems.pop(event.server or "", None)
+        if problem is not None:
+            self._unsaid(event.server or "", list(problem.posted))
         if self.part.tickets.problem_over(event.server or ""):  # it says so on its own card
             return None
         if problem is None or not self.config.section("feed", "alerts").get("recovery_summary", True):
@@ -564,6 +608,7 @@ class Feeds:
         if last is not None and now - last < float(options.get("repeat_minutes", 30) or 0) * 60:
             return False
         problem.posted[card.kind] = now
+        self._said(card.server, card.kind)
         return True
 
     def ping_of(self, options: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
@@ -638,7 +683,7 @@ class Feeds:
     def refused(self, tag: str, why: str) -> None:
         if tag and tag not in self.blocked:
             self.blocked[tag] = why
-            what = "A channel stops being posted to" if tag.startswith(("channel:", "webhook:")) else "A channel's name, topic or voice status stops being changed"
+            what = STOPS.get(tag.partition(":")[0], "A channel's name, topic or voice status stops being changed")
             log.warning("%s: Discord refused it (%s). `/huragok check` or J says what's wrong", what, why)
 
     def unblock(self) -> None:
@@ -650,11 +695,13 @@ class Feeds:
         lines = []
         for tag, why in self.blocked.items():
             kind, _, place = tag.partition(":")
+            if kind == "members":  # the Discord's, not a channel's
+                lines.append(f"Discord refused reading its members, for Huragok's roles: {why}")
+                continue
             facts = self.part.facts
             channel = facts.find_channel(place) if facts is not None and kind != "webhook" else None
             where = f"#{channel.get('name')}" if channel else "a channel" if kind != "webhook" else "a webhook"
-            doing = {"rename": "renaming", "voice": "the voice status of"}.get(kind, "posts to")
-            lines.append(f"Discord refused {doing} {where}: {why}")
+            lines.append(f"Discord refused {DOING.get(kind, 'posts to')} {where}: {why}")
         return lines
 
     def server_up(self, server: str) -> None:

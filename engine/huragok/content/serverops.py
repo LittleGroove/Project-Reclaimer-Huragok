@@ -123,7 +123,7 @@ def rename_server(settings: Settings, server: ServerConfig, new_name: str, say: 
         # under the old name (audit 2026-11, 7.6)
         moves = [(data_dir, data_dir.with_name(new_slug))] if data_dir.name.startswith(old_slug) else []
         moves += [(settings.record_file(old_slug), settings.record_file(new_slug)),
-                  (settings.console_log(old_slug), settings.console_log(new_slug)),
+                  *zip(settings.console_logs(old_slug), settings.console_logs(new_slug)),  # and its rotated copies
                   (settings.faulted_file(old_slug), settings.faulted_file(new_slug)),
                   (settings.records / "playlists" / old_slug, settings.records / "playlists" / new_slug)]
         for source, target in moves:

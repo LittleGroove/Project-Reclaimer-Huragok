@@ -4,8 +4,12 @@ Disk: what piles up and is safe to remove, each with its size: program files an 
 (`project-reclaimer.exe.old`, records/previous-program/ but the newest), the old copies a Workshop update left
 (.huragok-workshop-previous/; never one whose item is missing from the live folder, which may be the only copy
 left), SteamCMD's copies of mods no server lists any more (data/workshop-cache), a content folder set aside when
-a server got its own, and Huragok's own old versions (records/previous-*/ but the newest by version number, the
-one records/last-update.json names kept too). Chat logs are never offered: they're the record of what was said.
+a server got its own, Huragok's own old versions (records/previous-*/ but the newest by version number, the
+one records/last-update.json names kept too), the server program downloads 0.6 left (records/program-download/),
+the host's files as updates found them (records/previous-files/), what was moved out of a content folder rather than
+deleted (`content set aside`, which nothing puts back: the offer says so) and engine files an MCC update's copy renamed
+(<name>.dll.before-<when>). Each is only offered: nothing goes unless the host picks it. Chat logs are never offered:
+they're the record of what was said.
 
 Firewall: `dedicated check` prints the New-NetFirewallRule commands for the configured ports. Each rule gets a
 name of its own (its protocol and ports) and is only added when it isn't there, so running them again does
@@ -45,6 +49,7 @@ if TYPE_CHECKING:
 FIREWALL = re.compile(r'New-NetFirewallRule -DisplayName "(?P<name>[^"]+)" (?P<rest>.*?-Protocol (?P<protocol>\w+) '
                       r'-LocalPort (?P<ports>\d+(?:[-,]\d+)*).*)$')
 CRLF = chr(13) + chr(10)  # PowerShell scripts end lines the Windows way
+DOWNLOADS_0_6 = "program-download"  # in records/: the server program releases 0.6 installed from; unused since 0.7.0
 
 
 @dataclass
@@ -132,6 +137,82 @@ def _workshop_copies(settings: Settings) -> list[Leftover]:
     return found
 
 
+def _version_order(name: str) -> tuple[int, Any, str]:
+    try:
+        return (1, version_key(name), name)
+    except UpdateError:
+        return (0, (), name)
+
+
+def _kept_files(settings: Settings) -> list[Leftover]:
+    """records/previous-files/: the host's own files as each update found them, before it brought them up to date
+    (updates/hostfiles.py). Nothing reads them: they're there to look back at what an update changed."""
+    from ..updates.hostfiles import BACKUPS
+
+    folder = settings.records / BACKUPS
+    versions = sorted((p.name for p in folder.iterdir() if p.is_dir()), key=_version_order) if folder.is_dir() else []
+    size = _size(folder) if versions else 0
+    if not size:
+        return []
+    span = versions[0] if len(versions) == 1 else f"{versions[0]} to {versions[-1]}"
+    return [Leftover(f"records/{BACKUPS}", folder, size,
+                     f"your settings files as the updates from {span} found them, before bringing them up to date "
+                     "(passwords and the bot's token taken out). Nothing reads them; once deleted, you can't look "
+                     "back at what an update changed")]
+
+
+def _set_aside(settings: Settings) -> list[Leftover]:
+    """Each content folder's `content set aside` beside it: what was moved out of it rather than deleted (custom games
+    and variants the host set aside, layouts a mod's newer ones replaced, and 0.6's hand copies of mods it swapped for
+    the Workshop's). Nothing puts any of it back, so the offer says what deleting it loses."""
+    from .catalogue import SET_ASIDE
+
+    owners: dict[Path, list[str]] = {}
+    for server in settings.servers:
+        if server.content_dir is not None:
+            owners.setdefault(server.content_dir.parent / SET_ASIDE, []).append(server.name)
+    found: list[Leftover] = []
+    for aside, names in owners.items():
+        try:
+            if not aside.is_dir() or not any(aside.iterdir()):
+                continue
+        except OSError:
+            continue
+        found.append(Leftover(f"{aside.parent.name}/{aside.name}", aside, _size(aside),
+                              f"what was moved out of {' and '.join(names)}'s content folder rather than deleted: "
+                              "custom games and variants set aside, older copies of layouts, and hand copies of mods "
+                              "0.6 swapped for the Workshop's. Nothing puts them back by itself; move back what you "
+                              "want first, as once deleted they're gone"))
+    return found
+
+
+def _engine_copies(settings: Settings) -> list[Leftover]:
+    """The engine files (halo3.dll, …) an MCC update's copy renamed to <name>.before-<when> in each game folder
+    (copy_engine). Never from a game folder that is MCC's own: Huragok never writes there."""
+    from .gamefiles import into_mcc
+    from .newserver import game_folders
+
+    found: list[Leftover] = []
+    seen: set[Path] = set()
+    for game in game_folders(settings):
+        try:
+            real = game.resolve()
+        except OSError:
+            real = game
+        if real in seen or into_mcc(game):
+            continue
+        seen.add(real)
+        for relative in engine_files(game):
+            engine = game / relative
+            for old in sorted(engine.parent.glob(f"{engine.name}.before-*")):
+                if old.is_file():
+                    found.append(Leftover(f"{game.parent.name}/{game.name}/{Path(relative).parent.as_posix()}/{old.name}",
+                                          old, _size(old),
+                                          f"{engine.name} as it was before MCC's newer one was copied in (still in use "
+                                          "by a server that was running then, until it restarts)"))
+    return found
+
+
 def cleanable(settings: Settings) -> list[Leftover]:
     found: list[Leftover] = []
     folders = [settings.home, *settings.server_folders]
@@ -149,7 +230,15 @@ def cleanable(settings: Settings) -> list[Leftover]:
                                   "server program copies Huragok replaced (the newest set is kept)"))
     for old in _huragok_backups(settings):
         found.append(Leftover(f"records/{old.name}", old, _size(old), "an older Huragok (the newest is kept)"))
+    downloads = settings.records / DOWNLOADS_0_6
+    if downloads.is_dir() and any(downloads.iterdir()):
+        found.append(Leftover(f"records/{DOWNLOADS_0_6}", downloads, _size(downloads),
+                              "Project Reclaimer releases Huragok 0.6 downloaded to install; nothing reads them since "
+                              "0.7.0"))
+    found.extend(_kept_files(settings))
     found.extend(_workshop_copies(settings))
+    found.extend(_set_aside(settings))
+    found.extend(_engine_copies(settings))
     listed: dict[Path, set[str]] = {}
     for server in settings.servers:
         listed.setdefault(server.folder, set()).update(str(i) for i in server.workshop_items)

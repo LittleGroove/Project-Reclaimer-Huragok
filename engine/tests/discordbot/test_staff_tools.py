@@ -283,6 +283,35 @@ def test_calladmin_tells_staff_with_the_chat_and_keeps_to_its_cooldown(tmp_path:
     run(scenario())
 
 
+def test_a_calls_cooldown_outlives_a_restart(tmp_path: Path, run: Any, fake: FakeDiscord) -> None:
+    """It lived only in memory: a player could call again the moment Huragok was back."""
+    kept = tmp_path / "kept.sqlite3"
+
+    def on_a_file(settings: Any) -> None:  # tests' databases are otherwise in memory
+        settings.database = kept
+
+    async def scenario() -> None:
+        bot_file(tmp_path, "calls")
+        async with running(tmp_path, adjust=on_a_file) as (huragok, rcon, _):
+            await up(huragok)
+            await rcon.join(3, "Alice", ALICE)
+            await rcon.chat(ALICE, "Alice", "!calladmin Bravo is team killing")
+            await wait_for(lambda: any("staff have been told" in line for line in tells_to(rcon, ALICE)), timeout=10)
+            await wait_for(lambda: len(cards_of(fake)) == 1, timeout=15)
+        async with running(tmp_path, adjust=on_a_file) as (huragok, rcon, _):  # Huragok restarted, a moment later
+            part = await up(huragok)
+            await rcon.join(3, "Alice", ALICE)
+            await rcon.chat(ALICE, "Alice", "!calladmin again")
+            answered = lambda: [line for line in tells_to(rcon, ALICE) if "can't reach anyone" in line or "staff have been told" in line]  # noqa: E731
+            await wait_for(answered, timeout=10)
+            assert "can't reach anyone" in answered()[0]
+            await wait_for(lambda: part.outbox.waiting == 0, timeout=10)
+            assert len(cards_of(fake)) == 1
+            assert huragok.storage.query("SELECT key FROM discord_posts WHERE key LIKE 'called:%'")  # kept, by the player's ID
+
+    run(scenario())
+
+
 def test_with_no_discord_there_are_no_discord_commands(tmp_path: Path, run: Any, fake: FakeDiscord) -> None:
     """A host who never set the bot up: players aren't offered what would reach nobody, and !help doesn't list it."""
     async def scenario() -> None:

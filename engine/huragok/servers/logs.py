@@ -5,8 +5,9 @@
   the tail follows. Lines start with the UTC time (0.9), or from 0.10 with what
   they're about ("[server] ", "[rcon] ", "[online] ", "[looks] "…): some in new words
   (TAGGED), some as before with a small first letter ("[server] playlist selected: …").
-- data/<server>/status.json: rewritten every 5 s while the server runs. Its
-  `updated` going stale is the surest sign of a stuck server.
+- data/<server>/status.json: rewritten while the server runs, as anything changes
+  and about once a minute otherwise (Project Reclaimer 0.10.9). Its `updated` going
+  stale is the surest sign of a stuck server.
 - the built-in supervisor's console (when our backend runs it): CONSOLE_PATTERNS.
 
 Every file is UTF-8, whatever the console code page says. On Windows the files are

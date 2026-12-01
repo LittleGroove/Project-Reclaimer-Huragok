@@ -286,6 +286,48 @@ def test_a_quick_action_is_written_as_shown_or_not_at_all(tmp_path: Path) -> Non
     assert inline.read_text(encoding="utf-8") == written
 
 
+def test_a_kept_version_of_dedicated_toml_never_holds_a_console_password(tmp_path: Path) -> None:
+    """The versions kept around a quick action, a repair or a version put back stay for good, so no console password
+    is in one: [rcon] password and each server's own rcon_password come out, and where each was is noted, so putting
+    the version back keeps the one the file has then. A join password stays: the players are told it."""
+    settings_path = setup_root(tmp_path)
+    settings = load(settings_path)
+    config = settings.servers[0].config_path
+    owner = quickactions.owner_of(config)
+    set_server_setting(config, ALPHA, "rcon_password", "alphas-own-secret")
+    set_table_key(config, "defaults", "password", "join-us")
+    first = quickactions.keep_current_version(settings, owner, config)
+    assert first is not None and set(first.left_out) == {"rcon.password", "server[0].rcon_password"}
+    copy = versions.read(first)
+    assert "secretsecret" not in copy and "alphas-own-secret" not in copy and 'password = "join-us"' in copy
+    # The console taken off by hand, kept so: that version had none, so nothing was left out of it.
+    set_table_key(config, "rcon", "password", "")
+    set_server_setting(config, ALPHA, "rcon_password", "", add=False)
+    off = quickactions.keep_current_version(settings, owner, config)
+    assert off is not None and off.left_out == ()
+    # On again with a new password, then the first version put back: the password the file has now is kept; the
+    # server's own, which the file has none of now, is said, to set again.
+    set_table_key(config, "rcon", "password", "back-again-secret")
+    said = quickactions.put_back(settings, config, first)
+    data = read_toml(config)
+    assert data["rcon"]["password"] == "back-again-secret" and data["server"][0]["rcon_password"] == ""
+    assert data["defaults"]["password"] == "join-us"
+    assert any(f"{ALPHA}'s rcon_password" in line for line in said) and not any("[rcon]" in line for line in said)
+    # The version with the console off put back: off, as the host asked.
+    assert quickactions.put_back(settings, config, off) == []
+    assert read_toml(config)["rcon"]["password"] == ""
+    kept = quickactions.history(settings, config)
+    assert kept[0].how == f"put back: the version of {off.stamp}"
+    assert all("secret" not in versions.read(version) for version in kept)
+    # Written as an inline table or a dotted key at the top of the file, it comes out too.
+    from huragok.updates.hostfiles import without_console_passwords
+
+    assert without_console_passwords('rcon = { password = "x-secret", address = "0.0.0.0" }\n') == \
+        ('rcon = { password = "", address = "0.0.0.0" }\n', ["rcon.password"])
+    assert without_console_passwords('rcon.password = "x-secret"\n[defaults]\npassword = "join"\n') == \
+        ('rcon.password = ""\n[defaults]\npassword = "join"\n', ["rcon.password"])
+
+
 def test_the_console_for_one_server_of_several_and_a_port_of_its_own(tmp_path: Path) -> None:
     """A folder whose servers have passwords of their own: the console goes in the server's own block
     (rcon_password); its TCP port, its game port's number, taken on this PC: an rcon_port of its own."""
@@ -666,7 +708,9 @@ def test_a_rename_takes_everything_under_its_name_along(tmp_path: Path) -> None:
     settings_path, settings = _rename_root(tmp_path)
     server = settings.servers[0]
     old = server.slug
-    for path in (settings.console_log(old), settings.faulted_file(old), settings.records / "playlists" / old / "x" / "1.json"):
+    rotated = settings.logs / f"console-{old}.log.1"  # rotated away as it last started
+    for path in (settings.console_log(old), rotated, settings.faulted_file(old),
+                 settings.records / "playlists" / old / "x" / "1.json"):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}", encoding="utf-8")
     server.content_dir.mkdir(parents=True, exist_ok=True)
@@ -678,9 +722,10 @@ def test_a_rename_takes_everything_under_its_name_along(tmp_path: Path) -> None:
     renamed = load(settings_path)
     new = next(s for s in renamed.servers if s.name == "Gamma Server")
     assert new.slug != old
-    for path in (renamed.console_log(new.slug), renamed.faulted_file(new.slug), renamed.records / "playlists" / new.slug / "x" / "1.json"):
+    for path in (renamed.console_log(new.slug), renamed.logs / f"console-{new.slug}.log.1", renamed.faulted_file(new.slug),
+                 renamed.records / "playlists" / new.slug / "x" / "1.json"):
         assert path.is_file(), path
-    assert not renamed.console_log(old).exists() and not renamed.faulted_file(old).exists()
+    assert not renamed.console_log(old).exists() and not renamed.faulted_file(old).exists() and not rotated.exists()
     markers = list(aside_folders(new.content_dir).glob(f"*{MARKER}"))
     assert [m.name for m in markers] == [f"{new.slug}-20261102-010101{MARKER}"]
     moves = json.loads(markers[0].read_text(encoding="utf-8"))["moves"]

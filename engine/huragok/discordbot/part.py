@@ -58,6 +58,10 @@ KICK_BLOCKS = (600, 1800, 3600, 7200)  # how long the server keeps someone off, 
 KICK_COUNT_RESETS = 86400
 SIGN_IN_PAUSE_SECONDS = 1.5
 LOOK_SECONDS = 300.0  # what's in the Discord is read again this often, for what's waiting and for a feed that was refused
+LOOK_QUIET_SECONDS = 5.0  # a change in the Discord (a channel, a role) is read this long after the last of a burst of them
+LOOK_AT_MOST_SECONDS = 30.0  # however long the burst goes on: a read this long after its first
+CALLED = "called:"  # [discord_posts] + the player's ID: when they last called the staff, kept so a restart doesn't let the next call straight through
+GUARDED = ("channel:", "webhook:", "rename:", "voice:", "threads:", "members:", "reading:")  # what a refusal (401, 403, 404) stops until Discord's read again (feeds.blocked)
 
 
 
@@ -91,6 +95,8 @@ class DiscordPart(Part):
     _waiting_until = 0.0  # monotonic: Discord asked for a long wait, on the dashboard until it's over
     _waiting_why = ""
     _looked = 0.0  # monotonic: when Discord was last read
+    _look_due = 0.0  # monotonic: when to read it for the changes Discord's told of (look_soon); 0, none waiting
+    _look_first = 0.0  # monotonic: the first of those changes
     looking = 0  # reads of Discord under way
 
     async def setup(self) -> None:
@@ -134,8 +140,8 @@ class DiscordPart(Part):
         self._console_sweeping = False
         self._restarting = asyncio.Lock()
         self.ctx.moderation.adds_to_bans(self.appeals.in_the_reason)
-        self._called: dict[str, float] = {}  # player -> when they last called staff
         self.ctx.db.migrate(SCHEMA)
+        self.feeds.keep_in(self.ctx.db)
         self.status = Status(self)
         self.ctx.spawn("Discord's outbox", self.outbox.run)
         self._say_warnings(self.file)
@@ -475,15 +481,19 @@ class DiscordPart(Part):
     # In game ------------------------------------------------------------------------------------------------
 
     def _call(self, server: str, player_id: str, name: str, why: str) -> bool:
-        """Staff told on Discord. False if nobody's set to hear it, or this player called a moment ago."""
+        """Staff told on Discord. False if nobody's set to hear it, or this player called a moment ago: a restart in
+        between too, as when they last called is kept (discord_posts), and dropped once it's past `cooldown_seconds`."""
         options = self.file.section("feed", "calls")
         now = time.time()
-        if now - self._called.get(player_id, 0.0) < float(options.get("cooldown_seconds", 0) or 0):
+        cooldown = float(options.get("cooldown_seconds", 0) or 0)
+        last = self.ctx.db.query("SELECT time FROM discord_posts WHERE key = ?", (CALLED + player_id,))
+        if last and now - float(last[0]["time"]) < cooldown:
             return False
         card = cards.called(self.file, server, name, why, self.recent_chat(server, int(options.get("recent_lines", 0) or 0)), player_id)
         if self.file.mode == "off" or not self.feeds.reaches(card):
             return False
-        self._called[player_id] = now
+        self.ctx.db.execute("DELETE FROM discord_posts WHERE key LIKE ? AND time <= ?", (CALLED + "%", now - cooldown))
+        self.ctx.db.execute("INSERT OR REPLACE INTO discord_posts (key, message, value, time) VALUES (?, '', '', ?)", (CALLED + player_id, now))
         self.feeds.deliver(card)
         self.tell_staff_in_game(callout("request", f"{self.ctx.names.public(player_id, name)} called for an admin" + (f": {why}" if why else ".")), skip=player_id)
         return True
@@ -734,6 +744,10 @@ class DiscordPart(Part):
     async def look(self) -> None:
         await self.reload()
         self.feeds.flush()
+        if self._look_due and time.monotonic() >= self._look_due:  # the changes Discord told of have stopped coming
+            self._look_due = self._look_first = 0.0
+            if self._token:
+                self.look_at_discord()
         if not self._token and self.file.mode == "webhook" and time.monotonic() - self._looked >= LOOK_SECONDS:  # no bot means no look at Discord, and one refusal shouldn't stop a webhook for good
             self._looked = time.monotonic()
             self.feeds.unblock()
@@ -821,6 +835,15 @@ class DiscordPart(Part):
             self.tidy_paused.clear()
         except DiscordError as error:
             self.log.info("Couldn't read Discord just now: %s", error)
+
+    def look_soon(self) -> None:
+        """Something's changed in the Discord (a channel, a role, the bot's own roles): it's read again once the changes
+        stop coming for LOOK_QUIET_SECONDS, and LOOK_AT_MOST_SECONDS after the first however long they go on. A read is
+        seven requests, and each of these events was one: a category dragged, permissions ticked one at a time, or the
+        bot's own renames, one after another."""
+        now = time.monotonic()
+        self._look_first = self._look_first or now
+        self._look_due = min(now + LOOK_QUIET_SECONDS, self._look_first + LOOK_AT_MOST_SECONDS)
 
     def look_at_discord(self) -> None:
         """What's in the Discord now, for the panels: in the background, and a failure only leaves the last look."""
@@ -913,8 +936,14 @@ class DiscordPart(Part):
         self.ctx.refresh_problems()
 
     def _refused(self, job: Job, error: DiscordError) -> None:
-        if not isinstance(error, BadToken) and error.status in (401, 403, 404) and job.tag.startswith(("channel:", "webhook:", "rename:", "voice:")):  # one bad card (a 400) says nothing about the channel
-            self.feeds.refused(job.tag, str(error))
+        self.refused(job.tag, error)
+
+    def refused(self, tag: str, error: DiscordError) -> None:
+        """Discord said no: to the outbox, or to a request made straight away (role sync's member list, Contact's
+        threads, the console's look at its channel). A 401, 403 or 404 about a place stops it being asked again until
+        Discord's read again or the file changes, as 10,000 refusals in 10 minutes block this PC's address."""
+        if not isinstance(error, BadToken) and error.status in (401, 403, 404) and tag.startswith(GUARDED):  # one bad card (a 400) says nothing about the channel
+            self.feeds.refused(tag, str(error))
             self.ctx.refresh_problems()
         if isinstance(error, BadToken):
             self.set_state("waiting", f"Discord refused the token: fix it in Huragok's window (J). ({error})")

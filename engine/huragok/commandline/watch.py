@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from ..servers.logs import open_shared
 from ..window.tui import Parts, content_colour
 from .shell import console as out
 
@@ -69,7 +70,7 @@ def follow(path: Path, *, tail_bytes: int = 32 * 1024, poll: float = 0.5, once: 
             offset, rest = 0, b""
         if size > offset:
             try:
-                with path.open("rb") as file:
+                with open_shared(path) as file:  # never in the way of a start rotating a console log (Windows)
                     file.seek(offset)
                     chunk = file.read(min(size - offset, 4 * 1024 * 1024))
             except OSError:

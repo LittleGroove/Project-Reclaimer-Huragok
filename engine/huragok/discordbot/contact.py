@@ -99,12 +99,16 @@ class Contact:
         staff_channel = self.part.feeds.channel_id({"channel": line.get("channel") or "reports"})
         if not channel or not line.get("post", True) or not staff_channel or f"channel:{staff_channel}" in self.part.feeds.blocked:  # staff wouldn't hear: no thread nobody's watching
             return ""
+        threads = f"threads:{channel}"
+        if threads in self.part.feeds.blocked:  # refused already: anyone can press the button, and every refusal counts against this PC's address
+            return ""
         name = f"{category or say(config, 'contact.title')}: {member_name}"[:100]
         try:
             thread = await to_thread(rest.start_private_thread, token, channel, name)
             await to_thread(rest.add_thread_member, token, str(thread["id"]), member)
         except rest.DiscordError as error:
             log.warning("Couldn't open a private thread for Contact staff: %s", error)
+            self.part.refused(threads, error)  # until Discord's read again
             return ""
         thread_id = str(thread["id"])
         card = cards.contacted(config, member_name, category, text, f"contact:{member}", mention=f" (<@{member}>)")

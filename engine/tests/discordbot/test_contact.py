@@ -534,3 +534,26 @@ def test_contact_cant_be_opened_again_straight_away(tmp_path: Path, run: Any, fa
 
     run(scenario())
 
+
+
+def test_a_thread_discord_refuses_isnt_asked_for_at_every_press(tmp_path: Path, run: Any, fake: FakeDiscord) -> None:
+    """The button's in a channel anyone can read, and a refused thread opens no ticket, so nothing made them wait: each
+    press was a request Discord refused (10,000 refusals in 10 minutes block this PC's address). Refused once, it waits
+    for Discord to be read again, as a refused channel does."""
+    async def scenario() -> None:
+        bot_file(tmp_path)
+        async with running(tmp_path) as (huragok, _, _):
+            part = await up(huragok)
+            fake.threads_refused = True
+            asked = lambda: fake.requests.count(("POST", f"/channels/{INFO}/threads"))  # noqa: E731
+            assert await part.contact.open(OTHER, "Buck", "Question", "hello") == ""
+            assert await part.contact.open("9912", "Someone", "Question", "hello") == ""
+            assert asked() == 1
+            assert any("threads" in line for line in part.problems())  # the dashboard says why
+            fake.threads_refused = False  # put right, and Discord read again: worth one more try
+            part.look_at_discord()
+            await wait_for(lambda: part.looking == 0 and not part._look_again and not part.feeds.blocked, timeout=15)
+            assert await part.contact.open(OTHER, "Buck", "Question", "hello")
+            assert asked() == 2
+
+    run(scenario())

@@ -498,6 +498,33 @@ def test_a_problem_is_one_ticket_until_its_over(tmp_path: Path, run: Any, fake: 
     run(scenario())
 
 
+def test_a_problem_said_before_a_restart_isnt_said_again_when_huragok_is_back(tmp_path: Path, run: Any, fake: FakeDiscord) -> None:
+    """One ticket per problem, added to at most once per repeat_minutes, restart or not: a server that wouldn't start
+    was said again on its card every time Huragok did, as the half hour lived only in memory."""
+    from huragok.core.events import Event
+
+    failed = Event("server.start_failed", "LG Backend Test", {"why": "exit code 3"})  # a server that's down, and stays down
+    kept = tmp_path / "kept.sqlite3"
+
+    def on_a_file(settings: Any) -> None:  # tests' databases are otherwise in memory
+        settings.database = kept
+
+    async def scenario() -> None:
+        bot_file(tmp_path)
+        async with running(tmp_path, adjust=on_a_file) as (huragok, _, _):
+            part = await up(huragok)
+            part.feeds.handle(failed)
+            await wait_for(lambda: posts_in(fake, ALERTS), timeout=15)
+        async with running(tmp_path, adjust=on_a_file) as (huragok, _, _):  # Huragok restarted, a moment later
+            part = await up(huragok)
+            part.feeds.handle(failed)
+            await wait_for(lambda: part.outbox.waiting == 0, timeout=10)
+            assert huragok.storage.query("SELECT * FROM discord_ticket_lines") == []  # nothing added to its card
+            assert len(posts_in(fake, ALERTS)) == 1
+
+    run(scenario())
+
+
 def test_a_card_someone_deleted_comes_back(tmp_path: Path, run: Any, fake: FakeDiscord) -> None:
     async def scenario() -> None:
         bot_file(tmp_path)

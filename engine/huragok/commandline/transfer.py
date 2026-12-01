@@ -38,10 +38,11 @@ from typing import Any, Callable, Iterable
 from .. import __version__
 from ..core import sysinfo
 from ..core.commandsfile import LISTED, OLD_RANK, ROLES, TITLES, player_notes
-from ..core.files import write_atomic
+from ..core.files import copy_without, read_kept, write_atomic
 from ..core.settings import Settings
 from ..core.tomledit import add_to_list, remove_from_list, set_top_key
 from ..updates.engine import UpdateError, version_key
+from ..updates.hostfiles import BEFORE_IMPORT, without_token
 from . import common
 from .common import FAILED, LAUNCHER
 from .shell import console as out
@@ -802,12 +803,18 @@ def import_export(settings: Settings, opened: Opened, *, check: bool = False, sa
     files = meta.get("files") or {}
     result = Imported()
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    aside = settings.records / f"before-import-{stamp}"
+    aside = settings.records / f"{BEFORE_IMPORT}{stamp}"
 
-    def set_aside(path: Path) -> None:
+    def set_aside(path: Path, scrub: Callable[[str], str] | None = None) -> None:
+        """The file as it was, kept in records/before-import-<when>/ for good: `scrub` takes out what has no business
+        there (the bot's token, which the new discord.toml has)."""
         if path.is_file() and not check:
             aside.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, aside / path.name)
+            if scrub is None:
+                shutil.copy2(path, aside / path.name)
+            else:
+                copy_without(path, aside / path.name, scrub)
+                shutil.copystat(path, aside / path.name)  # its time, and on Linux and macOS its privacy (600)
 
     if DATABASE_IN_ZIP in files:
         target = database_path(settings)
@@ -846,7 +853,12 @@ def import_export(settings: Settings, opened: Opened, *, check: bool = False, sa
         discord = settings.home / "discord.toml"
         if not check:
             had_token = _top_value(discord, "token") if discord.is_file() else None
-            set_aside(discord)
+            if had_token is None and discord.is_file():  # a file that can't be read as a whole: its token line
+                from ..discordbot.startover import written_token
+
+                had_token = written_token(read_kept(discord)[0])
+            # Without the token: the new file has the one in force (this install's own when the export has none)
+            set_aside(discord, without_token)
             shutil.copyfile(work / "discord.toml", discord)
             if not _top_value(discord, "token") and had_token:
                 set_top_key(discord, "token", str(had_token))  # exported without it: this install's own is kept
@@ -883,7 +895,9 @@ def import_export(settings: Settings, opened: Opened, *, check: bool = False, sa
                                                        "exported", "parts")} | {"imported": time.time()})
         write_atomic(settings.records / IMPORTS_RECORD, json.dumps(entries, indent=1))
         if aside.is_dir():
-            result.lines.append(f"what was here before is kept in records/{aside.name}")
+            result.lines.append(f"what was here before is kept in records/{aside.name}" +
+                                (" (discord.toml without the token: the one in force is in discord.toml)"
+                                 if (aside / "discord.toml").is_file() else ""))
     return result
 
 

@@ -60,6 +60,7 @@ from ..games.plays import console_refusal
 from ..lore import SIGN_OFF, callout
 from ..rcon import RconClient, RconError, masked
 from .state import ServerState
+from .statusclient import FRESH_SECONDS
 
 if TYPE_CHECKING:
     from .fleet import Fleet
@@ -102,7 +103,13 @@ MANY_RESTARTS = 6
 JOB_LIMIT = 1200.0  # a job before a start gets this long; then the server starts anyway
 
 
-INFERRED_ALIVE_SECONDS = 30.0  # without a process to watch: status.json this fresh means up
+INFERRED_ALIVE_SECONDS = 30.0  # without a process to watch: status.json this fresh means it's up (not seen up yet)
+# ...and one seen up stays up while its status.json is this fresh, its console connected or not. Project Reclaimer
+# 0.10.9 rewrites the file about once a minute, so at 30 s a console dropping for a moment (docker, command) was taken
+# for a crash about half the time, and the server restarted with its players on; attach called it gone (found in the
+# tests, 30 Nov 2026). The same 150 s as a server with no console (statusclient.FRESH_SECONDS); a frozen one is the
+# keepalive's.
+SEEN_UP_ALIVE_SECONDS = FRESH_SECONDS
 
 
 HISTORY_DAYS = 7  # what records/servers/<server>.json remembers of starts, restarts, crashes
@@ -337,11 +344,15 @@ class ServerManager:
 
     @property
     def alive(self) -> bool:
+        """Running, as the backend sees its process; without one to watch, inferred from its console and status.json:
+        a server seen up isn't taken for gone until both have been quiet for SEEN_UP_ALIVE_SECONDS."""
         known = self.backend.alive(self.server)
         if known is not None:
             return known
+        if self.state.connected:
+            return True
         age = self.state.status_age
-        return self.state.connected or (age is not None and age < INFERRED_ALIVE_SECONDS)
+        return age is not None and age < (SEEN_UP_ALIVE_SECONDS if self.phase in UP else INFERRED_ALIVE_SECONDS)
 
     @property
     def uptime(self) -> float | None:
@@ -929,7 +940,7 @@ class ServerManager:
                       unknown)
         else:  # no process to watch: its console and status.json went quiet, so it died or hung
             log.error("[%s] the server stopped answering after %s (RCON gone and status.json not written for %s): "
-                      "it died or hung", self.name, format_duration(uptime), format_duration(INFERRED_ALIVE_SECONDS))
+                      "it died or hung", self.name, format_duration(uptime), format_duration(SEEN_UP_ALIVE_SECONDS))
         self.record.remember("crash", f"exited after {format_duration(uptime)}{how}")
         self.fleet.bus.emit("server.crashed", self.name, why=f"exited after {format_duration(uptime)}{how}",
                             uptime=uptime, exit_code=code)

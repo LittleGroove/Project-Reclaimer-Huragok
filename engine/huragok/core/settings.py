@@ -41,6 +41,10 @@ from .tables import ConfigError, Table, _read_toml, _shown, check_clock_time
 SETTINGS_FILE = "settings.toml"
 COMMANDS_FILE = "commands.toml"
 LIVE_FILE = "live.json"  # in records/
+# A server's console log over CONSOLE_ROTATE_BYTES is rotated as the server starts: to .1, and .1 to .2 (huragok.log
+# rotates at the same 5 MB). The server writes straight into the file, so never while it runs.
+CONSOLE_ROTATE_BYTES = 5_000_000
+CONSOLE_KEEP = 2  # older copies kept: console-<slug>.log.1 and .2
 LAUNCHER_VARIABLE = "HURAGOK_LAUNCHER"  # start.cmd and start.sh set it to themselves
 
 
@@ -89,7 +93,7 @@ COMMAND_ACTIONS = ("start", "stop", "restart")
 PROCESS_PLACEHOLDERS = ("executable", "config", "folder", "name")
 COMMAND_PLACEHOLDERS = ("name", "slug", "service", "port", "folder", "config")
 # The least that makes sense for the timing settings; less turns a check into a busy loop, restarts healthy servers
-# (status.json is rewritten every 5 s), or makes every start or console command fail at once.
+# (0.10.9 rewrites status.json about once a minute), or makes every start or console command fail at once.
 MINIMUMS = {
     ("keepalive", "check_seconds"): 1.0,
     ("keepalive", "hang_seconds"): 30.0,
@@ -375,6 +379,11 @@ class Settings:
     def console_log(self, slug: str) -> Path:
         """logs/console-<slug>.log: what the server program printed (the process backend writes it)."""
         return self.logs / f"console-{slug}.log"
+
+    def console_logs(self, slug: str) -> list[Path]:
+        """console-<slug>.log, then the copies it was rotated to as the server started: .1, then .2 (the oldest)."""
+        path = self.console_log(slug)
+        return [path, *(path.with_name(f"{path.name}.{number}") for number in range(1, CONSOLE_KEEP + 1))]
 
     def record_file(self, slug: str) -> Path:
         """records/servers/<slug>.json: what the Superintendent remembers of the server between runs."""

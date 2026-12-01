@@ -9,7 +9,7 @@ does that, when the host asks):
 
 - its [[server]] block in settings.toml (autostart, daily restart, priority, Vergil...);
 - its records under its slug: records/servers/<slug>.json (wanted running, FAULTED, the daily restart's date), its
-  console log, its FAULTED note, its playlist history;
+  console log (and the copies it was rotated to, .1 and .2), its FAULTED note, its playlist history;
 - every row of Huragok's database that names it (stats, leaderboards, ballots, chat, kicks, timed toggles, actions,
   Discord alerts): the same server's history carries on under the new name.
 
@@ -75,7 +75,7 @@ def follow_rename(settings: Settings, storage: Any, old: ServerConfig, new: Serv
             say(f"[{new.name}] its block in {settings.path.name} stays under {old.name}: {error}")
     if old.slug != new.slug:
         moves = [(settings.record_file(old.slug), settings.record_file(new.slug)),
-                 (settings.console_log(old.slug), settings.console_log(new.slug)),
+                 *zip(settings.console_logs(old.slug), settings.console_logs(new.slug)),  # and the copies rotated away
                  (settings.faulted_file(old.slug), settings.faulted_file(new.slug)),
                  (settings.records / "playlists" / old.slug, settings.records / "playlists" / new.slug)]
         for source, target in moves:

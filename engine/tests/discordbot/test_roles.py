@@ -12,7 +12,7 @@ from conftest import ALICE, MOD, FACULTY, staff
 from test_bot_running import OTHER
 from test_links import link_file, up
 from test_standings import ENDED, report
-from testkit.fake_discord import ADMIN_ROLE, MOD_ROLE, FakeDiscord, use_fake_discord
+from testkit.fake_discord import ADMIN_ROLE, GUILD, MOD_ROLE, FakeDiscord, use_fake_discord
 from testkit.running import SERVER, running, wait_for
 
 from huragok.discordbot import rolesync
@@ -148,5 +148,31 @@ def test_without_the_server_members_switch_nothing_is_touched(tmp_path: Path, ru
             assert not rolesync.on(part, "roles")  # waiting, and the check says why
             await rolesync.put_roles_right(part)
             assert fake.role_changes == []
+
+    run(scenario())
+
+
+def test_a_member_list_discord_refused_isnt_asked_for_again_until_discord_is_read(tmp_path: Path, run: Any, fake: FakeDiscord) -> None:
+    """Reading the members is the one request a look at the roles makes for itself, and it skipped the guard the outbox
+    keeps: refused, it was asked again at every look (10,000 refusals in 10 minutes block this PC's address)."""
+    async def scenario() -> None:
+        path = roles_file(tmp_path)
+        set_switch(path, ("roles",), "sync", True)
+        async with running(tmp_path) as (huragok, _, _):
+            part = await up(huragok)
+            await wait_for(lambda: not part.roles_running, timeout=15)
+            part.roles_running = True  # the part's own looks wait: these are the test's
+            fake.flags &= ~((1 << 14) | (1 << 15))  # the portal's switch turned off since Discord was read
+            listed = lambda: fake.requests.count(("GET", f"/guilds/{GUILD}/members"))  # noqa: E731
+            before = listed()
+            await rolesync.put_roles_right(part)
+            await rolesync.put_roles_right(part)
+            assert listed() - before == 1
+            assert any("members" in line for line in part.problems())  # the dashboard says why
+            fake.flags |= 1 << 14  # turned back on, and Discord read again: worth one more try
+            part.look_at_discord()
+            await wait_for(lambda: part.looking == 0 and not part._look_again and not part.feeds.blocked, timeout=15)
+            await rolesync.put_roles_right(part)
+            assert listed() - before == 2
 
     run(scenario())

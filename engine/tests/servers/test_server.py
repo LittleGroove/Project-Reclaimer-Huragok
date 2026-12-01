@@ -20,9 +20,11 @@ from huragok.core import mailbox
 from huragok.core.events import Event, EventBus
 from huragok.core.jobs import StoppedJob
 from huragok.core.settings import load
+from huragok.servers import fleet as fleet_module
 from huragok.servers import ports as ports_module
 from huragok.servers import server as manager_module
-from huragok.servers.backends import Backend, LifecycleError, make_backend
+from huragok.servers import state as state_module
+from huragok.servers.backends import Backend, CommandBackend, DockerBackend, LifecycleError, make_backend
 from huragok.servers.fleet import Fleet, Lifecycle
 from huragok.servers.server import ServerRecord, daily_slot, next_daily, warning_text
 from huragok.servers.state import Player, ServerState
@@ -1175,6 +1177,37 @@ def test_a_malformed_request_is_answered_and_the_fleet_carries_on(world, run) ->
     run(scenario())
 
 
+def test_replies_nobody_picked_up_are_cleared_after_an_hour(world, run, monkeypatch) -> None:
+    """A reply waits in records/requests/ for whoever asked. One nobody took (a command line that gave up waiting, a
+    second window closed meanwhile) stayed there for good: nothing called clear_old_replies. The fleet clears those an
+    hour old as it starts, then every ten minutes."""
+    clock, settings, backend, fleet, manager, client, state, seen = world
+    settings.servers[0].autostart = False
+    monkeypatch.setattr(fleet_module, "time", clock)
+    folder = mailbox.folder(settings.records)
+    old, fresh = folder / "old.reply.json", folder / "fresh.reply.json"
+
+    def leave(path: Path, age: float) -> None:
+        path.write_text('{"ok": true, "message": "done"}', encoding="utf-8")
+        os.utime(path, (real_time.time() - age, real_time.time() - age))
+
+    async def scenario() -> None:
+        fleet.boot()
+        leave(old, 7200)
+        leave(fresh, 60)
+        fleet.tick(clock.now)
+        assert not old.exists() and fresh.exists()  # an hour old: gone; one a minute old waits for its asker
+        leave(old, 7200)
+        clock.now += 60
+        fleet.tick(clock.now)
+        assert old.exists()  # looked at every ten minutes, not at every tick
+        clock.now += 600
+        fleet.tick(clock.now)
+        assert not old.exists() and fresh.exists()
+
+    run(scenario())
+
+
 def test_the_first_server_found_while_running_is_booted(tmp_path: Path, run) -> None:
     root = tmp_path / "root"
     settings = load(write_root(root, []))  # Huragok started with no servers yet
@@ -1316,6 +1349,84 @@ def test_without_a_process_to_watch_a_hung_server_is_restarted_not_just_started(
         assert manager.start().ok
         await cycle(manager, clock)
         assert backend.calls[-1] == "revive"  # S after it faulted: restarted too
+
+    run(scenario())
+
+
+def written_down(kind: type[CommandBackend]) -> type[CommandBackend]:
+    """The command or docker backend as it is (no process to watch), with a start, stop and restart command, each
+    written down instead of run."""
+
+    class WrittenDown(kind):  # type: ignore[valid-type, misc]
+        def __init__(self, *args: Any) -> None:
+            super().__init__(*args)
+            self.commands = {action: action for action in ("start", "stop", "restart")}
+            self.can_start = self.can_stop = self.can_restart = True
+            self.ran: list[str] = []
+
+        async def _run(self, action: str, server: Any) -> None:
+            self.ran.append(action)
+
+    return WrittenDown
+
+
+@pytest.mark.parametrize("kind", [CommandBackend, DockerBackend], ids=["command", "docker"])
+def test_a_dropped_console_isnt_a_crash_while_status_json_is_written_once_a_minute(tmp_path, monkeypatch, run,
+                                                                                  kind) -> None:
+    """Without a process to watch, a server was up only while its console was connected or its status.json was under
+    30 s old. Project Reclaimer 0.10.9 writes status.json about once a minute, so a console dropping for a moment
+    (a network hiccup, the console restarting) was a crash about half the time, and the server was restarted with its
+    players on. A server seen up stays up until its console and its status.json have both been quiet for 150 s."""
+    clock, settings, backend, fleet, manager, client, state, seen = build_world(
+        tmp_path, monkeypatch, backend_type=written_down(kind))
+    monkeypatch.setattr(state_module, "time", clock)  # status.json's age on the same clock
+
+    async def scenario() -> None:
+        fleet.boot()
+        await cycle(manager, clock)
+        assert backend.ran == ["start"]
+        state.connected, state.status_updated = True, clock.now  # it answers, and writes status.json as it comes up
+        await cycle(manager, clock, 1)
+        assert manager.phase == "running"
+        await cycle(manager, clock, 59)  # a minute on: 0.10.9 hasn't written status.json again yet
+        state.connected = False  # its console drops; the server plays on
+        await cycle(manager, clock, 1)
+        assert manager.phase == "running" and backend.ran == ["start"] and "server.crashed" not in seen
+        state.status_updated = clock.now  # its next write, a minute after the last
+        await cycle(manager, clock, 60)
+        assert manager.phase == "running" and backend.ran == ["start"]
+        state.connected = True  # the console is back
+        await cycle(manager, clock, 1)
+        assert manager.phase == "running" and "server.crashed" not in seen
+        # Gone for real: its console quiet and status.json not written for 150 s
+        state.connected = False
+        await cycle(manager, clock, 90)
+        assert manager.phase == "backoff" and "server.crashed" in seen
+        await cycle(manager, clock, 5)
+        assert backend.ran == ["start", "restart"]  # restarted, as one that may only be hung
+
+    run(scenario())
+
+
+def test_an_attached_server_whose_console_drops_is_still_watched_while_status_json_is_fresh(tmp_path, monkeypatch,
+                                                                                           run) -> None:
+    """backend = attach: the same drop had a server watched there "no longer running", offline until its console came
+    back, and what was planned for it dropped."""
+    clock, settings, _backend, fleet, manager, client, state, seen = build_world(tmp_path, monkeypatch,
+                                                                                 backend_type=Backend)
+    monkeypatch.setattr(state_module, "time", clock)
+
+    async def scenario() -> None:
+        fleet.boot()
+        state.connected, state.status_updated = True, clock.now
+        await cycle(manager, clock)
+        assert manager.phase == "external"
+        await cycle(manager, clock, 60)
+        state.connected = False
+        await cycle(manager, clock, 1)
+        assert manager.phase == "external"
+        await cycle(manager, clock, 90)  # quiet for 151 s: gone
+        assert manager.phase == "offline"
 
     run(scenario())
 

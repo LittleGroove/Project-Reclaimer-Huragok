@@ -352,6 +352,97 @@ def test_servers_start_outside_huragoks_job_object_when_windows_allows(tmp_path:
     assert "Windows won't start servers outside Huragok's job object" in caplog.text
 
 
+# The console log -----------------------------------------------------------------------------------------------
+
+def without_a_process(backend: ProcessBackend, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, bytes]]:
+    """start() as it is, the server's process left out: what the process would have written into is noted (the
+    file's path, and what was in it by then)."""
+    handed: list[tuple[str, bytes]] = []
+
+    def popen(server: Any, command: list[str], env: dict[str, str], output: Any) -> Any:
+        output.flush()
+        handed.append((output.name, Path(output.name).read_bytes()))
+        return SimpleNamespace(pid=os.getpid(), poll=lambda: None, returncode=None)
+
+    monkeypatch.setattr(backend, "_popen", popen)
+    return handed
+
+
+def rotated(console: Path, number: int) -> Path:
+    return console.with_name(f"{console.name}.{number}")
+
+
+def test_a_console_log_over_5_mb_is_rotated_as_the_server_starts_and_two_old_ones_kept(tmp_path: Path, run,
+                                                                                     monkeypatch) -> None:
+    """logs/console-<server>.log was never rotated (15 MB a day on a busy server). The server writes straight into it,
+    so it's rotated only as the server starts, before the process opens it: over 5 MB it moves to .1, .1 to .2, and
+    the oldest goes."""
+    backend, (server,) = sleeper_backend(tmp_path)
+    handed = without_a_process(backend, monkeypatch)
+    console = backend.console_path(server)
+
+    async def start() -> None:
+        backend.managed.pop(server.name, None)  # the run before is over
+        await backend.start(server)
+
+    console.parent.mkdir(parents=True, exist_ok=True)
+    console.write_bytes(b"a small run\n")
+    run(start())
+    assert not rotated(console, 1).exists() and console.read_bytes().startswith(b"a small run\n")  # added to
+    first = console.read_bytes() + b"x" * 5_000_000 + b"\nthe first big run\n"
+    console.write_bytes(first)
+    run(start())
+    assert rotated(console, 1).read_bytes() == first and not rotated(console, 2).exists()
+    text = console.read_text(encoding="utf-8")
+    assert text.startswith("──── ") and " started by the Superintendent " in text and text.count("\n") == 1
+    assert handed[-1] == (str(console), console.read_bytes())  # the process was given the new file, its line first
+    second = console.read_bytes() + b"y" * 5_000_000 + b"\nthe second big run\n"
+    console.write_bytes(second)
+    run(start())
+    assert rotated(console, 1).read_bytes() == second and rotated(console, 2).read_bytes() == first
+    third = console.read_bytes() + b"z" * 5_000_000 + b"\n"
+    console.write_bytes(third)
+    run(start())
+    assert rotated(console, 1).read_bytes() == third and rotated(console, 2).read_bytes() == second  # two kept
+    assert not rotated(console, 3).exists()
+
+
+def test_a_console_log_that_cant_be_rotated_is_added_to_and_the_server_still_starts(tmp_path: Path, run, monkeypatch,
+                                                                                    caplog) -> None:
+    """Something holding the file (an editor; on Windows a leftover process of the run before) mustn't stop a start."""
+    backend, (server,) = sleeper_backend(tmp_path)
+    handed = without_a_process(backend, monkeypatch)
+    console = backend.console_path(server)
+    console.parent.mkdir(parents=True, exist_ok=True)
+    big = b"x" * 5_000_001 + b"\n"
+    console.write_bytes(big)
+
+    def refused(source: Path, target: Path) -> None:
+        raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+
+    monkeypatch.setattr(lifecycle_module, "replace", refused)
+    with caplog.at_level(logging.WARNING):
+        run(backend.start(server))
+    assert backend.alive(server) and handed and console.read_bytes().startswith(big)
+    assert not rotated(console, 1).exists()
+    assert f"couldn't rotate {console.name}" in caplog.text
+
+
+def test_the_last_console_lines_reach_back_past_a_rotation(tmp_path: Path) -> None:
+    """The FAULTED note's last 200 lines: a run that failed just after its console log was rotated still shows the
+    lines before it, as before rotation."""
+    backend, (server,) = sleeper_backend(tmp_path)
+    console = backend.console_path(server)
+    console.parent.mkdir(parents=True, exist_ok=True)
+    rotated(console, 1).write_text("".join(f"old {n}\n" for n in range(300)), encoding="utf-8")
+    header = "──── 2026-11-30 12:00:00 UTC · started by the Superintendent · dedicated run ────"
+    console.write_text(f"{header}\nit failed\n", encoding="utf-8")
+    assert backend.last_console_lines(server, 5) == ["old 297", "old 298", "old 299", header, "it failed"]
+    assert backend.last_console_lines(server, 2) == [header, "it failed"]
+    rotated(console, 1).unlink()
+    assert backend.last_console_lines(server, 5) == [header, "it failed"]
+
+
 def test_the_server_command_line(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "root"
     settings = load(write_root(root, [("Alpha", free_port())], 'backend = "process"\n', backend=None, exe=True))

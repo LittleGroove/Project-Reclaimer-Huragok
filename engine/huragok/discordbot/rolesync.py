@@ -173,7 +173,12 @@ def changes_waiting(part: DiscordPart) -> bool:
 
 
 async def all_members(part: DiscordPart) -> list[dict[str, Any]] | None:
-    """Every member here, a page at a time; None when Discord won't say (no Server Members Intent)."""
+    """Every member here, a page at a time; None when Discord won't say (no Server Members Intent). Refused, it isn't
+    asked again until Discord's read again, as a refused channel isn't posted to (part.refused): the guard the outbox
+    keeps, for the one request a look makes for itself."""
+    tag = f"members:{part.file.guild}"
+    if tag in part.feeds.blocked:
+        return None
     found: list[dict[str, Any]] = []
     after = "0"
     tries = 0
@@ -189,6 +194,7 @@ async def all_members(part: DiscordPart) -> list[dict[str, Any]] | None:
             continue
         except rest.DiscordError as error:
             log.info("Couldn't read the members to put Huragok's roles right: %s", error)
+            part.refused(tag, error)
             return None
         if not isinstance(page, list) or not page:
             return found

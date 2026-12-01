@@ -835,6 +835,22 @@ def test_check_says_whether_each_mod_is_good_to_go(tmp_path: Path, capsys) -> No
             "server can't play it until they are") in out  # 0.10 plays Reach's mods; 0.9 ignores them
 
 
+def test_check_calls_a_server_running_while_its_status_json_is_written_once_a_minute(tmp_path: Path, capsys) -> None:
+    """Project Reclaimer 0.10.9 writes status.json about once a minute: `check` said "running no" for a server playing
+    on whenever the file was over 30 s old."""
+    import time
+
+    path = _checkable(tmp_path / "reclaimer")
+    status = load(path).servers[0].status_path
+    status.parent.mkdir(parents=True, exist_ok=True)
+    status.write_text(json.dumps({"updated": time.time() - 60}), encoding="utf-8")
+    cli.main(["-c", str(path), "check"])
+    assert "yes (status.json written" in capsys.readouterr().out
+    status.write_text(json.dumps({"updated": time.time() - 600}), encoding="utf-8")
+    cli.main(["-c", str(path), "check"])
+    assert "no (status.json written" in capsys.readouterr().out
+
+
 def test_check_runs_each_parts_own_check(tmp_path: Path, capsys) -> None:
     path = _checkable(tmp_path / "reclaimer", '[automod]\nexempt_roles = ["admins"]')
     assert cli.main(["-c", str(path), "check"]) == 1

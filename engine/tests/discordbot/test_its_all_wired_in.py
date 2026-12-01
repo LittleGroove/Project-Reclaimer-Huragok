@@ -146,7 +146,8 @@ def test_faculty_in_game_reaches_what_they_can_do(tmp_path: Path) -> None:
 
 
 def test_a_channel_event_gets_discord_read_again(tmp_path: Path, run: Any, fake: FakeDiscord) -> None:
-    """Fixing a permission in Discord shows at once: that's what these events are for."""
+    """Fixing a permission in Discord shows soon after, not five minutes later: that's what these events are for. Once
+    they've stopped coming for a few seconds, so a burst of them is one read."""
     async def scenario() -> None:
         bot_file(tmp_path)
         async with running(tmp_path) as (huragok, _, _):
@@ -155,8 +156,8 @@ def test_a_channel_event_gets_discord_read_again(tmp_path: Path, run: Any, fake:
             looked = part._looked
             await asyncio.sleep(0.01)
             await part.client.on_guild_channel_update(None, None)
-            assert part._looked > looked or part.looking or part._look_again
             await part.client.on_guild_role_update(None, None)
-            await wait_for(lambda: part.looking == 0 and not part._look_again, timeout=15)
+            assert part._look_due
+            await wait_for(lambda: part._looked > looked and part.looking == 0 and not part._look_again, timeout=20)
 
     run(scenario())

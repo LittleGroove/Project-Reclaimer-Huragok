@@ -17,6 +17,7 @@ from ..discordbot.config import FILE as DISCORD_FILE
 from ..discordbot.config import load as load_discord
 from ..games.byplayers_retired import retired_warning
 from ..games.halo3 import label_fixes, old_labels, playlist_files
+from ..servers.statusclient import FRESH_SECONDS
 from . import common, firstrun
 from .common import LAUNCHER, SETTINGS_PROBLEM
 from .shell import console as out
@@ -167,7 +168,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         if status_age is None:
             rows.append(("running", "unknown (no status.json)"))
         else:
-            rows.append(("running", f"{'yes' if status_age < 30 else 'no'} (status.json written {status_age:.0f} s ago)"))
+            # 0.10.9 writes it about once a minute: "no" from 30 s on was wrong half the time for one playing on
+            running = "yes" if status_age < FRESH_SECONDS else "no"
+            rows.append(("running", f"{running} (status.json written {status_age:.0f} s ago)"))
         out.fields(rows)
         for problem in problems:
             out.warn(f"PROBLEM  {problem}")

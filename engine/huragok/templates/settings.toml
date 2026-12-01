@@ -146,9 +146,9 @@ memory = "watch"
 memory_mb = 0                        # 0: never checked
 
 [keepalive]
-# A server that has stopped responding: status.json not rewritten (normally every
-# 5 seconds) AND RCON silent, both for this long. The game's own supervisor
-# waits five minutes without frames before acting.
+# A server that has stopped responding: status.json not rewritten (0.10.9
+# rewrites it about once a minute) AND RCON silent, both for this long. The
+# game's own supervisor waits five minutes without frames before acting.
 hang_seconds = 180
 check_seconds = 10
 act = true                           # restart it (not with backend attach); false: only report

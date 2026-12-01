@@ -292,7 +292,7 @@ with a code), and only the person using it sees the answers.
 | **T** | test post |
 | **K** | claim code |
 | **V** | invite link |
-| **Z** | start over: forgets this Discord, its faculty, channels, ranks and switches, and every card; keeps the token and what staff wrote about players. The old file is kept beside the new one, as `discord.before-start-over-…toml`, token and all |
+| **Z** | start over: forgets this Discord, its faculty, channels, ranks and switches, and every card; keeps the token and what staff wrote about players. The old file is kept beside the new one, as `discord.before-start-over-…toml`, without the token (the new file has it) |
 | **L** | the start loop's webhook (below) |
 | **X** | the texts the bot posts, which `[text]` in `discord.toml` can reword (`"ticket.closed" = "words"`) |
 | **O** | open `discord.toml` |

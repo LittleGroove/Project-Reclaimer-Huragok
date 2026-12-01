@@ -704,7 +704,8 @@ start.cmd export                                 on the old computer: asks which
 - Banned names are added to the new install's.
 - A stats key goes into the server folder of the same name, if that folder has no key of its own yet. Set up later,
   `import --place-keys` puts it in.
-- A copy of everything import changes is kept first, in `records/before-import-<time>/`.
+- A copy of everything import changes is kept first, in `records/before-import-<time>/` (discord.toml without its
+  token: the new one has the token in use).
 - `logs/import.log` and `logs/export.log` say what happened, and `report` includes them.
 
 **What import leaves behind:** timed toggles and the keys toggles wrote (they belong to the old servers' settings

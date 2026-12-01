@@ -142,6 +142,19 @@
 - **`restart test-pr-mac-server`** (the folder's name) found no server. A folder's name works now wherever a server's name does, when that folder holds one server.
 - **A server Huragok picked up after starting again** said nothing of how it ended when it died: it says its exit code can't be known (Huragok didn't start that run).
 
+**Fixed after beta.6 (30 November 2026).** What a review of beta.6 found:
+- **Console logs stop growing.** Each server's console log (logs/console-<server>.log) is rotated as the server starts once it's over 5 MB; the two before it are kept as .1 and .2.
+- **Replies to requests nobody picked up** (records/requests/*.reply.json) are cleared after an hour.
+- **Docker, command and attach:** a server whose console drops for a moment is no longer taken for a crash and restarted while its status.json is still being written (Project Reclaimer 0.10.9 writes it about once a minute). `check` no longer says a server isn't running when its status.json is under 150 s old.
+- **No passwords in old copies.** When an update changes settings.toml, its kept copy (records/previous-files) goes without the moderators' console passwords, and the update takes them out of the copies earlier updates kept.
+- **Starting the bot over keeps the token in one place:** the copy of the old discord.toml goes without it, and copies from before lose it once. A file that couldn't be read keeps its token in the new one.
+- **So does an import:** the discord.toml it replaces is kept in records/before-import-<when> without the token (the new discord.toml has the one in force; when the export came without one, this install's own, even from a file that couldn't be read). Copies earlier imports kept lose it once.
+- **The versions of dedicated.toml Huragok keeps hold no console password** (records/settings: around a quick action, a repair or a version put back). `[rcon] password` and each server's own `rcon_password` are left out, and the update takes them out of the versions kept before. Putting a version back (D → a server → F) keeps the password the file has then, so it never takes a server's console away; a version that had no console puts back none, as before.
+- **Clean up (U) finds more:** the server downloads 0.6 left (records/program-download), old copies of your settings files, what was set aside from a content folder (it says nothing puts that back), and old engine files from an MCC update. Each shows its size; nothing goes unless you pick it.
+- **A Huragok restart doesn't repeat alerts or calls:** an ongoing server problem's alert and a player's !calladmin cooldown are kept, so a restart inside the 30 minutes (or the cooldown) doesn't post again at once. The recovery card still says how long the problem lasted.
+- **Fewer reads of Discord:** channel and role changes are read once, a few seconds after the last of them, instead of a full read for each.
+- **More of what Discord refuses waits:** if Discord refuses the member list (for Huragok's roles), Contact staff's threads or the console's channel, Huragok stops asking until it next reads Discord, and the dashboard says why.
+
 ## 0.6.4
 **The watchdog's `no_joins` counts only players really trying to get in.** On 7 Nov 2026 it restarted our test server three times in 16 minutes as "nobody can join" (22:53, 22:57 and 23:09). Each time, a game was going on and players were getting in.
 

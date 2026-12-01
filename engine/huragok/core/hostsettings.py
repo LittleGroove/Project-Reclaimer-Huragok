@@ -194,8 +194,8 @@ SETTINGS: list[HostSetting] = [
       default=0, low=0, high=1048576),
     # The keepalive
     H("keepalive", "hang_seconds", "float", "a server has stopped responding when its status.json isn't rewritten "
-      "(normally every 5 seconds) and its console is silent, both for this long", "keepalive", default=180, low=30,
-      high=3600),
+      "(0.10.9 rewrites it about once a minute) and its console is silent, both for this long", "keepalive",
+      default=180, low=30, high=3600),
     H("keepalive", "check_seconds", "float", "how often it looks", "keepalive", default=10, low=1, high=600),
     H("keepalive", "act", "bool", "restart a server that stopped responding (off: only report it)", "keepalive",
       default=True),

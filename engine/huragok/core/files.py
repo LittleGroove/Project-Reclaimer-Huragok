@@ -9,6 +9,7 @@ import shutil
 import stat
 import time
 from pathlib import Path
+from typing import Callable
 
 _temp_names = itertools.count()
 
@@ -116,3 +117,23 @@ def read_text(path: Path, raising: type[Exception] = ValueError) -> str:
         if "\x00" in text:
             raise raising(f"{path.name} looks like UTF-16 without a BOM: save it as UTF-8 in your editor")
     return text.replace("\r\n", "\n").replace("\r", "\n")  # as read_text() reads them: Windows line ends too
+
+
+def read_kept(path: Path) -> tuple[str, str]:
+    """(its text, the encoding to write it back in): UTF-8, or for a file that isn't, one character for each byte, so
+    what's written back is the file byte for byte but for what was changed."""
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        return data.decode("latin-1"), "latin-1"
+
+
+def copy_without(source: Path, target: Path, scrub: Callable[[str], str]) -> bool:
+    """`source` written to `target` (or over itself) with what `scrub` takes out gone, and otherwise as it was, its line
+    ends too. Whether anything was taken out."""
+    text, encoding = read_kept(source)
+    clean = scrub(text)
+    if clean != text or source != target:
+        write_atomic(target, clean, encoding=encoding, newline="")
+    return clean != text

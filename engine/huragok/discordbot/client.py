@@ -212,28 +212,28 @@ class Bot(discord.Client):
         if self.user is not None and self.part.state == "signing in":
             self.say_ready()
 
-    # What's fixed in Discord shows here at once, rather than up to five minutes later, while the host sits wondering. Asked to look: it comes to one read however many of these arrive.
+    # What's fixed in Discord shows here within seconds, rather than up to five minutes later, while the host sits wondering. Asked to look soon: a burst of these is one read, once they stop (part.look_soon).
     async def on_guild_channel_create(self, _channel: Any) -> None:
-        self.part.look_at_discord()
+        self.part.look_soon()
 
     async def on_guild_channel_delete(self, _channel: Any) -> None:
-        self.part.look_at_discord()
+        self.part.look_soon()
 
     async def on_guild_channel_update(self, _before: Any, _after: Any) -> None:
-        self.part.look_at_discord()
+        self.part.look_soon()
 
     async def on_guild_role_create(self, _role: Any) -> None:
-        self.part.look_at_discord()
+        self.part.look_soon()
 
     async def on_guild_role_delete(self, _role: Any) -> None:
-        self.part.look_at_discord()
+        self.part.look_soon()
 
     async def on_guild_role_update(self, _before: Any, _after: Any) -> None:
-        self.part.look_at_discord()
+        self.part.look_soon()
 
     async def on_member_update(self, before: discord.Member, after: discord.Member) -> None:
         if self.user is not None and after.id == self.user.id:  # its own roles
-            self.part.look_at_discord()
+            self.part.look_soon()
         elif {role.id for role in before.roles} != {role.id for role in after.roles} and self.part.facts is not None:
             from .rolesync import role_ids
 

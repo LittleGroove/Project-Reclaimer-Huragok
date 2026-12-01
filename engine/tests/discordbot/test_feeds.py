@@ -427,6 +427,60 @@ def test_an_ongoing_problem_posts_once_then_says_when_its_over(tmp_path: Path) -
     assert len(part.posts) == 3  # no problem, no recovery
 
 
+def kept_in(tmp_path: Path) -> Any:
+    """The bot's tables, as Huragok's database has them."""
+    from huragok.core.storage import PartStore, Storage
+    from huragok.discordbot.status import SCHEMA
+
+    db = PartStore(Storage(tmp_path / "records" / "huragok.sqlite3"), "discord")
+    db.migrate(SCHEMA)
+    return db
+
+
+def repeats(db: Any) -> list[str]:
+    return [str(row["key"]) for row in db.query("SELECT key FROM discord_posts WHERE key LIKE 'repeat:%' ORDER BY key")]
+
+
+def test_an_ongoing_problem_said_before_a_restart_isnt_said_again_at_once(tmp_path: Path) -> None:
+    """A server that wouldn't start was said again the moment Huragok restarted: the half hour lived only in memory."""
+    feeds, part, clock = feeds_for(tmp_path, "[feed.alerts]\nenabled = true\nrepeat_minutes = 30\n")
+    db = kept_in(tmp_path)
+    feeds.keep_in(db)
+    failed = Event("server.start_failed", "Alpha", {"why": "exit code 1"})
+    feeds.handle(failed)
+    assert len(part.posts) == 1
+    clock.now += 60
+    restarted = _with_tickets(part, clock)  # what was in memory is gone; the database isn't
+    restarted.keep_in(db)
+    restarted.handle(failed)
+    assert len(part.posts) == 1
+    clock.now += 1800
+    restarted.handle(failed)
+    assert len(part.posts) == 2  # its half hour is up, restart or not
+    clock.now += 60
+    restarted.handle(Event("server.ready", "Alpha", {}))
+    assert "It's back after 32 minutes" in part.posts[-1]["content"]  # counted from before the restart
+    assert repeats(db) == []  # over: the next one is news
+
+
+def test_what_a_restart_keeps_of_a_problem_goes_once_its_window_is_over(tmp_path: Path) -> None:
+    feeds, part, clock = feeds_for(tmp_path, "[feed.alerts]\nenabled = true\nrepeat_minutes = 30\n")
+    db = kept_in(tmp_path)
+    feeds.keep_in(db)
+    feeds.handle(Event("server.hung", "Alpha", {}))
+    assert repeats(db) == ["repeat:hung:Alpha"]
+    clock.now += 31 * 60
+    feeds.handle(Event("server.hung", "Beta", {}))
+    assert repeats(db) == ["repeat:hung:Beta"]  # Alpha's half hour is over: it would be said again anyway
+    clock.now += 31 * 60
+    _with_tickets(part, clock).keep_in(db)
+    assert repeats(db) == []
+    feeds.handle(Event("watchdog.health", "Gamma", {"level": "slow", "reason": "ticks"}))
+    assert repeats(db) == ["repeat:slow:Gamma"]
+    feeds.handle(Event("watchdog.health", "Gamma", {"level": "healthy"}))
+    assert repeats(db) == []  # slow, then well again: slow again is news
+
+
 def test_a_restart_on_purpose_isnt_a_recovery(tmp_path: Path) -> None:
     feeds, part, _ = feeds_for(tmp_path, "[feed.alerts]\nenabled = true\n")
     feeds.handle(Event("server.ready", "Alpha", {}))

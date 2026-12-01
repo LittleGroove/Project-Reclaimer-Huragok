@@ -4,6 +4,7 @@ folder of its own), the status card (V), and what the dashboard's line says abou
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -294,6 +295,51 @@ def test_what_can_be_cleaned_up(tmp_path: Path, run) -> None:
     assert (settings.records / "previous-program" / "2026-10-18-000000").is_dir()  # the newest set stays
 
 
+def test_clean_up_offers_what_0_6_left_and_what_was_set_aside(tmp_path: Path) -> None:
+    """Offered, each with its size and what it is, never deleted unless picked: the server program downloads 0.6 kept
+    (nothing reads them since 0.7.0), the host's files as updates found them, what was moved out of a content folder
+    rather than deleted (nothing puts it back: the offer says so), and engine files an MCC update's copy renamed. A
+    game folder that is MCC's own is never offered from: Huragok never writes into MCC."""
+    from huragok.content import upkeep
+
+    settings_path = setup_root(tmp_path)
+    settings = load(settings_path)
+    server = settings.servers[0]
+    folder = server.folder.name
+    downloads = settings.records / "program-download"
+    downloads.mkdir(parents=True)
+    (downloads / "project-reclaimer.exe").write_bytes(b"p" * 3000)
+    kept = settings.records / "previous-files"
+    for version in ("0.6.1", "0.7.0"):
+        (kept / version).mkdir(parents=True)
+        (kept / version / "settings.toml").write_bytes(b"s" * 100)
+    aside = server.content_dir.parent / "content set aside"
+    (aside / "Game Modes").mkdir(parents=True)
+    (aside / "Game Modes" / "My Slayer.bin").write_bytes(b"g" * 200)
+    (aside / "Mods" / "Workshop" / "123").mkdir(parents=True)
+    (aside / "Mods" / "Workshop" / "123" / "mod.map").write_bytes(b"m" * 4000)
+    game = server.folder / "game" / "halo3"
+    (game / "halo3.dll.before-20261101-101010").write_bytes(b"d" * 500)
+    (game / "halo3.dll.before-20261102-101010").write_bytes(b"d" * 600)
+    found = {item.label: item for item in upkeep.cleanable(settings)}
+    assert set(found) == {"records/program-download", "records/previous-files", f"{folder}/content set aside",
+                          f"{folder}/game/halo3/halo3.dll.before-20261101-101010",
+                          f"{folder}/game/halo3/halo3.dll.before-20261102-101010"}
+    assert found["records/program-download"].size == 3000 and "0.6" in found["records/program-download"].why
+    assert found["records/previous-files"].size == 200 and "0.6.1 to 0.7.0" in found["records/previous-files"].why
+    assert found[f"{folder}/content set aside"].size == 4200
+    assert "Nothing puts them back" in found[f"{folder}/content set aside"].why  # deleting it loses what's in it
+    assert found[f"{folder}/game/halo3/halo3.dll.before-20261101-101010"].size == 500
+    assert all(item.why for item in found.values())
+    assert downloads.is_dir() and aside.is_dir() and (game / "halo3.dll.before-20261101-101010").is_file()  # offered only
+    # An empty folder set aside is nothing to offer; neither is a game folder that's MCC's own.
+    shutil.rmtree(aside)
+    aside.mkdir()
+    (game.parent / "mcclauncher.exe").write_bytes(b"")
+    found = {item.label for item in upkeep.cleanable(settings)}
+    assert found == {"records/program-download", "records/previous-files"}
+
+
 def test_firewall_rules_get_names_of_their_own(tmp_path: Path) -> None:
     from huragok.content import upkeep
 
@@ -351,9 +397,11 @@ def test_clean_up_keeps_the_newest_huragok_backup_by_version(tmp_path: Path) -> 
     assert offered() == ["previous-0.2.10-20261001-101010", "previous-0.2.9"]  # 0.2.10 is newer than 0.2.9
     (settings.records / "last-update.json").write_text(json.dumps({"backup": "previous-0.2.9"}), encoding="utf-8")
     assert offered() == ["previous-0.2.10-20261001-101010"]  # the backup the last update made is kept too
-    # The host's own files from before an update brought them up to date are never offered: they aren't a Huragok.
+    # The host's own files from before an update brought them up to date are never offered as a Huragok: once, for
+    # what they are (test_clean_up_offers_what_0_6_left_and_what_was_set_aside).
     (settings.records / "previous-files" / "0.4.1").mkdir(parents=True)
-    assert not [l for l in upkeep.cleanable(settings) if "previous-files" in l.label]
+    (settings.records / "previous-files" / "0.4.1" / "settings.toml").write_text("[relay]\n", encoding="utf-8")
+    assert [l.label for l in upkeep.cleanable(settings) if "previous-files" in l.label] == ["records/previous-files"]
     # Betas in order: beta.10 is newer than beta.2, so it's the one kept.
     for name in ("previous-0.5.0-beta.2", "previous-0.5.0-beta.10"):
         (settings.records / name / "engine").mkdir(parents=True)

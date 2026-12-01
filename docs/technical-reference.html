@@ -1152,7 +1152,7 @@ figcaption { color: var(--quiet); font-size: 13px; margin-top: 6px; }
 </tr>
 <tr>
 <td>Seen alive without a process (docker, command, attach)</td>
-<td>RCON connected, or <code>status.json</code> under 30 s old</td>
+<td>RCON connected, or <code>status.json</code> under 30 s old; once seen up, under 150 s old (<code>SEEN_UP_ALIVE_SECONDS</code>, the same as a server without a console): 0.10.9 rewrites it about once a minute, so at 30 s a console dropping for a moment was taken for a crash and the server restarted. <code>check</code>'s "running" goes by the same 150 s</td>
 </tr>
 <tr>
 <td>Keepalive</td>
@@ -1180,7 +1180,7 @@ figcaption { color: var(--quiet); font-size: 13px; margin-top: 6px; }
 </tr>
 <tr>
 <td>Mailbox</td>
-<td>Read every tick; a request older than 10 minutes is answered "too old: nobody picked it up for ten minutes"; a file that isn't JSON yet is left 5 s for its writer</td>
+<td>Read every tick; a request older than 10 minutes is answered "too old: nobody picked it up for ten minutes"; a file that isn't JSON yet is left 5 s for its writer; a reply nobody took is cleared once it's an hour old (looked for as Huragok starts, then every 10 minutes: <code>fleet.CLEAR_REPLIES_SECONDS</code>)</td>
 </tr>
 <tr>
 <td>Waits for an answer from Huragok</td>
@@ -1266,7 +1266,7 @@ figcaption { color: var(--quiet); font-size: 13px; margin-top: 6px; }
   names.txt                      automod's banned names       the host's (Vergil adds to it); reloaded when edited
   intervalmessages.txt           interval messages, every server  the host's; reloaded when edited
   discord.toml                   the Discord bot, off until set up  the host's; reloaded when edited; can hold the token
-  discord.before-start-over-*.toml  what J, Z replaced, token and all: the host's to delete
+  discord.before-start-over-*.toml  what J, Z replaced, without the token (the new file has it); the host's to delete
   project-reclaimer.exe          optional: one server program for every server
   game/                          optional: the game files I and repair get, for servers whose file names it
                                  (servers made by 0.4-0.6 share it, and maybe content/)
@@ -1285,13 +1285,15 @@ figcaption { color: var(--quiet); font-size: 13px; margin-top: 6px; }
     requests/                    the mailbox: &lt;id&gt;.json in, &lt;id&gt;.reply.json out
     previous-program/            old server program copies kept by 0.6's updates (Clean up offers them)
     playlists/  custom-games/  settings/   versions kept before Huragok writes a file the host asked for
+                                 (settings/: dedicated.toml without its console passwords)
+    before-import-&lt;when&gt;/        what an import replaced (discord.toml without its token)
     warnings-dismissed.json      the warnings dismissed per server (X), until their file changes
     plays-checked.json  games-skipped.json   file health: each server's own verdict, a week of skipped games
     hands-off-0.7.0.json         what Huragok had set in the server folders before 0.7.0 (the used-to-set warning)
     previous-&lt;V&gt;/                Huragok's files from before an update to the next version
     last-update.json             which previous-&lt;V&gt;/ belongs to the version installed now
     failed-update.json           a version that installed but didn't start, and was put back
-    previous-files/&lt;V&gt;/          the host's files as they were before that version's steps (discord.toml without its token or webhook addresses)
+    previous-files/&lt;V&gt;/          the host's files as they were before that version's steps (discord.toml without its token or webhook addresses, settings.toml without the relay's passwords)
     discord-state.json           the bot's state, for a second window
     discord-claim.json           the claim code, while there is one
     discord-logins.json          today's logins to Discord (it resets a token at 1,000 a day)
@@ -1302,7 +1304,7 @@ figcaption { color: var(--quiet); font-size: 13px; margin-top: 6px; }
     huragok.log                  Huragok's log (module names; the window shows tags; the start loop as launcher)
     launcher.log                 the start loop's lines when settings.toml couldn't be read
     window.log                   transcript of every screen: keys, prompts, answers (passwords masked)
-    console-&lt;slug&gt;.log           each server process's own output
+    console-&lt;slug&gt;.log           each server process's own output (over 5 MB, moved to .1 as it starts; .1 to .2)
     faulted-&lt;slug&gt;.txt           why a server was given up on, with its last 200 console lines
     events/                      eventlog output, one JSON-lines file per UTC day (off by default)
     temp-discord/                temporary, from 0.5.2: a record of what the servers send (always on; nothing private);
@@ -1425,7 +1427,8 @@ figcaption { color: var(--quiet); font-size: 13px; margin-top: 6px; }
 <h3 id="hosts-files-across-updates">Hosts' files across updates</h3>
 <p>Every install since 0.4.0 counts as live: an update goes over it, and no release may need a clean install. An update replaces the program only, so a host's <code>settings.toml</code> is the one their first start wrote. Since 0.4.1 <code>updates/hostfiles.py</code> keeps it in step: as Huragok starts (in its own process, under its lock, before any server is looked after) it runs each step not yet done, and <code>check</code> lists what the next start would change.</p>
 <ul>
-<li><strong>A step</strong> is keyed <code>&lt;version&gt;/&lt;what&gt;</code> and runs once (<code>records/files.json</code> lists those done). It looks before it changes anything, changes TOML only through <code>tomledit</code> (<code>add_table_key</code>, <code>comment_out_table_key</code>, <code>replace_comments</code>), and copies the file to <code>records/previous-files/&lt;version&gt;/</code> before its first change. It adds what's missing and turns what does nothing into a comment saying why: the host's values and comments stay. (Up to 0.4.4 a changed note had a step of its own, which swapped only a comment block exactly as an earlier version wrote it; since 0.5.0 the notes step below does every note.) A step that fails, or a file that can't be read, is logged and tried again at the next start; Huragok starts regardless, reading the old form.</li>
+<li><strong>A step</strong> is keyed <code>&lt;version&gt;/&lt;what&gt;</code> and runs once (<code>records/files.json</code> lists those done). It looks before it changes anything, changes TOML only through <code>tomledit</code> (<code>add_table_key</code>, <code>comment_out_table_key</code>, <code>replace_comments</code>), and copies the file to <code>records/previous-files/&lt;version&gt;/</code> before its first change (without its secrets: <code>discord.toml</code>'s token and webhook addresses, <code>settings.toml</code>'s <code>[[relay.user]]</code> passwords). It adds what's missing and turns what does nothing into a comment saying why: the host's values and comments stay. (Up to 0.4.4 a changed note had a step of its own, which swapped only a comment block exactly as an earlier version wrote it; since 0.5.0 the notes step below does every note.) A step that fails, or a file that can't be read, is logged and tried again at the next start; Huragok starts regardless, reading the old form.</li>
+<li><strong>0.7.0's copies without secrets:</strong> once each, <code>0.7.0/relay-passwords-out-of-copies</code> takes the <code>[[relay.user]]</code> passwords out of the <code>settings.toml</code> copies in <code>records/previous-files/</code>, <code>0.7.0/start-over-copies</code> and <code>0.7.0/before-import-copies</code> the bot's token out of what J, Z and an import kept of <code>discord.toml</code>, and <code>0.7.0/console-passwords-out-of-versions</code> the console passwords out of the versions of <code>dedicated.toml</code> in <code>records/settings/</code> (noting where each was in its <code>about.json</code>). Each copy is otherwise byte for byte as it was, its time kept; new copies are made without them (<code>hostfiles.copy_without</code>).</li>
 <li><strong>0.7.0's step:</strong> <code>0.7.0/every-server-moderation</code> (<code>updates/hostfiles.every_server_moderation</code>) sets <code>[automod] across_servers = true</code> (<code>tomledit.set_table_key</code>) where the file says <code>false</code>, once, and says why in the log: moderation is every server's or each server's, never split by who gave it, and every server's to start (the host's call, 21 November 2026). A host who sets it to <code>false</code> again keeps that. A file with no <code>[automod]</code>, or no line for it, has the default (on) already. The note above the key is brought up to date by <code>0.7.0/notes</code>, as every note is (0.5.0's step, which adds a missing key, writes the new note too: <code>ACROSS_COMMENT</code>).
 <ul>
 <li><code>0.7.0/hands-off</code> (<code>updates/hostfiles.hands_off</code>): the settings that do nothing since 0.7.0 (<code>HANDS_OFF_RETIRED</code>: <code>[server_updates] install</code> and <code>fallback</code>; <code>[workshop_updates] install</code>, <code>check_minutes</code>, <code>adopt</code> and <code>layouts</code>; <code>[setup] share</code>, <code>packages_folder</code>, <code>auto_update</code> and <code>download_game_files</code>) are taken out where they hold Huragok's own default, and made a comment saying where they went where the host set a value of their own (<code>Not read since 0.7.0: …</code>). <code>[server_updates] check_hours</code> becomes <code>check_minutes</code> (the old default, 1, is 15; another value is its minutes, 5 at least). <code>[workshop_updates] restart</code> comes in, <code>false</code> where the host had <code>install = "off"</code>; <code>[stats] relay = true</code> and <code>follow_renames = true</code> come in from the template. The servers' folders aren't touched: <code>records/hands-off-0.7.0.json</code> records what Huragok had set in them (<code>update_check_minutes</code>, environment variables it copied, Workshop items it listed for adopted copies), and each server lists that once (the <code>used-to-set</code> warning) until it's dismissed. A line about a setting or a Workshop item is said only while the server's file still has it (a folder added since, or given an old server's name, never had it from Huragok).</li>
@@ -1532,7 +1535,7 @@ figcaption { color: var(--quiet); font-size: 13px; margin-top: 6px; }
 </tr>
 <tr>
 <td>Output</td>
-<td>Appended to <code>logs/console-&lt;slug&gt;.log</code>, after a header line per start; stdin from nowhere</td>
+<td>Appended to <code>logs/console-&lt;slug&gt;.log</code>, after a header line per start (over 5 MB, it's moved to <code>.1</code> first, and <code>.1</code> to <code>.2</code>: <code>backends.rotate_console</code>); stdin from nowhere</td>
 <td>Same</td>
 </tr>
 <tr>
@@ -1575,7 +1578,7 @@ figcaption { color: var(--quiet); font-size: 13px; margin-top: 6px; }
 <tr>
 <td><code>docker</code></td>
 <td><code>docker compose -f {compose_file} up -d</code>, <code>stop</code>, <code>restart</code> per service</td>
-<td>No (alive means RCON connected or <code>status.json</code> under 30 s old)</td>
+<td>No (alive means RCON connected or <code>status.json</code> fresh: under 30 s old, or 150 s once the server has been seen up)</td>
 <td>The official container image</td>
 </tr>
 <tr>
@@ -2781,7 +2784,7 @@ Shown in the mods screen (G, 4: "Is each mod good to go?"), in <code>check</code
 <tr>
 <td><code>logs/console-&lt;slug&gt;.log</code></td>
 <td>The <code>dedicated</code> process's own output, with a header line per start</td>
-<td>None (Known issues)</td>
+<td>As the server starts, once over 5 MB (<code>CONSOLE_ROTATE_BYTES</code>): to <code>.1</code>, <code>.1</code> to <code>.2</code>, the oldest gone. Never while it runs: the server writes straight into the file (and on Windows it can't be renamed while open); one that can't be moved is said, and rotated at a later start. A fault's last 200 lines take the end of <code>.1</code> too when this run's file has fewer</td>
 </tr>
 <tr>
 <td><code>logs/faulted-&lt;slug&gt;.txt</code></td>
@@ -3308,7 +3311,7 @@ Shown in the mods screen (G, 4: "Is each mod good to go?"), in <code>check</code
 <tbody>
 <tr>
 <td>RCON password per server</td>
-<td><code>dedicated.toml</code> <code>[rcon] password</code> (the host's, or the console quick action's, random, 24 characters); <code>instance.json</code></td>
+<td><code>dedicated.toml</code> <code>[rcon] password</code> (the host's, or the console quick action's, random, 24 characters), or a server's own <code>rcon_password</code>; <code>instance.json</code>. Left out of the versions kept in <code>records/settings/</code>; one put back keeps the file's own (<code>quickactions.put_back</code>)</td>
 <td>The host, or <code>new</code> (32 random characters)</td>
 </tr>
 <tr>
@@ -3318,12 +3321,12 @@ Shown in the mods screen (G, 4: "Is each mod good to go?"), in <code>check</code
 </tr>
 <tr>
 <td>Relay passwords</td>
-<td><code>settings.toml</code> <code>[[relay.user]]</code></td>
+<td><code>settings.toml</code> <code>[[relay.user]]</code>. Blanked in <code>records/previous-files/</code></td>
 <td>The host</td>
 </tr>
 <tr>
 <td>The bot's token</td>
-<td><code>discord.toml</code> <code>token</code>, or the environment variable <code>token_variable</code> names; never logged, in a <code>repr</code>, or said back in a warning. Blanked in <code>records/previous-files/</code>; still in the <code>discord.before-start-over-*.toml</code> J, Z leaves, as it says</td>
+<td><code>discord.toml</code> <code>token</code>, or the environment variable <code>token_variable</code> names; never logged, in a <code>repr</code>, or said back in a warning. Blanked in <code>records/previous-files/</code>, the <code>discord.before-start-over-*.toml</code> J, Z leaves and an import's <code>records/before-import-&lt;when&gt;/</code> (the new file has it; a file that couldn't be read gives its token to the new one)</td>
 <td>The host, through J, M (asked of Discord before it's kept) or by hand</td>
 </tr>
 <tr>
@@ -3361,6 +3364,7 @@ Shown in the mods screen (G, 4: "Is each mod good to go?"), in <code>check</code
 <li><strong>What people send.</strong> A <code>/report</code>'s file is only re-posted if it's an image or video of 25 MB or less; anything else is a link while Discord keeps it. Reporters have a cooldown and a cap on open reports (<code>most_at_once</code>), Contact a cooldown per member and one thread at a time, appeals a wait per member. An appeal with only a name says so on its card, and doesn't count against the player it names.</li>
 <li><strong>Asks for no more than it uses.</strong> The invite link asks for what's switched on (<code>features.invite_permissions</code>), Message Content only with the typed console or Contact's transcripts on, and the check warns if the bot's role has Administrator, Ban Members or Kick Members.</li>
 <li><strong>With the mode off</strong> nothing goes to Discord, the start loop's webhook included, and discord.py isn't imported.</li>
+<li><strong>Never hammer what Discord refuses.</strong> Discord blocks an address that makes 10,000 refused requests in 10 minutes, so a 401, 403 or 404 about a place stops it being asked again until Huragok next reads the Discord (every 5 minutes, or after a change there) or <code>discord.toml</code> changes (<code>part.refused</code>, <code>GUARDED</code>, <code>feeds.blocked</code>): posts and webhooks, renames and voice status, and since 0.7.0 the member list role sync reads, Contact staff's threads and the console's look at its channel. The dashboard says what was refused and why. A change in the Discord (a channel or role made, changed or deleted, the bot's own roles) is read once the changes have stopped for 5 s, and 30 s after the first at most (<code>part.look_soon</code>): a category dragged or permissions ticked one at a time is one read of seven requests, not one each.</li>
 </ul>
 <h3 id="personal-data-kept">Personal data kept</h3>
 <ul>
@@ -3600,11 +3604,11 @@ Shown in the mods screen (G, 4: "Is each mod good to go?"), in <code>check</code
 <h3 id="disk">Disk</h3>
 <ul>
 <li><code>huragok.log</code>: at most 30 MB (5 MB × 6 files). <code>window.log</code>: at most 10 MB. <code>launcher.log</code>: appended without limit, but rarely written.</li>
-<li><code>console-&lt;slug&gt;.log</code>: unbounded (Known issues).</li>
+<li><code>console-&lt;slug&gt;.log</code>: about 15 MB at most a server (5 MB × 3 files), rotated as it starts; a server that runs for weeks without a restart can take its file past 5 MB until then.</li>
 <li>The database: about 50 KB on the test root; it grows with players seen and actions, with no cleanup.</li>
 <li><code>records/previous-program/</code>: one set of program copies (about 25 MB each) per install or swap of 0.6 and before (0.7.0 installs none); <code>records/previous-&lt;V&gt;/</code>: one per self-update of Huragok. Nothing removes them by itself; Clean up (U) offers every set but the newest, and every Huragok backup but the newest by version and the one <code>last-update.json</code> names.</li>
 <li><code>records/program-download/</code>: 0.6's last release downloaded for a fallback install (about 25 MB), left by an older install; 0.7.0 downloads no program. Each Workshop mod is kept twice per server, installed in <code>content/Mods/Workshop</code> and as the download in <code>data/workshop-cache</code> (the <code>mod-download-kept</code> warning gives the size), and a killed or crashed server can leave a 1 GB <code>.workshop-*</code> folder (<code>mod-leftover</code>).</li>
-<li>Also offered by Clean up: <code>*.exe.old</code> files, Workshop items' old copies in <code>.huragok-workshop-previous/</code> (half-fetched <code>-failed</code> ones always), SteamCMD's copies of items no server lists (<code>data/workshop-cache</code>), and <code>content-unused-*</code> folders.</li>
+<li>Also offered by Clean up: <code>*.exe.old</code> files, Workshop items' old copies in <code>.huragok-workshop-previous/</code> (half-fetched <code>-failed</code> ones always), SteamCMD's copies of items no server lists (<code>data/workshop-cache</code>), <code>content-unused-*</code> folders, <code>records/program-download/</code>, <code>records/previous-files/</code> (the host's files as each update found them, without their secrets), each content folder's <code>content set aside</code> (nothing puts it back, and the offer says so) and the engine files an MCC update's copy renamed (<code>&lt;name&gt;.before-&lt;when&gt;</code>, never in MCC's own folder). Each with its size and what it is; nothing goes unless the host picks it (<code>content/upkeep.cleanable</code>).</li>
 </ul>
 <h2 id="known-issues-and-open-questions">Known issues and open questions</h2>
 <p>The 1.0 audit (19 Oct 2026) found and fixed about 180 defects; the ones that mattered most for a 24/7 host are listed first, then what is still open. The open table is a working list: the Decision column is left for the host to fill in. Gaps a to d are the ones in <a href="#the-road-to-1-0">The road to 1.0</a>.</p>
@@ -3821,7 +3825,7 @@ Shown in the mods screen (G, 4: "Is each mod good to go?"), in <code>check</code
 <td>One per server, growing without limit on a 24/7 host</td>
 <td>Size-based rotation like <code>huragok.log</code> (5 MB, 5 old files); the tail would follow it as it follows <code>server.log</code></td>
 <td><span class='sev sev-medium'>Medium</span></td>
-<td></td>
+<td>Fixed in 0.7.0 (30 Nov 2026): rotated as the server starts once over 5 MB, two old files kept (the server writes into it directly, so never while it runs)</td>
 </tr>
 <tr>
 <td>7</td>
@@ -3869,7 +3873,7 @@ Shown in the mods screen (G, 4: "Is each mod good to go?"), in <code>check</code
 <td>A reply written after its sender gave up stays in <code>records/requests/</code></td>
 <td>Call it from the Fleet's request loop</td>
 <td><span class='sev sev-low'>Low</span></td>
-<td></td>
+<td>Fixed in 0.7.0 (30 Nov 2026): the Fleet calls it as Huragok starts, then every 10 minutes; replies an hour old go</td>
 </tr>
 <tr>
 <td>13</td>
@@ -5112,7 +5116,7 @@ Shown in the mods screen (G, 4: "Is each mod good to go?"), in <code>check</code
 <p>A request is <code>&lt;32 hex characters&gt;.json</code>:</p>
 <pre><code class="language-json">{&quot;id&quot;: &quot;9f2c…&quot;, &quot;verb&quot;: &quot;restart&quot;, &quot;server&quot;: &quot;Slayer&quot;, &quot;options&quot;: {&quot;reason&quot;: &quot;update&quot;, &quot;when&quot;: &quot;after_game&quot;}, &quot;time&quot;: 1792303100.5}
 </code></pre>
-<p>The answer is <code>&lt;id&gt;.reply.json</code>: <code>{"ok": true, "message": "Slayer: restart planned after game", "text": ""}</code>.</p>
+<p>The answer is <code>&lt;id&gt;.reply.json</code>: <code>{"ok": true, "message": "Slayer: restart planned after game", "text": ""}</code>. One nobody took (the command line gave up waiting, a second window closed) is cleared once it's an hour old (<code>mailbox.clear_old_replies</code>).</p>
 <div class='table'><table>
 <thead>
 <tr>
@@ -5207,7 +5211,7 @@ Shown in the mods screen (G, 4: "Is each mod good to go?"), in <code>check</code
 </tr>
 <tr>
 <td><code>logs/console-&lt;slug&gt;.log</code></td>
-<td>The process's output, after a header line <code>──── &lt;UTC time&gt; UTC · started by the Superintendent · &lt;command&gt; ────</code> per start</td>
+<td>The process's output, after a header line <code>──── &lt;UTC time&gt; UTC · started by the Superintendent · &lt;command&gt; ────</code> per start; over 5 MB as the server starts, moved to <code>.1</code> (and <code>.1</code> to <code>.2</code>)</td>
 </tr>
 <tr>
 <td><code>logs/launcher.log</code></td>
@@ -5235,7 +5239,7 @@ Shown in the mods screen (G, 4: "Is each mod good to go?"), in <code>check</code
 </tr>
 <tr>
 <td><code>records/playlists/</code>, <code>records/custom-games/</code>, <code>records/settings/</code> (<code>&lt;owner&gt;/&lt;file&gt;/&lt;time&gt;/</code>)</td>
-<td>Every version of a file Huragok writes for the host (<code>core/versions.py</code>): a playlist or custom game copied or put back, a <code>dedicated.toml</code> before a quick action or a repair; each with how it was made and where it came from, so it can be put back</td>
+<td>Every version of a file Huragok writes for the host (<code>core/versions.py</code>): a playlist or custom game copied or put back, a <code>dedicated.toml</code> before a quick action or a repair; each with how it was made and where it came from, so it can be put back. A <code>dedicated.toml</code>'s copy goes without its console passwords (<code>[rcon] password</code>, each <code>rcon_password</code>), and its <code>about.json</code> lists where each was (<code>left_out</code>): put back, each is the one the file has then, so it never takes a server's console away</td>
 </tr>
 <tr>
 <td><code>records/warnings-dismissed.json</code></td>
@@ -5369,7 +5373,9 @@ ALTER TABLE automod_strikes ADD COLUMN lifted_by TEXT;
 </ul>
 <h3 id="discord-tables">Discord (owner <code>discord</code>, steps 1 to 9)</h3>
 <pre><code class="language-sql">-- indexes left out. step 1: what's been posted and is kept up to date, and small facts, by key: board:&lt;server&gt;, board:list, console:menu,
--- console:member:&lt;id&gt;, console:kept:&lt;channel&gt;, console:cleared, contact:card, seeding:&lt;server&gt;, news:&lt;line&gt;:&lt;server&gt;, profile:bio, request-from:&lt;number&gt;
+-- console:member:&lt;id&gt;, console:kept:&lt;channel&gt;, console:cleared, contact:card, seeding:&lt;server&gt;, news:&lt;line&gt;:&lt;server&gt;, profile:bio, request-from:&lt;number&gt;,
+-- repeat:&lt;kind&gt;:&lt;server&gt; (an ongoing problem's alert: value when it began, time when last said; gone past repeat_minutes or once it's over), called:&lt;player ID&gt; (their last !calladmin, gone past cooldown_seconds):
+-- both kept so a restart of Huragok doesn't post them again at once
 CREATE TABLE discord_posts (
     key TEXT PRIMARY KEY, message TEXT NOT NULL DEFAULT '', value TEXT NOT NULL DEFAULT '', time REAL NOT NULL);
 -- step 2: /notify
