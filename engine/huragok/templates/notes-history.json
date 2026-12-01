@@ -22,7 +22,8 @@
   "0.7.0-beta.3",
   "0.7.0-beta.4",
   "0.7.0-beta.5",
-  "0.7.0-beta.6"
+  "0.7.0-beta.6",
+  "0.7.0-beta.7"
  ],
  "files": {
   "settings.toml": {
@@ -176,7 +177,10 @@
     "keepalive|hang_seconds": [
      "# A server that has stopped responding: status.json not rewritten (normally every",
      "# 5 seconds) AND RCON silent, both for this long. The game's own supervisor",
-     "# waits five minutes without frames before acting."
+     "# waits five minutes without frames before acting.",
+     "# A server that has stopped responding: status.json not rewritten (0.10.9",
+     "# rewrites it about once a minute) AND RCON silent, both for this long. The",
+     "# game's own supervisor waits five minutes without frames before acting."
     ],
     "eventlog|enabled": [
      "# Every event as a line of JSON, one file per UTC day: what the server sends.",
