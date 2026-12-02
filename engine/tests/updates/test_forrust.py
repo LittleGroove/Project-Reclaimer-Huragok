@@ -245,6 +245,9 @@ def test_only_settings_that_differ_from_the_defaults_and_rust_keeps(exported: An
     assert discord == {"mode": "bot", "guild": "1234567890", "channels.staff": "#staff-tickets"}
     assert one(db, "SELECT channel, colour, post FROM discord_kinds WHERE kind = 'vergil-strike'") == ("staff",
                                                                                                         "#112233", 1)
+    # A kind's `as` (what it is wherever it's sent) is discord_kinds.shape; one without it has none
+    assert one(db, "SELECT shape FROM discord_kinds WHERE kind = 'vergil-name-ban'") == "post"
+    assert one(db, "SELECT shape FROM discord_kinds WHERE kind = 'vergil-strike'") is None
 
 
 def test_the_secrets_are_kept_and_never_said(tmp_path: Path) -> None:

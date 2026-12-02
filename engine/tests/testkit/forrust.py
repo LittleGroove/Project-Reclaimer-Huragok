@@ -119,6 +119,9 @@ def made_up_install(root: Path) -> Path:
                .replace('guild = ""', 'guild = "1234567890"', 1).replace('staff = ""', 'staff = "#staff-tickets"', 1))
     discord = discord.replace('vergil-strike            = { channel = "staff", colour = "gold"',
                               'vergil-strike            = { channel = "staff", colour = "#112233"', 1)
+    discord = discord.replace('vergil-name-ban          = { channel = "logs", colour = "purple", post = true, ping = "" }',
+                              'vergil-name-ban          = { channel = "logs", colour = "purple", post = true, ping = "", as = "post" }', 1)
+    assert 'as = "post"' in discord
     discord = discord.replace('[feed.moderation]\nenabled = false\nwebhook = ""',
                               f'[feed.moderation]\nenabled = false\nwebhook = "{WEBHOOK}"', 1)
     discord = discord.replace('also = []', f'also = ["{ALSO}"]', 1)

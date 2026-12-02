@@ -430,7 +430,8 @@ CREATE TABLE discord_kinds (
     remove_after INTEGER,
     stale_after  INTEGER,
     closes_to    TEXT,
-    part         TEXT CHECK (part IN ('HRGK', 'SUPT', 'VRGL'))
+    part         TEXT CHECK (part IN ('HRGK', 'SUPT', 'VRGL')),
+    shape        TEXT CHECK (shape IN ('ticket', 'log', 'post'))  -- what it is wherever it's sent (discord.toml's `as`)
 ) STRICT;
 
 -- A read-only channel showing one server as if you were in it (D14): chat, game changes, votes, joins.

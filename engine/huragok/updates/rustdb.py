@@ -1194,7 +1194,8 @@ class _Export:
                 "post": None if line.get("post") is None else int(bool(line.get("post"))),
                 "remove_after": None if remove is None else int(float(remove) * 60),
                 "stale_after": None if stale is None else int(float(stale) * 3600),
-                "closes_to": None if line.get("closes_to") is None else str(line.get("closes_to")), "part": None})
+                "closes_to": None if line.get("closes_to") is None else str(line.get("closes_to")), "part": None,
+                "shape": _shape(line.get("as"))})
             kinds += 1
         self.say(f"Discord: {count} settings that differ from the defaults, {kinds} message kinds"
                  + (f", {len(self.webhooks)} webhook addresses (kept as secrets)" if self.webhooks else ""))
@@ -1689,6 +1690,13 @@ def _differences(data: dict[str, Any], defaults: dict[str, Any],
             yield from _differences(value, usual, here)
         elif key not in defaults or value != usual:
             yield ".".join(here), value
+
+
+def _shape(value: Any) -> str | None:
+    """A kind's `as` (what it is wherever it's sent), as discord_kinds.shape keeps it: ticket, log or post; anything
+    else (the config reader warned of it already) is none."""
+    word = str(value or "").strip().lower()
+    return word if word in ("ticket", "log", "post") else None
 
 
 def _is_webhook_key(key: str) -> bool:
