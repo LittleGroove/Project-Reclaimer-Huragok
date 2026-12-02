@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.7.0)
+## 0.7.0
 **Moderation is every server's, whoever gives it, and everything says so.** After a strike from Discord named one server when it was the player's, the scope audit of 20 November 2026 (plans/scope-audit-2026-11-20) found Huragok naming the server a command ran on where it should say how far the action reaches, and a few places where that server decided things it shouldn't. The host's calls, 21 November 2026:
 - **One switch: `[automod] across_servers`.** On, a mute, kick, ban, unban, letting back, and making or unmaking an admin reach every server, whoever gave them: Huragok's `!` commands, Vergil, Discord, the console, the relay, the window, and now the game's own `/kick`, `/ban` and scoreboard too. Off, each server's moderation is its own. Only a vote's kick and the server's own stay on one server, always, as do a server's own settings and commands (`!togglevoice`, `!team`, `!respawn`, restarts).
 - **The update turns it on** where a host had it off, once. Turn it off again to keep each server's own.
