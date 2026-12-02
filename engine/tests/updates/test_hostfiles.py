@@ -163,6 +163,8 @@ def test_0_4_0s_settings_are_brought_up_to_date_once(tmp_path: Path, caplog) -> 
         "since 0.6.0",
         "settings.toml: [watchdog] memory = \"watch\": it only warns unless you turn it on (\"act\"), and counts growth "
         "past memory_mb once a run has settled (new in 0.6.0)",
+        "settings.toml: [updates] prepare_for_rust = false added: true keeps a copy of the records ready for the Rust "
+        "Huragok (new in 0.7.0)",
         *(f"{name}: Huragok's notes as this version writes them"
           for name in ("settings.toml", "commands.toml", "names.txt")),
         # 0.7.0's hands-off step waits until this version has settled (0.6.x can't read [stats])
@@ -303,13 +305,15 @@ def test_the_hosts_own_choices_are_left_as_they_made_them(tmp_path: Path) -> Non
     assert "across_servers" not in read_toml(settings_path)["automod"]
     assert "download_game_files" not in read_toml(settings_path)["setup"]  # their comment stays one
     assert "priority" not in read_toml(settings_path)["process"]  # the default, High, applies
-    # The same for [updates]: their own line in Huragok's note stays, after it; their commented-out auto_update and
-    # beta stay commented out, each with its note.
+    # The same for [updates]: their own line in Huragok's note stays, after it; their commented-out auto_update, beta
+    # and prepare_for_rust stay commented out, each with its note.
     settings_path = host(tmp_path / "updates")
     text = settings_path.read_text(encoding="utf-8")
     text = text.replace("# It never installs one unless you say so", "# My own note: it never installs one", 1)
     text = text.replace("install_on_server_restart = false\n", "# auto_update = true\n# beta = true\n", 1)
     text = text.replace("# true: install a new version by itself the next time a server restarts.\n", "", 1)
+    text = text.replace('repository = "LittleGroove/Project-Reclaimer-Huragok"\n',
+                        'repository = "LittleGroove/Project-Reclaimer-Huragok"\n# prepare_for_rust = true\n', 1)
     settings_path.write_text(text, encoding="utf-8")
     assert not any("[updates]" in line for line in up_to_date(settings_path))
     after = settings_path.read_text(encoding="utf-8")
@@ -318,8 +322,10 @@ def test_the_hosts_own_choices_are_left_as_they_made_them(tmp_path: Path) -> Non
                                "# My own note: it never installs one: when one is out, the window says so;",
                                "check = true", "check_hours = 6", *(f"# {c}" for c in migrate.AUTO_UPDATE_COMMENT),
                                "# auto_update = true", *(f"# {c}" for c in migrate.BETA_COMMENT), "# beta = true",
-                               'repository = "LittleGroove/Project-Reclaimer-Huragok"', ""])
+                               'repository = "LittleGroove/Project-Reclaimer-Huragok"',
+                               *(f"# {c}" for c in migrate.PREPARE_FOR_RUST_COMMENT), "# prepare_for_rust = true", ""])
     assert "auto_update" not in read_toml(settings_path)["updates"] and "beta" not in read_toml(settings_path)["updates"]
+    assert "prepare_for_rust" not in read_toml(settings_path)["updates"]
 
 
 def test_a_file_that_cant_be_read_is_never_touched(tmp_path: Path, caplog) -> None:

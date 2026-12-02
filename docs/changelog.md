@@ -155,6 +155,19 @@
 - **Fewer reads of Discord:** channel and role changes are read once, a few seconds after the last of them, instead of a full read for each.
 - **More of what Discord refuses waits:** if Discord refuses the member list (for Huragok's roles), Contact staff's threads or the console's channel, Huragok stops asking until it next reads Discord, and the dashboard says why.
 
+**Getting ready for the Rust Huragok: `[updates] prepare_for_rust`** (off unless you turn it on; HURAGOK/design/05 and 09). The next Huragok is a rebuild in Rust that keeps everything in one database. Turned on, this one keeps a copy of its records in that database's form, ready for the switch:
+- **`records/for-rust/huragok.db`**, written as Huragok starts and every hour after, and within half a minute of turning the setting on (settings.toml applies as it's saved). **`start.cmd export --for-rust`** writes it now, whether Huragok is running or not (`-o` writes it elsewhere).
+- **It only reads this install.** Your files, records and database stay exactly as they were, and Huragok carries on using them. The copy is made whole beside the last one, checked, and only then put in its place: a copy that failed leaves the one before.
+- **What goes in:** the servers (each known by its stats key, never its name), players and their names, addresses from the last 90 days, every case by its number, the word list as rules with their steps, strikes, both mute lists as one, Huragok's own ban and admin list, ranks and who may use which command, notes, flags, chat from the last 30 days, requests, `!novote`, interval messages, banned names, the settings you changed, Discord's setup and records, the servers' memory, every game's stats (the reports of the last 30 days with their kill feeds, and the worked-out stats of every game before), and the seasons. The webhook addresses go in with the token, as secrets.
+- **Anything with no place in the new database** would be left behind and named in logs/for-rust.log each time. Today, nothing is.
+- **It holds the Discord bot's token**: keep it like discord.toml. `report` never takes it.
+- **The window's HURAGOK line, `check` and `report`** say when the copy was last written and whether it worked. logs/for-rust.log says each step.
+- **A new package, `zstandard`,** compresses the copy's game reports and kill feeds. The update installs it with pip, as it does the others.
+
+**Fixed after beta.7 (1 December 2026).** Project Reclaimer 0.10.12's ban list no longer says which bans were given together, or when. Found while testing the Rust Huragok on a 0.10.12 server:
+- **An address banned along with a player stays part of their ban.** On 0.10.12 Huragok took it for a ban of its own and put it on every server, so lifting the player's ban left their address banned everywhere, put back at every 10-minute look. Now it's known by the player's name, giver and reason, as the list gives them.
+- **A ban lifted while a server was away comes off it** on 0.10.12 too: known by its giver and reason, since the list no longer says when it was given. Someone else's ban given since is left alone.
+
 ## 0.6.4
 **The watchdog's `no_joins` counts only players really trying to get in.** On 7 Nov 2026 it restarted our test server three times in 16 minutes as "nobody can join" (22:53, 22:57 and 23:09). Each time, a game was going on and players were getting in.
 

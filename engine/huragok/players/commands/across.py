@@ -546,9 +546,19 @@ class AcrossServers(CommandsBase):
         have: dict[str, dict[str, Any]] = {}
         players = [e for e in data["players"] if e.get("id")]
         linked = {e.get("group") for e in players if e.get("group") is not None}
+
+        def with_a_player(entry: dict[str, Any]) -> bool:
+            """An address banned along with a player: by its group, or, where the list gives none (0.10.12 lists no
+            `group` and no `banned_at`, checked 1 December 2026), by having the player's name, giver and reason."""
+            if entry.get("group") is not None:
+                return entry.get("group") in linked
+            return bool(entry.get("name")) and any(
+                p.get("name") == entry.get("name") and p.get("banned_by") == entry.get("banned_by")
+                and p.get("reason") == entry.get("reason") for p in players)
+
         for entry in [*players, *data["ips"]]:
             if (target := str(entry.get("id") or entry.get("ip") or "").lower()) and (
-                    entry.get("id") or entry.get("group") is None or entry.get("group") not in linked):
+                    entry.get("id") or not with_a_player(entry)):
                 have[target] = entry  # an address linked to a player's ban goes with theirs
         for row in bans:
             if row["target"] not in have and row["server"] != server:  # where it was given, its own list has it
@@ -562,10 +572,21 @@ class AcrossServers(CommandsBase):
             at = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
             lifted = lifted_ever.get(target)
             if lifted is not None:
-                if at is not None and at <= lifted:
+                if at <= lifted if at is not None else self._the_ban_lifted(target, entry):
                     await self._unban_left(server, target, entry)  # lifted everywhere while this server was away
-                continue  # given since it was lifted (or when isn't known): put on Huragok's list below if it's new
+                continue  # another's ban, given since it was lifted: left alone (never undo someone's later ban)
             await self._take_on(server, target, entry, now)
+
+    def _the_ban_lifted(self, target: str, entry: dict[str, Any]) -> bool:
+        """Whether a server's ban, whose list doesn't say when it was given (0.10.12), is the one Huragok's list last
+        lifted: the same giver, and its reason. Huragok puts a ban on a server as its giver gave it, so the server's
+        copy has the giver's name and the reason."""
+        rows = self.ctx.db.query("SELECT by, reason FROM commands_every_server WHERE kind = 'ban' AND target = ? AND "
+                                 "lifted IS NOT NULL ORDER BY lifted DESC LIMIT 1", (target.lower(),))
+        if not rows:
+            return False
+        reason = plain_reason(rows[0]["reason"]).strip()
+        return who(entry.get("banned_by")) == (rows[0]["by"] or "") and reason in str(entry.get("reason") or "")
 
     async def _take_on(self, server: str, target: str, entry: dict[str, Any], now: float) -> None:
         """A ban on one server's own list that Huragok's doesn't have (a /ban from before 0.7.0, or one given while

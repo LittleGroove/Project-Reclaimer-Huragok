@@ -29,6 +29,7 @@ dependencies = [
     "websockets>=13",
     "psutil>=5.9",
     "discord.py>=2.7,<3",
+    "zstandard>=0.23",
 ]
 
 [project.optional-dependencies]
@@ -44,7 +45,7 @@ include = ["huragok*"]
 version = { attr = "huragok.__version__" }
 
 [tool.setuptools.package-data]
-huragok = ["templates/*.toml", "templates/*.txt", "templates/*.json"]
+huragok = ["templates/*.toml", "templates/*.txt", "templates/*.json", "updates/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

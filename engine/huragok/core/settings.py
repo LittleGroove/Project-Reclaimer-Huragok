@@ -73,7 +73,8 @@ KNOWN_KEYS: dict[str, set[str]] = {
                  "good_run_seconds", "max_failures", "ready_seconds", "empty_seconds"},
     "keepalive": {"hang_seconds", "check_seconds", "act"},
     "rcon": {"use_host_key", "command_timeout"},
-    "updates": {"check", "check_hours", "auto_update", "install_on_server_restart", "beta", "repository"},
+    "updates": {"check", "check_hours", "auto_update", "install_on_server_restart", "beta", "repository",
+                "prepare_for_rust"},
     "export": {"database", "ranks", "discord", "token", "words", "stats_keys", "ban_lists", "final"},  # EXPORT_KEYS
     "server_updates": {"check", "check_minutes", "check_hours", "install", "repository", "follow", "fallback"},
     # restart (0.7.0); 0.6's install, check_minutes, adopt and layouts are still accepted and do nothing (load() reads
@@ -163,6 +164,9 @@ class UpdateSettings:
     auto_update: bool = False  # true: a new version installs itself once found; false: the host says when (U)
     beta: bool = False  # true: beta releases (GitHub pre-releases) too; false: full releases only
     repository: str = "LittleGroove/Project-Reclaimer-Huragok"
+    # true: the records are kept in the Rust Huragok's form too, records/for-rust/huragok.db, written as Huragok starts
+    # and hourly (updates/forrust.py), ready for the swap to Rust (HURAGOK/design/09, Stage 1)
+    prepare_for_rust: bool = False
 
 
 @dataclass
@@ -640,6 +644,7 @@ def load(path: str | os.PathLike[str]) -> Settings:
             auto_update=updates.get("auto_update", bool, updates.get("install_on_server_restart", bool, False)),
             beta=updates.get("beta", bool, False),
             repository=repository,
+            prepare_for_rust=updates.get("prepare_for_rust", bool, False),
         ),
         export=ExportSettings(**{key: exporting.get(key, bool, False) for key in EXPORT_KEYS}),
         restarts=RestartSettings(

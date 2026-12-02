@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,6 +15,7 @@ from conftest import ADMIN, ALICE, BRAVO, FACULTY, MOD, staff, wait_for
 from testkit.commands import OtherServer
 from testkit.running import everyone_joins, running, tells_to
 
+from huragok.rcon import Reply
 from huragok.servers.state import Player, ServerState
 
 SERVER = "LG Test Server"
@@ -76,6 +78,57 @@ def test_a_ban_on_one_servers_own_list_becomes_every_servers(tmp_path: Path, run
             await wait_for(lambda: [c for c in fake.named("ban") if c["args"][0] == ZED])  # on this server's list too
             assert ("7" * 64,) in other.named("unban") and ("8" * 64,) not in other.named("unban")
             assert not [c for c in fake.named("ban") if c["args"][0] == "8" * 64]
+            _gone(sup)
+
+    run(scenario())
+
+
+class _Server01012(OtherServer):
+    """0.10.12's `bans`, as its console gave it on 1 December 2026: no `group` and no `banned_at`. An address banned
+    along with a player has their name, giver and reason."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ips: dict[str, dict[str, Any]] = {}
+
+    async def command(self, command: str, *args: str, by: str | None = None, timeout: float | None = None) -> Reply:
+        if command == "bans":
+            self.sent.append((command, args, by))
+            players = [{"id": i, **{k: v for k, v in self.details.get(i, {}).items() if k != "banned_at"}}
+                       for i in self.banned if i not in self.ips]
+            return Reply(True, "bans", {"players": players,
+                                        "ips": [{"ip": ip, **e} for ip, e in self.ips.items() if ip in self.banned]}, {})
+        return await super().command(command, *args, by=by, timeout=timeout)
+
+
+def test_a_ban_list_as_0_10_12_gives_it_is_still_read_right(tmp_path: Path, run) -> None:
+    """0.10.12 lists no groups and no times. An address banned with a player stays part of their ban (not a ban of its
+    own on every server, which their unban would leave behind); a ban lifted on every server while this one was away
+    is known by its giver and reason and taken off; someone else's ban given since is left alone."""
+    async def scenario() -> None:
+        async with running(tmp_path) as (sup, fake, _):
+            await everyone_joins(fake)
+            other = _Server01012()
+            sup.superintendent.clients["Other"] = other  # type: ignore[assignment]
+            sup.superintendent.states["Other"] = ServerState("Other", connected=True, players={})
+            linked, alone = "203.0.113.7", "198.51.100.9"
+            other.banned = [ZED, linked, alone, "7" * 64, "6" * 64]
+            other.details = {ZED: {"name": "Zed", "banned_by": "Grok", "reason": "spam"},
+                             "7" * 64: {"name": "Seven", "banned_by": "Bob (RCON)", "reason": "griefing"},
+                             "6" * 64: {"name": "Six", "banned_by": "Carol", "reason": "cheating"}}
+            other.ips = {linked: {"name": "Zed", "banned_by": "Grok", "reason": "spam"},
+                         alone: {"name": "", "banned_by": "Grok", "reason": "flooding"}}
+            commands = sup.vergil.commands.commands["banall"].runner.part  # the commands part
+            for target, name in (("7" * 64, "Seven"), ("6" * 64, "Six")):
+                commands.add_every_server("ban", target, name=name, reason="griefing", by="Bob", server="Other",
+                                          expires=None)
+                commands.lift_every_server("ban", target, "Mod")  # lifted everywhere while Other was away
+            await commands._every_server_check("Other")
+            assert sorted(row["target"] for row in commands.every_server("ban")) == sorted([ZED, alone])
+            assert ("7" * 64,) in other.named("unban")  # Bob's, lifted: off Other's list too
+            assert ("6" * 64,) not in other.named("unban")  # Carol's own ban, given since: hers to lift
+            await wait_for(lambda: [c for c in fake.named("ban") if c["args"][0] == ZED])
+            assert not [c for c in fake.named("ban") if c["args"][0] == linked]
             _gone(sup)
 
     run(scenario())

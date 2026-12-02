@@ -130,6 +130,8 @@ class LocalController:
             bits[VERGIL].append("consoles: " + ", ".join(consoles))
         if update := self.supervisor.updates.status_text():  # stays here: the events scroll it away
             bits[HURAGOK].append(update)
+        if for_rust := self.supervisor.for_rust.status_text():  # [updates] prepare_for_rust, while it's on
+            bits[HURAGOK].append(for_rust)
         status = self.supervisor.program_updates.status()
         versions = sorted(set(status["running"].values()))
         themselves = len(status.get("self_updating") or [])
@@ -255,8 +257,8 @@ class RemoteController:
         bits = [f"{SUPERINTENDENT.tag} backend {live.get('backend', self.settings.backend)}"]
         pid = self.is_running()
         if pid:
-            update = str(live.get("huragok_update") or "")
-            bits.append(f"{HURAGOK.tag} supervising window: process {pid}" + (f" · {update}" if update else ""))
+            said = [str(live.get(key) or "") for key in ("huragok_update", "for_rust")]
+            bits.append(f"{HURAGOK.tag} supervising window: process {pid}" + "".join(f" · {text}" for text in said if text))
         return bits
 
     def rows(self) -> list[Row]:

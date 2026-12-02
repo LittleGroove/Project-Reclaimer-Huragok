@@ -210,6 +210,20 @@ def cmd_check(args: argparse.Namespace) -> int:
         out.heading("Brought up to date at the next start")
         for line in upcoming:
             out.say(line)
+    from ..updates import forrust
+
+    last = forrust.last_export(settings)
+    if settings.updates.prepare_for_rust or last is not None:  # the records kept for the Rust Huragok
+        out.heading("For the Rust Huragok ([updates] prepare_for_rust)")
+        out.fields([("switch", "on: written as Huragok starts and every hour" if settings.updates.prepare_for_rust
+                     else "off: nothing new is written"),
+                    ("records", f"{forrust.target(settings)}: {forrust.summary(last)}")])
+        if last is not None and not last.get("ok"):
+            out.warn(f"warning: the last one failed; the one before stays (each step is in logs/{forrust.LOG})")
+            warned = True
+        elif last is not None and last.get("gaps"):
+            out.say(f"{len(last['gaps'])} kinds of records have no place in Rust's database yet: left behind, each "
+                    f"named in logs/{forrust.LOG}")
 
     out.heading("Parts")
     rows = []

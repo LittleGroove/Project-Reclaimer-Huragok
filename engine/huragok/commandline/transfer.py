@@ -1071,6 +1071,8 @@ def cmd_export(args: argparse.Namespace) -> int:
     from ..core import lock
 
     settings = common.load_settings(args.config)
+    if args.for_rust:
+        return export_for_rust(settings, Path(args.output).resolve() if args.output else None)
     say = Said(settings, EXPORT_LOG)
     if args.undo_final:
         for line in unretire(settings):
@@ -1123,6 +1125,26 @@ def cmd_export(args: argparse.Namespace) -> int:
     else:
         say.say(f"This install is left as it was. Before the other computer's Huragok runs the same Discord bot, stop "
                 f"this one, or export again with --final")
+    return 0
+
+
+def export_for_rust(settings: Settings, to: Path | None) -> int:
+    """`export --for-rust`: this install's records in the Rust Huragok's form, now (what prepare_for_rust keeps
+    fresh): records/for-rust/huragok.db, or `to`. It only reads this install, so Huragok can be running."""
+    from ..updates import forrust
+
+    path = to or forrust.target(settings)
+    out.heading("Export for the Rust Huragok", note=str(path))
+    outcome = forrust.export_now(settings, to=to, echo=out.say)
+    if not outcome.get("ok"):
+        out.fail(f"Not written: {outcome.get('error')} (each step is in logs/{forrust.LOG})")
+        return FAILED
+    for line in outcome.get("gaps") or []:
+        out.warn(f"left behind: {line}")
+    out.ok(f"Written {path}: {forrust.summary(outcome)}")
+    out.warn("It holds the Discord bot's token and players' IP addresses and chat: keep it like discord.toml.")
+    if not settings.updates.prepare_for_rust:
+        out.say("To keep it fresh by itself (as Huragok starts, and every hour): [updates] prepare_for_rust = true")
     return 0
 
 
@@ -1205,6 +1227,10 @@ def add_parsers(commands: Any) -> None:
     export_parser.add_argument("--use-settings", action="store_true",
                                help="what's picked in settings.toml's [export] (D -> E in the window), which is all "
                                     "off again once it's written")
+    export_parser.add_argument("--for-rust", action="store_true",
+                               help="instead: this install's records in the form the Rust Huragok reads, "
+                                    "records/for-rust/huragok.db (or -o), what [updates] prepare_for_rust keeps "
+                                    "fresh; it only reads this install, so Huragok can be running")
     export_parser.set_defaults(func=cmd_export)
     import_parser = commands.add_parser(
         "import", help="Add an export's players and Discord to this install: what's here stays (--check: a look only)")

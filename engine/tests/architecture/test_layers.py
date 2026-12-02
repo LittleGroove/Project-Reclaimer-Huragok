@@ -41,6 +41,8 @@ LET_THROUGH: dict[tuple[str, str], str] = {
     ("core.settings", "parts"): "settings.toml's part sections are checked against the parts there are",
     ("core.hostsettings", "parts"): "a changed settings.toml is checked as each part would read it",
     ("core.commandsfile", "parts"): "commands.toml lists every command of every part",
+    ("updates.rustdb", "discordbot"): "the exporter for Rust reads discord.toml as the bot does (config.load), the one "
+                                      "reader of a real one",
 }
 
 

@@ -46,6 +46,7 @@ from .program.dedicated import tool_for
 from .superintendent import Superintendent
 from .updates import hostfiles
 from .updates.engine import UpdateService, mark_proven, summary
+from .updates.forrust import ForRust
 from .updates.program import ProgramUpdateService
 from .updates.workshop import WorkshopUpdateService
 from .vergil import Vergil
@@ -101,7 +102,9 @@ class Huragok:
                                     warnings=self.superintendent.warnings)
         self.superintendent.listen(self.game_files)
         fleet.prelaunch = self.game_files.prelaunch
-        fleet.live_extra = lambda: {"huragok_update": self.updates.status_text()}
+        # [updates] prepare_for_rust: the records kept in the Rust Huragok's form too, while it's on
+        self.for_rust = ForRust(settings)
+        fleet.live_extra = lambda: {"huragok_update": self.updates.status_text(), "for_rust": self.for_rust.status_text()}
         self.mods = ModWatch(settings, self.bus, self.spawn)
         # What each server plays: its file health in the warnings catalogue, its own program's check after a change
         self.plays = PlaysWatch(settings, self.bus, self.superintendent.warnings, self.spawn)
@@ -471,6 +474,7 @@ class Huragok:
         self.spawn("Workshop mods' files looked at", self.workshop_mods.run)
         self.spawn("mod checks", self.mods.run)
         self.spawn("what the servers play", self.plays.run)
+        self.spawn("the records for the Rust Huragok", self.for_rust.run)
         if menu is not None:
             async def run_menu() -> None:
                 outcome = await menu.run()

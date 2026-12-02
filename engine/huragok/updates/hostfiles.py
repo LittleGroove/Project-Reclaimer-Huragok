@@ -139,6 +139,13 @@ BETA_COMMENT = [  # the template's, above [updates] beta
     "a full release; a beta can have bugs the full release won't. false: full releases",
     "only. Turning it off doesn't go back: a beta stays until a full release passes it.",
 ]
+PREPARE_FOR_RUST_COMMENT = [  # the template's, above [updates] prepare_for_rust
+    "true: keep a copy of Huragok's records in the form the coming Rust Huragok",
+    "reads, records/for-rust/huragok.db, ready for the switch to it: written as",
+    "Huragok starts and every hour after (start.cmd export --for-rust writes it now).",
+    "It only reads this install. The copy holds the Discord bot's token: keep it",
+    "private. false: no copy is written.",
+]
 BANNAME_ROLE_0_5_0 = "admin"  # !banname's role from 0.5.0; 0.4.0 to 0.4.4 listed it under [moderator]
 PRIORITY_COMMENT = [  # the template's, above [process] priority
     "How much of the processor the servers get before everything else on this PC.",
@@ -951,6 +958,31 @@ def beta_releases(ctx: Context) -> list[str]:
         return said
     ctx.backup(ctx.settings_path)
     if not add_table_key(ctx.settings_path, "updates", "beta", False, BETA_COMMENT, after="auto_update"):
+        return []
+    return said
+
+
+def prepare_for_rust(ctx: Context) -> list[str]:
+    """[updates] prepare_for_rust (0.7.0): off, so the line shows the host the choice, as beta's does. Only added where
+    the file has [updates]; the version before reads the file with it (a key it doesn't know is a warning)."""
+    from ..core.tomledit import add_table_key
+
+    updates = _read(ctx.settings_path).get("updates")
+    if not isinstance(updates, dict) or "prepare_for_rust" in updates:
+        return []
+    try:
+        text = ctx.settings_path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    if commented_in(text, "updates", "prepare_for_rust"):
+        return []  # written as a comment by the host: their choice to leave it to its default
+    said = [f"{ctx.settings_path.name}: [updates] prepare_for_rust = false added: true keeps a copy of the records "
+            "ready for the Rust Huragok (new in 0.7.0)"]
+    if ctx.dry:
+        return said
+    ctx.backup(ctx.settings_path)
+    if not add_table_key(ctx.settings_path, "updates", "prepare_for_rust", False, PREPARE_FOR_RUST_COMMENT,
+                         after="repository"):
         return []
     return said
 
@@ -2108,6 +2140,7 @@ STEPS: list[Step] = [
     Step("0.7.0/before-import-copies", "the bot's token out of the copies an import set aside", before_import_copies),
     Step("0.7.0/console-passwords-out-of-versions", "the servers' console passwords out of the versions of "
          "dedicated.toml Huragok kept", console_passwords_out_of_versions),
+    Step("0.7.0/prepare-for-rust", "[updates] prepare_for_rust", prepare_for_rust),
     # settled: 0.6.x stops at a section it doesn't know ([stats]), so a 0.7.0 that fails to start (its start loop puts
     # the old version back), or a host going back by hand in its first minutes, would leave a settings.toml the old
     # version can't read. 0.7.0 reads the old form meanwhile (core/settings.py OUTGOING, RETIRED, install = "off").

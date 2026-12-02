@@ -252,6 +252,12 @@ auto_update = false
 # only. Turning it off doesn't go back: a beta stays until a full release passes it.
 beta = false
 repository = "LittleGroove/Project-Reclaimer-Huragok"
+# true: keep a copy of Huragok's records in the form the coming Rust Huragok
+# reads, records/for-rust/huragok.db, ready for the switch to it: written as
+# Huragok starts and every hour after (start.cmd export --for-rust writes it now).
+# It only reads this install. The copy holds the Discord bot's token: keep it
+# private. false: no copy is written.
+prepare_for_rust = false
 
 [server_updates]
 # New releases of the server program (Project Reclaimer itself). Players must be on

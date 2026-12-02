@@ -3,9 +3,9 @@ look at (the first Mac): Huragok's log and each server's console, the window's t
 start.sh's lines, what `check` says, this computer's facts (on a Mac also what pmset, the firewall and launchd say) and
 the settings files with every password, token and key taken out.
 
-Never in it: discord.toml, records/discord-*, the database, the ban lists, the stats key or anything else in a
-server's data folder but its status.json and server.log. Settings that can't be read still give a report: the logs
-are what's needed most when nothing starts."""
+Never in it: discord.toml, records/discord-*, the database (and its copy for the Rust Huragok, records/for-rust), the
+ban lists, the stats key or anything else in a server's data folder but its status.json and server.log. Settings that
+can't be read still give a report: the logs are what's needed most when nothing starts."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from .shell import console as out
 LOG_TAIL = 20_000_000  # bytes kept of each log: its end, where the trouble is
 LOG_FILES = ("*.log", "*.log.[0-9]", "*.txt", "*.json")  # logs/ itself: huragok.log and its old ones, consoles, faulted-*
 RECORDS = ("running-servers.json", "last-update.json", "live.json", "program-releases.json", "files.json", "imports.json",
-           "moved.json")
+           "moved.json", "for-rust/last-export.json")  # never for-rust/huragok.db: it holds the bot's token
 TAKEN_OUT = '"(taken out)"'
 # key = value where the key names a secret: whole lines and inline tables alike
 SECRET = re.compile(r"""(?im)(^|[{,\s])((?:[\w.-]*?)(?:password|passwd|token|secret|webhook|key)[\w.-]*\s*=\s*)"""

@@ -256,6 +256,9 @@ SETTINGS: list[HostSetting] = [
       "back: a beta stays until a full release passes it)", "updates", default=False),
     H("updates", "repository", "str", "where Huragok's releases come from, owner/name on GitHub", "updates",
       default="LittleGroove/Project-Reclaimer-Huragok"),
+    H("updates", "prepare_for_rust", "bool", "keep a copy of Huragok's records in the form the Rust Huragok reads, "
+      "records/for-rust/huragok.db, written as Huragok starts and every hour (it only reads this install; the copy "
+      "holds the Discord bot's token, so keep it private). Off: no copy is written", "updates", default=False),
     # Server program updates
     H("server_updates", "check", "bool", "look for new Project Reclaimer releases (each server installs its own: "
       "auto_update in its dedicated.toml)", "server_updates", default=True),
