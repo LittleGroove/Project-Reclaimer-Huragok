@@ -214,7 +214,8 @@ def test_a_server_run_by_huragok_is_kept_at_its_priority(tmp_path: Path, run, ca
         await backend.start(server)
         backend.drain(server)  # the manager's every tick
         await wait_for(lambda: backend.priority_text(server), 20)
-        assert priority.level_of(psutil.Process(backend.pid(server)).nice()) == LEVEL
+        # Read until it settles: on the macOS runner it was once read while still at another level (0.7.0-beta.7's CI)
+        await wait_for(lambda: priority.level_of(psutil.Process(backend.pid(server)).nice()) == LEVEL, 20)
         await backend.stop(server, timeout=1)
         assert backend.priority_text(server) == ""
 
