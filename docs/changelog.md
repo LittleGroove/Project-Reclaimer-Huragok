@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.7.1)
+## 0.7.1
 **Passwords set as variables are never shown.** A `RECLAIMER_DEDICATED_` variable set where Huragok runs (its console or join password, say) was listed with its value in each server's "set where Huragok runs" warning, and so in the log, the window and `report`. A variable that may hold a secret now reads "(set, not shown)". Found while porting the warnings to the Rust Huragok.
 
 ## 0.7.0
