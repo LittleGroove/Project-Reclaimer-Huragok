@@ -30,6 +30,16 @@ READ: dict[str, tuple[str, str, str]] = {
     "WORKSHOP_PROVISIONER": ("workshop", "provisioner", "text"),
 }
 
+# A variable whose value may be a secret (the console's or the join password, a token, a key): said as set, its value
+# never shown, in the warning, the log or the window (found porting this to Rust, 2 December 2026)
+SECRET = re.compile(r"PASSWORD|PASSWD|PASS\b|TOKEN|SECRET|KEY|AUTH|CREDENTIAL", re.IGNORECASE)
+
+
+def shown(variable: str, text: str) -> str:
+    """A variable's value as the warning says it: "(set, not shown)" for one that may be a secret."""
+    return "(set, not shown)" if SECRET.search(variable) else text
+
+
 def setting_name(variable: str) -> str:
     table, key, _ = READ[variable]
     return f"[{table}] {key}" if table else key
@@ -79,14 +89,14 @@ def apply(server: ServerConfig, found: Mapping[str, str]) -> ServerConfig:
     for full, text in found.items():
         variable = full[len(PREFIX):]
         if variable not in READ:
-            said.append(f"{full} = {text}")
+            said.append(f"{full} = {shown(variable, text)}")
             continue
         try:
             value = parse(variable, text)
         except ValueError as error:
-            said.append(f"{full} = {text} ({error}: the program refuses it)")
+            said.append(f"{full} = {shown(variable, text)} ({error}: the program refuses it)")
             continue
-        said.append(f"{full} = {text} (over its {setting_name(variable)})")
+        said.append(f"{full} = {shown(variable, text)} (over its {setting_name(variable)})")
         if variable == "CONTENT":
             changes["content_dir"] = (server.folder / str(value)).resolve()
         elif variable == "DATA":

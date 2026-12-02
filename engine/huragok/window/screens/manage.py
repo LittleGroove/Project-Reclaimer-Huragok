@@ -820,7 +820,7 @@ def warning_group(item: dict[str, Any]) -> str | None:
 def override_texts(settings: Any) -> dict[str, str]:
     """{setting key: "<VARIABLE> = <value> wins over the file"} for each RECLAIMER_DEDICATED_ variable set where
     Huragok runs (none with docker: the containers' environment is compose's)."""
-    from ...core.serverenv import PREFIX, READ, overrides
+    from ...core.serverenv import PREFIX, READ, overrides, shown
     from ...core.serverfolders import server_environment_of
 
     environment = server_environment_of(settings.backend)
@@ -830,7 +830,7 @@ def override_texts(settings: Any) -> dict[str, str]:
     for full, value in overrides(environment).items():
         variable = full[len(PREFIX):]
         key = READ[variable][1] if variable in READ else variable.lower()
-        found[key] = f"{full} = {value} is set where Huragok runs, and wins over the file"
+        found[key] = f"{full} = {shown(variable, value)} is set where Huragok runs, and wins over the file"
     return found
 
 

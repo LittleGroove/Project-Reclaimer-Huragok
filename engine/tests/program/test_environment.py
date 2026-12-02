@@ -65,6 +65,20 @@ def test_a_variable_wins_over_the_file_and_is_said_on_the_server(tmp_path: Path,
     assert not (tmp_path / "reclaimer" / "records" / RECORD).exists()
 
 
+def test_a_secret_set_in_the_environment_is_said_as_set_never_shown(tmp_path: Path, monkeypatch) -> None:
+    """The console's or the join password set as a variable: the warning (and so the log and the window) says it's
+    set, never what it is (found porting this to Rust, 2 December 2026)."""
+    settings_path = setup_root(tmp_path)
+    monkeypatch.setenv("RECLAIMER_DEDICATED_RCON_PASSWORD", "hunter2-not-for-logs")
+    monkeypatch.setenv("RECLAIMER_DEDICATED_PASSWORD", "join-me-not-for-logs")
+    monkeypatch.setenv("RECLAIMER_DEDICATED_MAX_PLAYERS", "12")
+    [(rule, fields)] = load(settings_path).server(ALPHA).warnings
+    assert rule == "environment" and "not-for-logs" not in fields["overrides"]
+    assert "RECLAIMER_DEDICATED_RCON_PASSWORD = (set, not shown)" in fields["overrides"]
+    assert "RECLAIMER_DEDICATED_PASSWORD = (set, not shown)" in fields["overrides"]
+    assert "RECLAIMER_DEDICATED_MAX_PLAYERS = 12" in fields["overrides"]
+
+
 def test_a_value_the_program_refuses_is_said_and_left_out(tmp_path: Path, monkeypatch) -> None:
     settings_path = setup_root(tmp_path)
     monkeypatch.setenv("RECLAIMER_DEDICATED_WORKSHOP_ITEMS", "abc")
