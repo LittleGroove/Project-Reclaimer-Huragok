@@ -62,6 +62,7 @@ DECIDED_KEPT = 500  # events whose echo was decided: several handlers ask about 
 UNBAN_RETRY_SECONDS = 30.0  # an unban for a server whose list didn't answer: asked again this often…
 UNBAN_RETRIES = 20  # …this many times (10 minutes), from its queue (behind whatever it holds)
 SHARED_RECORD = "shared-ban-lists.json"  # records/: the shared lists repair.own_bans gave servers a copy of
+FACULTY_ADMIN = "faculty"  # the reason on Huragok's admin rows for faculty: made and lifted by commands.toml alone
 LIFTS_KEPT = 30 * 86400.0  # a server down this long after an admin was unmade on Huragok's list keeps them one there
 
 
@@ -514,6 +515,7 @@ class AcrossServers(CommandsBase):
         it has that Huragok's doesn't (a /ban from before 0.7.0) goes on Huragok's, and every server's."""
         if not self._across():
             return
+        self._faculty_on_list()
         bans, admins = self.every_server("ban"), self.every_server("admin")
         unmade = self._lifted_lately("admin")
         await self._every_server_bans(server, bans)
@@ -531,6 +533,22 @@ class AcrossServers(CommandsBase):
                                              self._logged(row["target"], row["name"]), error)
         if unmade and state.admins and unmade.keys() & state.admins:
             await self._every_server_unmade(server, unmade)
+
+    def _faculty_on_list(self) -> None:
+        """Faculty are admins on every server (the host's call, 2 December 2026): each faculty member is on Huragok's own
+        admin list, marked as there for being faculty, so the look at each server puts them on its admin list; one
+        commands.toml no longer lists is taken off it again. Only the rows this made are ever lifted: an admin the host
+        made stays one."""
+        faculty = {str(pid).lower() for pid in self.ctx.permissions.members.get("faculty", set())}
+        listed = {row["target"]: row for row in self.every_server("admin")}
+        for target in sorted(faculty - listed.keys()):
+            if self.add_every_server("admin", target, name="", reason=FACULTY_ADMIN, by="Huragok", server="",
+                                     expires=None):
+                self.ctx.log.info("%s is faculty: an admin on every server now", self._logged(target))
+        for target, row in listed.items():
+            if row["reason"] == FACULTY_ADMIN and row["by"] == "Huragok" and target not in faculty:
+                self.lift_every_server("admin", target, "Huragok")
+                self.ctx.log.info("%s is no longer faculty: no longer an admin on every server", self._logged(target))
 
     def _lifted_ever(self, kind: str) -> dict[str, float]:
         """Taken off Huragok's list, however long ago, and not back on it: target -> when it last came off."""

@@ -134,6 +134,28 @@ def test_a_ban_list_as_0_10_12_gives_it_is_still_read_right(tmp_path: Path, run)
     run(scenario())
 
 
+def test_faculty_are_admins_on_every_server_and_stop_being_once_unlisted(tmp_path: Path, run) -> None:
+    """The host's call, 2 December 2026: faculty are admins on every server. They go on Huragok's own admin list (so
+    every server's look puts them on its own), and come off it once commands.toml no longer lists them; an admin the
+    host made is never lifted by that."""
+    async def scenario() -> None:
+        async with running(tmp_path) as (sup, fake, _):
+            await everyone_joins(fake)
+            other = _other(sup)
+            sup.superintendent.states["Other"].admins = set()
+            commands = sup.vergil.commands.commands["banall"].runner.part  # the commands part
+            commands.add_every_server("admin", ADMIN, name="Admin", reason="", by="Mod", server="Other", expires=None)
+            await commands._every_server_check("Other")
+            assert {row["target"] for row in commands.every_server("admin")} == {FACULTY, ADMIN}
+            assert ("add", FACULTY) in other.named("admin")
+            commands.ctx.permissions.members["faculty"].discard(FACULTY)  # taken off commands.toml's faculty
+            await commands._every_server_check("Other")
+            assert {row["target"] for row in commands.every_server("admin")} == {ADMIN}, "the host's admin stays"
+            _gone(sup)
+
+    run(scenario())
+
+
 def test_an_unban_lifts_every_ban_on_every_server(tmp_path: Path, run) -> None:
     """An unban lifts them everywhere: another server's own /ban too (up to 0.7.0 it stayed), and from a server that
     didn't have the ban at all (no unban event follows there: the scope audit, A10)."""

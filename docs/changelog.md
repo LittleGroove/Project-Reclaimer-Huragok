@@ -3,6 +3,8 @@
 ## 0.7.1
 **Passwords set as variables are never shown.** A `RECLAIMER_DEDICATED_` variable set where Huragok runs (its console or join password, say) was listed with its value in each server's "set where Huragok runs" warning, and so in the log, the window and `report`. A variable that may hold a secret now reads "(set, not shown)". Found while porting the warnings to the Rust Huragok.
 
+**Faculty are admins on every server.** Everyone listed under `[faculty]` in commands.toml is put on every server's own admin list at the next look (as each server connects, and every 10 minutes), so the game's own scoreboard Kick and Ban and `/kick` and `/ban` work for them too. Someone taken off `[faculty]` comes off those lists again; an admin you made yourself is never touched by this.
+
 ## 0.7.0
 **Moderation is every server's, whoever gives it, and everything says so.** After a strike from Discord named one server when it was the player's, the scope audit of 20 November 2026 (plans/scope-audit-2026-11-20) found Huragok naming the server a command ran on where it should say how far the action reaches, and a few places where that server decided things it shouldn't. The host's calls, 21 November 2026:
 - **One switch: `[automod] across_servers`.** On, a mute, kick, ban, unban, letting back, and making or unmaking an admin reach every server, whoever gave them: Huragok's `!` commands, Vergil, Discord, the console, the relay, the window, and now the game's own `/kick`, `/ban` and scoreboard too. Off, each server's moderation is its own. Only a vote's kick and the server's own stay on one server, always, as do a server's own settings and commands (`!togglevoice`, `!team`, `!respawn`, restarts).
