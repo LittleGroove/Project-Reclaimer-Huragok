@@ -12,7 +12,7 @@ import pytest
 
 from conftest import free_port, write_root
 
-from huragok.commandline import cli, firstrun, transfer
+from huragok.commandline import cli, common, firstrun, transfer
 from huragok.core import desktop
 from huragok.core.settings import load
 from huragok.updates.hostfiles import WORD_LIST_STEPS, _load_record, _save_record
@@ -400,6 +400,50 @@ def test_final_retires_the_old_folder_and_undo_brings_it_back(tmp_path: Path) ->
     assert transfer.moved_text(settings) is not None and any("marked moved" in line for line in lines)
     transfer.unretire(settings)
     assert 'mode = "bot"' in discord.read_text(encoding="utf-8") and transfer.moved_text(settings) is None
+
+
+def rust_marker(settings_path: Path, data: str = "C:/Users/host/AppData/Local/Huragok") -> Path:
+    """records/moved.json as the Rust Huragok's takeover writes it (HURAGOK/crates/service/src/handover.rs)."""
+    path = settings_path.parent / "records" / transfer.MOVED_RECORD
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"exported": 1796300000, "zip": "the Rust Huragok took this folder's servers over",
+                                "discord_mode": None, "startup": False, "by": "rust", "took_over": 1796300000,
+                                "python": "0.7.1", "rust": {"version": "0.8.0", "data": data},
+                                "undo": "huragok takeover --undo"}), encoding="utf-8")
+    return path
+
+
+def test_a_rust_takeovers_marker_keeps_python_stopped_and_only_rust_gives_the_servers_back(tmp_path: Path,
+                                                                                           monkeypatch) -> None:
+    """D25: the Rust Huragok's takeover writes this folder's marker (export --final's moved.json). Python says who
+    has the servers and how to go back, and --undo-final leaves the marker: removing it here would let both run."""
+    old = install(tmp_path / "old")
+    settings = load(str(old))
+    marker = rust_marker(old)
+    text = transfer.moved_text(settings)
+    assert text is not None and "The Rust Huragok took this folder's servers over" in text
+    assert "huragok takeover --undo" in text and "AppData/Local/Huragok" in text
+    assert "the other computer" not in text  # export --final's words are for another computer
+    turned_on: list[Path] = []
+    monkeypatch.setattr(desktop, "enable_startup", lambda home: turned_on.append(home) or "on")
+    assert cli.main(["-c", str(old), "export", "--undo-final"]) == 1
+    assert marker.is_file() and not turned_on, "the marker stays, and Python's start at login is never made again"
+    # Started anyway (a double click): it ends at once, as MOVED, saying the same
+    assert cli.main(["-c", str(old), "start", "--child", "--no-menu"]) == common.MOVED
+    # export --final over it is refused before anything is written, and retire() never writes over it (written over,
+    # --undo-final would then remove it): the marker is byte for byte the Rust Huragok's
+    before = marker.read_bytes()
+    zip_path = tmp_path / "final.zip"
+    assert cli.main(["-c", str(old), "export", "--yes", "--final", "--only", "database", "-o", str(zip_path)]) == 1
+    assert not zip_path.exists()
+    assert any("Rust Huragok's" in line for line in transfer.retire(settings, "export.zip"))
+    assert marker.read_bytes() == before
+    # An export --final marker still undoes as before
+    marker.unlink()
+    transfer.retire(settings, "export.zip")
+    assert "exported with --final" in transfer.moved_text(settings)
+    transfer.unretire(settings)
+    assert transfer.moved_text(settings) is None
 
 
 def test_the_commands_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

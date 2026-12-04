@@ -62,8 +62,8 @@ class StepLog:
     """Each step of an export: appended to logs/for-rust.log with the time, and handed to `echo` (the console, for
     `export --for-rust`) when there's one."""
 
-    def __init__(self, settings: Settings, echo: Callable[[str], None] | None = None) -> None:
-        self.path = settings.logs / LOG
+    def __init__(self, settings: Settings, echo: Callable[[str], None] | None = None, path: Path | None = None) -> None:
+        self.path = path or settings.logs / LOG
         self.echo = echo
         try:
             if self.path.stat().st_size > LOG_ROTATE_BYTES:
@@ -89,9 +89,12 @@ class StepLog:
 def export_now(settings: Settings, *, to: Path | None = None, echo: Callable[[str], None] | None = None,
                now: float | None = None) -> dict[str, Any]:
     """One export, every step logged, its outcome kept in records/for-rust/last-export.json (only for the usual place:
-    one written elsewhere with -o says how it went and changes nothing here). Returns that outcome."""
+    one written elsewhere with -o says how it went, its steps in a for-rust.log beside it, and changes nothing here).
+    Returns that outcome."""
     path = Path(to) if to is not None else target(settings)
-    steps = StepLog(settings, echo)
+    # One written elsewhere (-o: the Rust Huragok's takeover writes its last one into its own data folder) keeps its
+    # steps beside it, so it changes nothing in this install's folder
+    steps = StepLog(settings, echo, path.with_name(LOG) if to is not None else None)
     began = time.time()
     outcome: dict[str, Any] = {"huragok": __version__, "started": began, "path": str(path)}
     try:

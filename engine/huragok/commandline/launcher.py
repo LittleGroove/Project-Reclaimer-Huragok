@@ -30,7 +30,7 @@ from ..discordbot import config as discord_config
 from ..discordbot import rest as discord_rest
 from ..discordbot import speakers as discord_speakers
 from . import common
-from .common import ALREADY_RUNNING, DELIBERATE, FAILED, LAUNCHER, RELAUNCH, SETTINGS_PROBLEM
+from .common import ALREADY_RUNNING, DELIBERATE, FAILED, LAUNCHER, MOVED, RELAUNCH, SETTINGS_PROBLEM
 from .shell import console as out
 
 
@@ -123,6 +123,14 @@ def start_loop(args: argparse.Namespace, settings: Settings) -> int:
     else:
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, on_signal)
+    from .transfer import moved_text
+
+    if (moved := moved_text(settings)) is not None:
+        # `export --final` retired this folder, or the Rust Huragok took it over: nothing starts here, not even the
+        # lock. Started by the system (--no-menu: launchd's KeepAlive, systemd's Restart=on-failure) the end is a
+        # clean one, or the system would start it again every few seconds; in a window it's MOVED, held open to read.
+        _say(settings, "ERROR", moved)
+        return 0 if args.no_menu else MOVED
     try:
         held = lock.take(settings, launcher=True)
     except AlreadyRunning as error:

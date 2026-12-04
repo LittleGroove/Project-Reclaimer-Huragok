@@ -668,6 +668,9 @@ def retire(settings: Settings, zip_name: str) -> list[str]:
     twice), start-at-boot off, and records/moved.json, which keeps Huragok from starting here until undone."""
     from ..core import desktop
 
+    if taken_over(_read_json(settings.records / MOVED_RECORD)):
+        # The Rust Huragok's marker stays as it is: written over with this one, --undo-final would then remove it
+        return ["this folder stays marked as the Rust Huragok's (it took the servers over): Huragok won't start here"]
     said = []
     record: dict[str, Any] = {"exported": time.time(), "zip": zip_name, "discord_mode": None, "startup": False}
     discord = settings.home / "discord.toml"
@@ -695,6 +698,11 @@ def unretire(settings: Settings) -> list[str]:
     record = _read_json(path)
     if not isinstance(record, dict):
         return ["this folder isn't marked moved: nothing to undo"]
+    if taken_over(record):
+        # Only the Rust Huragok gives its servers back: removing the marker here would let both run at once
+        raise TransferError("the Rust Huragok took this folder over, so --undo-final leaves it as it is: go back with "
+                            "`huragok takeover --undo`, which stops the Rust Huragok first (its servers left running), "
+                            "then starts this one")
     said = []
     mode = record.get("discord_mode")
     discord = settings.home / "discord.toml"
@@ -709,12 +717,25 @@ def unretire(settings: Settings) -> list[str]:
     return said
 
 
+def taken_over(record: Any) -> bool:
+    """The marker is the Rust Huragok's: it took this folder's servers over (`huragok takeover`, D25), not `export
+    --final`."""
+    return isinstance(record, dict) and record.get("by") == "rust"
+
+
 def moved_text(settings: Settings) -> str | None:
-    """Why Huragok won't start here, when `export --final` retired this folder."""
+    """Why Huragok won't start here: `export --final` retired this folder, or the Rust Huragok took it over."""
     record = _read_json(settings.records / MOVED_RECORD)
     if not isinstance(record, dict):
         return None
-    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(record.get("exported") or 0)))
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(record.get("took_over") or record.get("exported") or 0)))
+    if taken_over(record):
+        rust = record.get("rust") if isinstance(record.get("rust"), dict) else {}
+        where = f" (its data folder {rust.get('data')})" if rust.get("data") else ""
+        return (f"The Rust Huragok took this folder's servers over on {when}{where}, so the Python Huragok doesn't start "
+                "here any more: the two must never look after the same servers. To go back to the Python Huragok: "
+                "`huragok takeover --undo` (it stops the Rust Huragok first, its servers left running, then starts this "
+                "one). If a takeover stopped half way, `huragok takeover` finishes it")
     return (f"This folder's players and Discord were exported with --final on {when} ({record.get('zip')}), so Huragok "
             f"doesn't start here any more: the other computer runs them now. To run Huragok here again: {LAUNCHER} "
             "export --undo-final")
@@ -1075,7 +1096,12 @@ def cmd_export(args: argparse.Namespace) -> int:
         return export_for_rust(settings, Path(args.output).resolve() if args.output else None)
     say = Said(settings, EXPORT_LOG)
     if args.undo_final:
-        for line in unretire(settings):
+        try:
+            lines = unretire(settings)
+        except TransferError as error:
+            say.fail(str(error))
+            return FAILED
+        for line in lines:
             say.ok(line)
         return 0
     try:
@@ -1090,6 +1116,9 @@ def cmd_export(args: argparse.Namespace) -> int:
             parts = _pick_parts(parts)
         if not parts:
             raise TransferError("no part picked: nothing was exported")
+        if args.final and taken_over(_read_json(settings.records / MOVED_RECORD)):
+            raise TransferError("the Rust Huragok took this folder over, so --final has nothing to retire: its "
+                                "players and Discord are the Rust Huragok's now (export from there)")
         if args.final and lock.running_supervisor(settings):
             raise TransferError(f"--final retires this folder, so Huragok must be closed first: {LAUNCHER} close (the "
                                 f"servers keep running) or {LAUNCHER} stop")

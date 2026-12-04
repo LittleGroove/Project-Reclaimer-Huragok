@@ -451,6 +451,25 @@ def test_export_for_rust_on_the_command_line(tmp_path: Path, capsys: pytest.Capt
     assert "Written" in shown and "left behind" not in shown and TOKEN not in shown
 
 
+def test_an_export_written_elsewhere_keeps_its_steps_beside_it_and_changes_nothing_here(tmp_path: Path) -> None:
+    """The Rust Huragok's takeover asks for its last export with -o into its own data folder (D25): the install's
+    folder is then left byte for byte as it was, and every step is still written down, beside the export."""
+    root = tmp_path / "install"
+    settings = load(str(made_up_install(root)))
+
+    def files() -> dict[str, str]:
+        return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in sorted(root.rglob("*")) if path.is_file()}
+
+    before = files()
+    elsewhere = tmp_path / "rust-data" / "takeover" / "huragok.db"
+    outcome = forrust.export_now(settings, to=elsewhere, now=NOW)
+    assert outcome["ok"], outcome
+    assert files() == before
+    steps = (elsewhere.parent / forrust.LOG).read_text(encoding="utf-8")
+    assert "written" in steps and TOKEN not in steps
+
+
 def test_prepare_for_rust_is_off_by_default_and_applies_as_its_saved(tmp_path: Path) -> None:
     path = made_up_install(tmp_path / "install")
     settings = load(str(path))

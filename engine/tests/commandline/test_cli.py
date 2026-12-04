@@ -327,6 +327,23 @@ def test_a_mac_the_start_loop_cant_keep_awake_is_in_the_log(loop, monkeypatch) -
     assert " WARNING launcher: Couldn't keep this Mac awake (caffeinate isn't on the PATH)" in lines
 
 
+@pytest.mark.parametrize("no_menu", [False, True])
+def test_the_start_loop_never_starts_huragok_in_a_folder_the_rust_huragok_took_over(loop, no_menu: bool) -> None:
+    """D25: with the takeover's marker there, the start loop starts nothing and takes no lock. In a window it ends
+    MOVED (held open to read why); started by the system (--no-menu: launchd, systemd) it ends cleanly, or the system
+    would start it again every few seconds."""
+    marker = loop.settings.records / "moved.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"exported": 1796300000, "by": "rust", "took_over": 1796300000, "startup": False,
+                                  "rust": {"version": "0.8.0", "data": "/home/u/.local/share/huragok"}}),
+                      encoding="utf-8")
+    code, launches = loop([], no_menu=no_menu)
+    assert code == (0 if no_menu else common.MOVED)
+    assert launches.commands == [], "nothing was started"
+    assert not (loop.settings.records / lock_module.LOCK_FILE).exists(), "no lock taken"
+    assert "The Rust Huragok took this folder's servers over" in _launcher_lines(loop.settings)
+
+
 def test_a_request_made_during_the_wait_starts_huragok_to_answer_it(loop) -> None:
     """start.cmd stop or close while Huragok waits to start again: the wait ends, so the new one answers in time.
     A request left from before the crash doesn't end the wait."""
