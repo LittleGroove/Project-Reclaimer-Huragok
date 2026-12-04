@@ -45,7 +45,7 @@ from .. import __version__
 from ..core.background import background
 from ..core.files import write_atomic
 from ..core.settings import launcher
-from ..core.web import UpdateError, fetch, is_prerelease, same_version, version_key
+from ..core.web import UpdateError, fetch, is_prerelease, parse_version, same_version, version_key
 
 if TYPE_CHECKING:
     from ..core.settings import Settings
@@ -88,29 +88,58 @@ def _github(url: str, timeout: float) -> object | None:
         raise UpdateError("GitHub's answer wasn't JSON") from None
 
 
-def latest_release(repository: str = REPOSITORY, timeout: float = 10.0, *, beta: bool = False) -> Release | None:
-    """The newest release, or None if there's none yet. Drafts are always left out; pre-releases (betas) too unless
-    `beta`, and then the highest version among the newest releases wins, so a full release passes the betas that led
-    up to it. Without `beta` a release whose tag isn't a version number is an UpdateError; with it, such a release
-    is passed over (an error only when none of them has one).
+# The Rust Huragok publishes to the same repository, from 0.8.0 on, one program per system (huragok-0.8.0-windows-x64.exe,
+# huragok-0.8.0-macos-arm64.zip, huragok-0.8.0-linux-x64.tar.gz) and SHA256SUMS.txt. None of it is ever this updater's:
+# moving to Rust is the Rust Huragok's own takeover, started by the host. A Python release is below RUST_FROM, carries
+# none of Rust's program files, and its zip is named huragok-<version>.zip exactly.
+RUST_FROM = (0, 8, 0)
+RUST_ASSET = re.compile(r"^huragok-.+-(?:windows|macos|linux)-[a-z0-9_]+\.(?:exe|zip|tar\.gz)$", re.IGNORECASE)
+PER_PAGE = 100  # GitHub's most per page
+MAX_PAGES = 10  # past 1,000 of Rust's releases, a Python release that old isn't looked for
 
-    Without `beta` this asks for /releases/latest, which never names a pre-release: every version up to 0.4.4 asks
-    the same, so a beta only ever reaches a host who turned beta on."""
-    if not beta:
-        data = _github(f"https://api.github.com/repos/{repository}/releases/latest", timeout)
-        if not isinstance(data, dict):
-            return None
-        tag = str(data.get("tag_name") or "")
-        try:
-            prerelease = is_prerelease(tag)
-        except UpdateError:
-            raise UpdateError(f"the newest release's tag ({tag or 'none'}) isn't a version number") from None
-        if prerelease:  # a beta published without GitHub's pre-release mark: the rule is that betas always have it
-            raise UpdateError(f"the newest release, {tag}, is a beta published as a full release; with [updates] "
-                              "beta off it isn't offered (its page on GitHub should say Pre-release)")
-        return _release(data, repository)
-    listed = _github(f"https://api.github.com/repos/{repository}/releases?per_page=30", timeout)
-    published = [r for r in listed if isinstance(r, dict) and not r.get("draft")] if isinstance(listed, list) else []
+
+def is_rust_version(tag: str) -> bool:
+    """0.8.0 and on, betas of it included (0.8.0-beta.1), is the Rust Huragok's. UpdateError for a tag that isn't a
+    version."""
+    return parse_version(tag) >= RUST_FROM
+
+
+def python_asset(data: dict) -> dict | None:
+    """The release's own huragok-<version>.zip (the version as its tag spells it, without the v), or None."""
+    name = f"huragok-{str(data.get('tag_name') or '').strip().lstrip('v')}.zip"
+    return next((a for a in data.get("assets") or [] if isinstance(a, dict) and a.get("name") == name), None)
+
+
+def is_python_release(data: dict) -> bool:
+    """A release of this Python Huragok: its tag a version below 0.8.0, and none of the Rust Huragok's program files
+    attached. Drafts and tags that aren't versions aren't asked about here."""
+    try:
+        if is_rust_version(str(data.get("tag_name") or "")):
+            return False
+    except UpdateError:
+        return False
+    return not any(RUST_ASSET.match(str(a.get("name") or "")) for a in data.get("assets") or [] if isinstance(a, dict))
+
+
+def latest_release(repository: str = REPOSITORY, timeout: float = 10.0, *, beta: bool = False) -> Release | None:
+    """The newest release of the Python Huragok, or None if there's none. Only Python's releases count (versions
+    below 0.8.0, `is_python_release`): the Rust Huragok's, newer or not, are never offered or installed, so GitHub's
+    "latest" (Rust's once it's out) is never asked for. Drafts are always left out, and pre-releases (betas) too unless
+    `beta`; the highest version among what's left wins, so a full release passes the betas that led up to it. With
+    `beta` off the highest full release being a beta's tag (published without GitHub's pre-release mark) is an
+    UpdateError, as it always was. Tags that aren't version numbers are passed over (an error only when none is one).
+
+    GitHub lists releases newest first: pages are read until one holds a Python release that can be offered, so a
+    run of Rust releases ahead of them never hides the newest Python one."""
+    published: list[dict] = []
+    for page in range(1, MAX_PAGES + 1):
+        listed = _github(f"https://api.github.com/repos/{repository}/releases?per_page={PER_PAGE}&page={page}", timeout)
+        if not isinstance(listed, list):
+            break
+        here = [r for r in listed if isinstance(r, dict) and not r.get("draft")]
+        published += here
+        if len(listed) < PER_PAGE or any(is_python_release(r) and (beta or not r.get("prerelease")) for r in here):
+            break
     readable: list[tuple[tuple[tuple[int, ...], int, int], dict]] = []
     for data in published:
         try:
@@ -121,14 +150,21 @@ def latest_release(repository: str = REPOSITORY, timeout: float = 10.0, *, beta:
         if published:
             raise UpdateError("none of the newest releases' tags is a version number")
         return None
-    return _release(max(readable, key=lambda found: found[0])[1], repository)
+    python = [(key, data) for key, data in readable if is_python_release(data) and (beta or not data.get("prerelease"))]
+    if not python:
+        return None  # only the Rust Huragok's (or only betas, with beta off): nothing for this updater
+    data = max(python, key=lambda found: found[0])[1]
+    tag = str(data.get("tag_name") or "")
+    if not beta and is_prerelease(tag):  # a beta published without GitHub's pre-release mark: betas always have it
+        raise UpdateError(f"the newest release, {tag}, is a beta published as a full release; with [updates] "
+                          "beta off it isn't offered (its page on GitHub should say Pre-release)")
+    return _release(data, repository)
 
 
 def _release(data: dict, repository: str) -> Release:
     # The release's own huragok-<version>.zip (GitHub gives its SHA-256), else GitHub's zip of the tag; never some
-    # other zip that happens to be attached.
-    assets = [a for a in data.get("assets") or [] if str(a.get("name", "")).endswith(".zip")]
-    ours = next((a for a in assets if str(a["name"]).startswith("huragok")), None)
+    # other zip that happens to be attached (the Rust Huragok's huragok-<version>-macos-arm64.zip among them).
+    ours = python_asset(data)
     size = (ours or {}).get("size")
     return Release(
         version=str(data.get("tag_name") or "").strip().lstrip("v"),

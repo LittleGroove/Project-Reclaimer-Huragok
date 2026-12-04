@@ -4,7 +4,8 @@ name: Release check
 # and every Huragok up to 0.4.4, ask GitHub for its latest release, which never names a pre-release: that mark alone
 # keeps a beta from them. A beta published without it is marked here at once, and the run fails so it's seen.
 # Also checked: the release carries huragok-<version>.zip (GitHub lists its SHA-256, which Huragok checks), and the
-# version inside it is the tag's.
+# version inside it is the tag's (the Python Huragok's releases, below 0.8.0; the Rust Huragok's, 0.8.0 on, publish
+# one program per system instead, and Python's updater never takes them).
 
 on:
   release:
@@ -55,9 +56,14 @@ jobs:
         if: ${{ github.event.release.draft == false }}
         run: |
           version="${TAG#v}"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "huragok-*.zip" --dir /tmp/zip \
+          # 0.8.0 on is the Rust Huragok's (its own assets, one program per system): not the Python zip this step checks
+          if python3 -c 'import re, sys; n = re.match(r"\s*v?(\d+(?:\.\d+)*)", sys.argv[1]); sys.exit(0 if tuple(int(x) for x in n.group(1).split(".")) >= (0, 8, 0) else 1)' "$TAG"; then
+            echo "$TAG is the Rust Huragok's (0.8.0 on): no huragok-<version>.zip to check here"
+            exit 0
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "huragok-${version}.zip" --dir /tmp/zip \
             || { echo "::error::$TAG has no huragok-<version>.zip: hosts would get GitHub's source zip, unchecked"; exit 1; }
-          unzip -q /tmp/zip/huragok-*.zip -d /tmp/release
+          unzip -q "/tmp/zip/huragok-${version}.zip" -d /tmp/release
           init=$(find /tmp/release -path "*/engine/huragok/__init__.py" | head -1)
           inside=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$init")
           python3 - "$version" "$inside" <<'PY'

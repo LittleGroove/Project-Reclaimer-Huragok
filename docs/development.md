@@ -315,6 +315,7 @@ disk. Every deliberate end has its own exit code (`commandline/common.py`):
 | 3 | first start: the files were written | ends |
 | 4 | `start`: Huragok already runs from this folder | ends |
 | 5 | `status`: nothing runs from this folder | (not a `start` code) |
+| 6 | `start`: this folder is marked moved (`records/moved.json`): `export --final` retired it, or the Rust Huragok took its servers over (`"by": "rust"`, whose marker only Rust's `huragok takeover --undo` removes) | ends. The loop reads the marker first, before the lock; started by the system (`--no-menu`) it ends with 0 instead, or launchd's KeepAlive and systemd's `Restart=on-failure` would start it again every few seconds |
 | 10 | a new version is installed: start it | starts the new version |
 
 Any other end is a crash: it waits `CRASH_WAITS` (5, 15, 30, 60, then 300 s,
@@ -883,14 +884,15 @@ gh release create v0.4.0 huragok-0.4.0.zip --title "Huragok 0.4.0" --notes-file 
 (`__version__ = "0.5.1-beta.1"`, tag `v0.5.1-beta.1`; `b1` and `-rc.1` read the same,
 `core/web.version_key`) and **always published as a pre-release** (`gh release create …
 --prerelease`). The rule has no exceptions: that mark is what keeps it from everyone else.
-Hosts without `[updates] beta = true`, and every version up to 0.4.4, ask GitHub for
-`/releases/latest`, which never names a pre-release; a beta published without the mark
-would go to every 0.4.x host. Two guards back the rule up, neither of them in time for
+Hosts without `[updates] beta = true` on 0.4.0 to 0.7.1 ask GitHub for `/releases/latest`,
+which never names a pre-release; a beta published without the mark would go to every one of
+them. From 0.7.2 hosts read the release list (below) and, with beta off, leave out every
+pre-release. Two guards back the rule up, neither of them in time for
 0.4.x: the Release check workflow (`.github/workflows/release-check.yml`, on every release
 published or edited) marks a beta tag published as a full release as a pre-release and
-fails, fails a full release marked as a pre-release, and checks the release has its
+fails, fails a full release marked as a pre-release, and checks a Python release has its
 `huragok-<version>.zip` with the tag's `__version__` inside; and Huragok 0.5.0 on, with
-beta off, refuses a latest release whose tag is a beta. Hosts with beta on take the
+beta off, refuses a newest full release whose tag is a beta. Hosts with beta on take the
 highest version among the releases, so the full release (`v0.5.1`) passes its betas.
 A 0.4.x host can't be offered a pre-release at all: the first beta after 0.4.x is a hand
 install (README, "Trying a beta from 0.4.x").
@@ -905,3 +907,36 @@ servers and records) and start it: it must come up with no warnings about its fi
 and `check` must list nothing still to bring up to date. A copy from before the rename
 (Reclaimer Supervisor 0.2.1) can't update itself to Huragok: its hosts reinstall (the
 README says how).
+
+### Python releases beside the Rust Huragok's
+The Rust Huragok publishes to this same repository from **0.8.0** on, one program per system
+(`huragok-<version>-windows-x64.exe`, `huragok-<version>-macos-arm64.zip`,
+`huragok-<version>-linux-x64.tar.gz`) and `SHA256SUMS.txt`. 0.7.2 is the last Python
+release planned before it. What keeps the two apart:
+
+- **This updater never takes a Rust release** (`updates/engine.latest_release`, from 0.7.2). It
+  reads the release list (100 a page, newest first, paging on past Rust's until a Python release it
+  can offer is seen, 10 pages at most), never `/releases/latest`, and counts a release as Python's
+  only when its tag is a version **below 0.8.0** and it carries none of Rust's program files; it
+  downloads only the asset named exactly `huragok-<version>.zip` (else GitHub's zip of the tag,
+  as before). So the newest Python release is found even when Rust's are newer, and Rust's Mac
+  zip is never taken. Moving to Rust is the Rust Huragok's own takeover (`huragok takeover`, its
+  first start offers it), done by hand: never this updater. `tests/updates/test_updates.py` has a
+  test for each case.
+- **A Python version stays below 0.8.0** (0.7.x): one numbered 0.8.0 or higher would be taken
+  for Rust's by every Python Huragok from 0.7.2 and never offered.
+- **Once Rust 0.8.0 is out, every Python release is published with `--latest=false`**, so
+  GitHub's "latest" (the releases page's Latest badge, and `/releases/latest`, which every Python
+  Huragok up to 0.7.1 reads) stays the Rust Huragok's. A Python beta is `--prerelease` as
+  ever (GitHub never makes a pre-release "latest"):
+  ```sh
+  gh release create v0.7.3 huragok-0.7.3.zip --title "Huragok 0.7.3" --notes-file notes.md --latest=false
+  ```
+  Published without it by mistake, put it right at once: `gh release edit v0.8.<n> --latest`
+  on the newest Rust release.
+- **Hosts on 0.7.1 or earlier** still ask `/releases/latest` and take the first `huragok…zip`:
+  once Rust's release is GitHub's latest they are told "Huragok 0.8.0 is out", and an install
+  fails with nothing changed (the download has no `engine/huragok`), not tried again by itself.
+  So 0.7.2 goes out, and hosts update to it, before Rust 0.8.0 is published.
+- The Release check workflow leaves a Rust release's assets alone (0.8.0 on): it checks only the
+  beta and pre-release marks there.

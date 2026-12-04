@@ -39,16 +39,133 @@ def test_versions() -> None:
 
 
 def test_reading_githubs_answer(monkeypatch) -> None:
-    answer = {"tag_name": "v1.2.3", "html_url": "https://github.com/x/y/releases/tag/v1.2.3", "body": "notes",
+    answer = {"tag_name": "v0.7.3", "html_url": "https://github.com/x/y/releases/tag/v0.7.3", "body": "notes",
               "zipball_url": "https://api.github.com/zipball",
               "assets": [{"name": "SHA256SUMS", "browser_download_url": "a"},
-                         {"name": "huragok-1.2.3.zip", "browser_download_url": "https://x/r.zip",
+                         {"name": "huragok-0.7.3.zip", "browser_download_url": "https://x/r.zip",
                           "digest": "sha256:abc"}]}
-    monkeypatch.setattr(updates, "fetch", lambda url, timeout, accept="": json.dumps(answer).encode())
+    monkeypatch.setattr(updates, "fetch", lambda url, timeout, accept="": json.dumps([answer]).encode())
     found = LATEST_RELEASE("x/y")
-    assert (found.version, found.download, found.digest) == ("1.2.3", "https://x/r.zip", "sha256:abc")
+    assert (found.version, found.download, found.digest) == ("0.7.3", "https://x/r.zip", "sha256:abc")
     answer["assets"] = []
     assert LATEST_RELEASE("x/y").download == "https://api.github.com/zipball"  # GitHub's own zip
+
+
+# The Rust Huragok's releases, in the same repository from 0.8.0 on -----------------------------------------------
+
+def github_release(tag: str, *assets: str, **more: Any) -> dict[str, Any]:
+    """One release as GitHub's API lists it, with these assets."""
+    return {"tag_name": tag, "html_url": f"https://github.com/x/y/releases/tag/{tag}", "body": f"notes of {tag}",
+            "zipball_url": f"https://api.github.com/zipball/{tag}",
+            "assets": [{"name": name, "browser_download_url": f"https://x/{tag}/{name}", "size": 1000,
+                        "digest": f"sha256:{name}"} for name in assets], **more}
+
+
+def rust(tag: str, **more: Any) -> dict[str, Any]:
+    """A release of the Rust Huragok, as it publishes them: one program per system and SHA256SUMS.txt."""
+    version = tag.lstrip("v")
+    return github_release(tag, f"huragok-{version}-windows-x64.exe", f"huragok-{version}-macos-arm64.zip",
+                          f"huragok-{version}-linux-x64.tar.gz", "SHA256SUMS.txt", **more)
+
+
+def python(tag: str, **more: Any) -> dict[str, Any]:
+    """A release of this Python Huragok: its huragok-<version>.zip."""
+    return github_release(tag, f"huragok-{tag.lstrip('v')}.zip", **more)
+
+
+def serve_github(monkeypatch, *pages: list[dict[str, Any]]) -> list[str]:
+    """GitHub's /releases, these pages of it (newest first, as GitHub lists them); what was asked for."""
+    asked: list[str] = []
+
+    def fetch(url: str, timeout: float, accept: str = "") -> bytes:
+        asked.append(url)
+        assert "/releases/latest" not in url, "GitHub's latest is the Rust Huragok's once it's out: never asked"
+        page = int(url.rsplit("page=", 1)[1]) if "&page=" in url else 1
+        return json.dumps(pages[page - 1] if page <= len(pages) else []).encode()
+
+    monkeypatch.setattr(updates, "fetch", fetch)
+    return asked
+
+
+@pytest.mark.parametrize("beta", [False, True])
+def test_a_rust_release_newest_on_github_is_never_offered_the_newest_python_one_is(monkeypatch, beta: bool) -> None:
+    """Rust 0.8.0 is GitHub's latest, with a Rust beta above it: this updater offers the newest Python release (and
+    its own zip), with beta off and on."""
+    serve_github(monkeypatch, [rust("v0.8.1-beta.1", prerelease=True), rust("v0.8.0"), python("v0.7.2"),
+                               python("v0.7.1"), python("v0.7.0-beta.8", prerelease=True)])
+    found = LATEST_RELEASE("x/y", beta=beta)
+    assert (found.version, found.download, found.digest, found.beta) == \
+        ("0.7.2", "https://x/v0.7.2/huragok-0.7.2.zip", "sha256:huragok-0.7.2.zip", False)
+    assert not is_newer(found, "0.7.2"), "on 0.7.2, nothing is offered"
+    assert is_newer(found, "0.7.1")
+
+
+def test_only_rust_releases_offer_nothing_and_say_no_error(monkeypatch) -> None:
+    serve_github(monkeypatch, [rust("v0.8.1"), rust("v0.8.0-beta.2", prerelease=True), rust("v0.8.0")])
+    assert LATEST_RELEASE("x/y") is None and LATEST_RELEASE("x/y", beta=True) is None
+
+
+def test_rust_and_python_releases_side_by_side(monkeypatch) -> None:
+    """Released in turns (a Python release made after Rust's is listed above them): the highest Python version wins,
+    a Python beta only with beta on, and a full release passes its betas as ever."""
+    serve_github(monkeypatch, [python("v0.7.3-beta.1", prerelease=True), rust("v0.8.2"), rust("v0.8.1"),
+                               python("v0.7.2"), rust("v0.8.0"), python("v0.7.1")])
+    assert LATEST_RELEASE("x/y").version == "0.7.2"
+    beta = LATEST_RELEASE("x/y", beta=True)
+    assert (beta.version, beta.beta, beta.download) == ("0.7.3-beta.1", True,
+                                                        "https://x/v0.7.3-beta.1/huragok-0.7.3-beta.1.zip")
+    serve_github(monkeypatch, [python("v0.7.3"), python("v0.7.3-beta.1", prerelease=True), rust("v0.8.2")])
+    assert LATEST_RELEASE("x/y", beta=True).version == "0.7.3"
+
+
+def test_the_rust_mac_zip_is_never_taken(monkeypatch) -> None:
+    """Rust's huragok-<version>-macos-arm64.zip is a zip named huragok…: never the download. A release carrying Rust's
+    program files is Rust's whatever its tag says, and a 0.8.0 or later one is Rust's whatever it carries."""
+    assert updates.python_asset(github_release("v0.7.2", "huragok-0.7.2-macos-arm64.zip", "huragok-0.7.2.zip")) == \
+        {"name": "huragok-0.7.2.zip", "browser_download_url": "https://x/v0.7.2/huragok-0.7.2.zip", "size": 1000,
+         "digest": "sha256:huragok-0.7.2.zip"}
+    assert updates.python_asset(github_release("v0.7.2", "huragok-0.7.2-macos-arm64.zip")) is None
+    assert not updates.is_python_release(github_release("v0.7.9", "huragok-0.7.9-macos-arm64.zip"))
+    assert not updates.is_python_release(github_release("v0.7.9", "huragok-0.7.9-linux-x64.tar.gz"))
+    assert not updates.is_python_release(github_release("v0.8.0", "huragok-0.8.0.zip"))  # named as Python's: still Rust's
+    assert not updates.is_python_release(github_release("v0.8.0-beta.1", "huragok-0.8.0-beta.1.zip"))
+    assert not updates.is_python_release(github_release("v1.0.0", "huragok-1.0.0.zip"))
+    assert not updates.is_python_release(github_release("nightly", "huragok-nightly.zip"))
+    assert updates.is_python_release(python("v0.7.2")) and updates.is_python_release(github_release("v0.7.2"))
+    serve_github(monkeypatch, [github_release("v0.7.9", "huragok-0.7.9-macos-arm64.zip", "huragok-0.7.9.zip"),
+                               github_release("v0.8.0", "huragok-0.8.0-macos-arm64.zip", "huragok-0.8.0.zip"),
+                               python("v0.7.2")])
+    for beta in (False, True):
+        found = LATEST_RELEASE("x/y", beta=beta)
+        assert found.version == "0.7.2" and "macos" not in found.download and found.download.endswith("huragok-0.7.2.zip")
+
+
+def test_the_newest_python_release_is_found_behind_a_page_of_rust_ones(monkeypatch) -> None:
+    """GitHub lists 100 a page, newest first: past a full page of Rust's releases, the next page is read, and only until
+    a Python release that can be offered is seen (with beta off, a Python beta isn't one)."""
+    many = [rust(f"v0.{8 + n // 50}.{n % 50}") for n in range(updates.PER_PAGE)]
+    asked = serve_github(monkeypatch, many, [python("v0.7.3-beta.1", prerelease=True)] + many[:99],
+                         [python("v0.7.2"), python("v0.7.1")], [python("v0.6.4")])
+    assert LATEST_RELEASE("x/y").version == "0.7.2"
+    assert [url.rsplit("page=", 1)[1] for url in asked] == ["1", "2", "3"]
+    asked.clear()
+    assert LATEST_RELEASE("x/y", beta=True).version == "0.7.3-beta.1"
+    assert [url.rsplit("page=", 1)[1] for url in asked] == ["1", "2"]
+    asked = serve_github(monkeypatch, *[many] * (updates.MAX_PAGES + 1))
+    assert LATEST_RELEASE("x/y") is None and len(asked) == updates.MAX_PAGES  # never more than MAX_PAGES asked
+
+
+def test_a_huragok_on_0_7_2_says_its_the_newest_when_only_rust_is_newer(tmp_path: Path, monkeypatch, run) -> None:
+    """The service and `update`: Rust 0.8.0 out, nothing Python newer than this one. Nothing is offered or installed,
+    with auto_update and beta on."""
+    serve_github(monkeypatch, [rust("v0.8.0"), python(f"v{__version__}")])
+    monkeypatch.setattr(updates, "latest_release", LATEST_RELEASE)
+    write_server_folder(tmp_path / "server", free_port())
+    settings = load(write_settings(tmp_path, tmp_path / "server", "[updates]\nbeta = true\nauto_update = true\n"))
+    service = UpdateService(settings, None, lambda: None)  # type: ignore[arg-type]
+    service.can_install = True
+    assert run(service.check(quiet=False)) is None
+    assert service.pending is None and service.status_text() == "" and not service.installing
 
 
 def test_a_beta_comes_before_its_release_however_its_written() -> None:
@@ -65,24 +182,19 @@ def test_a_beta_comes_before_its_release_however_its_written() -> None:
 
 
 def test_beta_takes_the_newest_release_betas_and_all_and_only_then(monkeypatch) -> None:
-    """[updates] beta = false asks for /releases/latest, which never names a pre-release (every version since 0.4.0
-    asks the same, so a beta reaches only hosts who turn it on). With beta, the highest version among the releases,
+    """[updates] beta = false never takes a pre-release (since 0.7.2 it reads the list, as beta on does: GitHub's
+    /releases/latest is the Rust Huragok's once that's out). With beta, the highest version among the releases,
     drafts and tags that aren't versions passed over, so a full release passes the betas before it."""
     def release(tag: str, **more: Any) -> dict[str, Any]:
         return {"tag_name": tag, "html_url": f"https://github.com/x/y/releases/tag/{tag}", "body": "",
-                "assets": [{"name": f"huragok-{tag}.zip", "browser_download_url": f"https://x/{tag}.zip"}], **more}
+                "assets": [{"name": f"huragok-{tag.lstrip('v')}.zip", "browser_download_url": f"https://x/{tag}.zip"}],
+                **more}
 
-    asked: list[str] = []
     listed = [release("v0.5.1-beta.2", prerelease=True), release("v0.6.0", draft=True), release("nightly"),
               release("v0.5.0"), release("v0.5.1-beta.1", prerelease=True)]
-
-    def fetch(url: str, timeout: float, accept: str = "") -> bytes:
-        asked.append(url)
-        return json.dumps(listed if url.endswith("/releases?per_page=30") else release("v0.5.0")).encode()
-
-    monkeypatch.setattr(updates, "fetch", fetch)
+    asked = serve_github(monkeypatch, listed)
     full = LATEST_RELEASE("x/y")
-    assert (full.version, full.beta) == ("0.5.0", False) and asked[-1].endswith("/releases/latest")
+    assert (full.version, full.beta) == ("0.5.0", False) and asked[-1].endswith("/releases?per_page=100&page=1")
     beta = LATEST_RELEASE("x/y", beta=True)
     assert (beta.version, beta.beta, beta.download) == ("0.5.1-beta.2", True, "https://x/v0.5.1-beta.2.zip")
     listed.append(release("v0.5.1"))  # the full release is out: it passes its betas
@@ -95,12 +207,12 @@ def test_beta_takes_the_newest_release_betas_and_all_and_only_then(monkeypatch) 
 
 
 def test_a_beta_published_as_a_full_release_isnt_offered_with_beta_off(monkeypatch) -> None:
-    """The rule is that a beta is always a GitHub pre-release; one published without the mark comes back from
-    /releases/latest, and 0.5.0 on doesn't take it with beta off. And only the release's own huragok zip, or GitHub's
+    """The rule is that a beta is always a GitHub pre-release; one published without the mark is the highest full
+    release, and 0.5.0 on doesn't take it with beta off. And only the release's own huragok zip, or GitHub's
     zip of the tag, is ever downloaded: never another zip that happens to be attached."""
     answer = {"tag_name": "v0.5.1-beta.1", "zipball_url": "https://api.github.com/zipball",
               "assets": [{"name": "maps.zip", "browser_download_url": "https://x/maps.zip"}]}
-    monkeypatch.setattr(updates, "fetch", lambda url, timeout, accept="": json.dumps(answer).encode())
+    monkeypatch.setattr(updates, "fetch", lambda url, timeout, accept="": json.dumps([answer]).encode())
     with pytest.raises(UpdateError, match=r"v0\.5\.1-beta\.1, is a beta published as a full release"):
         LATEST_RELEASE("x/y")
     answer["tag_name"] = "v0.5.1"
@@ -496,8 +608,8 @@ def test_a_download_cut_short_is_never_used(tmp_path: Path) -> None:
 
 def test_a_release_tag_that_isnt_a_version_is_an_error_not_a_crash(tmp_path: Path, monkeypatch, run) -> None:
     monkeypatch.setattr(updates, "fetch", lambda url, timeout, accept="": json.dumps(
-        {"tag_name": "huragok-0.3.0", "assets": []}).encode())
-    with pytest.raises(UpdateError, match=r"the newest release's tag \(huragok-0.3.0\) isn't a version number"):
+        [{"tag_name": "huragok-0.3.0", "assets": []}]).encode())
+    with pytest.raises(UpdateError, match=r"none of the newest releases' tags is a version number"):
         LATEST_RELEASE("x/y")
     svc, installed, _ = service(tmp_path, monkeypatch)
     monkeypatch.setattr(updates, "latest_release", lambda *a, **k: Release("huragok-0.3.0", "p", "", "https://x/h.zip"))
