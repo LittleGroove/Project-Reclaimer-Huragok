@@ -133,9 +133,10 @@ login (Users & Groups) so **W** brings Huragok back.
 quarantine, a program not marked as one, the Linux program by mistake), and `./start.sh report`
 gathers everything to send when something goes wrong.
 
-1. Download `huragok-<version>.zip` from the
-   [latest release](https://github.com/LittleGroove/Project-Reclaimer-Huragok/releases/latest)
-   and unzip it where you want your servers to live. The `huragok` folder it holds
+1. Download `huragok-<version>.zip` from the newest 0.7 release on the
+   [releases page](https://github.com/LittleGroove/Project-Reclaimer-Huragok/releases)
+   (0.8.0 and later are the Rust Huragok, a program of its own: see "Moving to the Rust
+   Huragok" below) and unzip it where you want your servers to live. The `huragok` folder it holds
    (rename it as you like) is the **root**:
    ```text
    C:\reclaimer\                  the root: Huragok
@@ -585,6 +586,21 @@ the first beta is installed by hand:
    Unzipped over the old `engine` without deleting it first, Huragok stops and says so.
 3. Start it as usual, then set `beta = true` under `[updates]` (D → Huragok's own →
    Huragok's updates) so the next betas are offered. Full releases reach you either way.
+
+### Moving to the Rust Huragok
+Huragok 0.8.0 and later is a new program, written in Rust, published on the same
+releases page. 0.7.2 is the last release of this one, the Python Huragok, and its
+updates never offer or install the Rust one: they look only at 0.7.x releases, even when
+Rust's are newer. The switch is yours to make, by hand, when you choose:
+
+1. Update this Huragok to 0.7.2 first (**U**, or `start.cmd update`).
+2. Download the Rust Huragok and open it. Its first start finds this Huragok and offers
+   to **take over**: it has this one make a last export of its records and close (your
+   servers keep running), then looks after the same servers from the same servers
+   folder, and turns this one's start at login off. This folder is left as it was.
+3. From then on this folder doesn't start (it says why, and how to go back). Going back
+   is the Rust Huragok's to do: `huragok takeover --undo` stops it (the servers keep
+   running) and starts this one again. `export --undo-final` here won't undo a takeover.
 
 ### Coming from Reclaimer Supervisor 0.2.1
 0.2.1 can't update itself to this version (the program was renamed), so install

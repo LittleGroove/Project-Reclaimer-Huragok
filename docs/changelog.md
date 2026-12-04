@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.2
+**The last release of the Python Huragok, ready for the Rust one.** The next Huragok, 0.8.0, is a new program written in Rust, published on the same releases page. Nothing moves you to it by itself: when you choose, you download the Rust Huragok and open it, and its first start offers to take over from this one. This release is what that takeover needs from the Python side, and keeps this updater away from Rust's releases. Update to 0.7.2 before you switch (and before the Rust Huragok is out: 0.7.1 and earlier would take its release for theirs, and fail to install it, changing nothing).
+
+**Huragok's updates never take a Rust release.** The Rust Huragok's releases (0.8.0 on: a program for each system, and its Mac download is a `huragok-…-macos-arm64.zip`) are never offered or installed here, newer or not, with `beta` and `auto_update` on or off. Huragok looks only at its own releases, 0.7.x, and finds the newest of them even when Rust's are newer; it downloads only the release's own `huragok-<version>.zip`. Before, it asked GitHub for its latest release, which will be Rust's, and would have tried Rust's Mac zip (and failed, changing nothing).
+
+**Ready for the Rust Huragok's takeover.** What the takeover does, in order: checks this Huragok's export for Rust; marks this folder taken over (`records/moved.json`, saying it's the Rust Huragok's and where its data is); closes this Huragok, your servers kept running; makes a last export into the Rust Huragok's own folder; then looks after the same servers, from the same servers folder, and turns this one's start at login off. Your folder is left as it was. From 0.7.2:
+- **A folder the Rust Huragok took over never starts the Python one.** `start.cmd`, a double click, start at login and a crash's restart all stop before anything starts, saying the Rust Huragok has the servers since when, where its data is, and how to go back. Started by the system (launchd on a Mac, systemd on Linux), it ends cleanly, so the system doesn't keep starting it again.
+- **Going back is the Rust Huragok's to do:** `huragok takeover --undo` stops the Rust Huragok (the servers keep running), gives the servers back and starts this one. `export --undo-final` here refuses the takeover's mark, and `export --final` over it is refused before anything is written: either would let both Huragoks look after the same servers.
+- **The last export changes nothing here.** `export --for-rust -o <file>` (what the takeover runs) writes its steps in a `for-rust.log` beside that file, not in this folder's `logs/`.
+
 ## 0.7.1
 **Passwords set as variables are never shown.** A `RECLAIMER_DEDICATED_` variable set where Huragok runs (its console or join password, say) was listed with its value in each server's "set where Huragok runs" warning, and so in the log, the window and `report`. A variable that may hold a secret now reads "(set, not shown)". Found while porting the warnings to the Rust Huragok.
 

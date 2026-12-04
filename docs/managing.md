@@ -722,6 +722,11 @@ chat. Move it by USB or a private message.
 export with `--final`: that also turns the old install's bot off and start-at-boot off, and Huragok won't start in
 that folder until `export --undo-final`.
 
+**Moving to the Rust Huragok isn't an export.** The Rust Huragok (0.8.0 on) takes this folder's servers and records
+over by itself when you open it (README, "Moving to the Rust Huragok"), and marks the folder the way `--final` does.
+Only it gives them back (`huragok takeover --undo`): here `export --undo-final` and `export --final` refuse a folder
+it took over.
+
 ## What a server plays next
 The dashboard's GAME column shows the game under way and, when one is set, the
 next one (`playing Guardian Slayer → next Valhalla Slayer`, from a `nextmap`
