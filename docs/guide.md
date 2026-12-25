@@ -170,9 +170,10 @@ installed one. Either way:
 
 - **The data comes along.**
 - **Servers that were in Huragok's own place come along too:** the portable folder's `huragok-servers`, or an installed
-  Huragok's default servers folder. Never a running server: while one runs from there, the servers stay where they are,
-  Huragok points at them there, says so, and `huragok move-servers` brings them over once they're stopped. Servers
-  anywhere else (the live ones, the Python Huragok's `SERVERS`) stay where they are, said.
+  Huragok's default servers folder. Never a running server (however it was started, by its folder's short form too):
+  while one runs from there, the servers stay where they are, Huragok points at them there, says so, and `huragok
+  move-servers` brings them over once they're stopped. Servers anywhere else (the live ones, the Python Huragok's
+  `SERVERS`) stay where they are, said.
 - **Installed to portable, the installed copy goes:** its starting by itself, its shortcut, its Settings › Apps entry,
   its place on the PATH and the program. The program stays, said, while another Huragok install's shortcut may run it.
 
@@ -1894,9 +1895,9 @@ Python Huragok's `records` and `logs` while the servers it started still run. Ab
 Python Huragok, it also offers to **archive** the Python folder: moved into an `archive` folder beside it, never
 deleted. When its servers are in its own `SERVERS` folder (as the live installs have them), everything else goes into
 the archive and `SERVERS` stays where it is, with the servers running. What the servers use in the Python folder stays
-too, named in the offer: its `game` folder (`game = "../../game"` in their `dedicated.toml`), a ban list they share at
-its top. A Python folder taken over in place was archived in its own folder already ([Taking over in its own
-folder](#taking-over-in-its-own-folder)): it isn't offered.
+too, named in the offer: its `game` folder (`game = "../../game"` in their `dedicated.toml`, or its whole path, even in
+its short form such as `C:\PROGRA~1\…`), a ban list they share at its top. A Python folder taken over in place was
+archived in its own folder already ([Taking over in its own folder](#taking-over-in-its-own-folder)): it isn't offered.
 
 About a week after a takeover, it offers what the takeover left beside the database: its copy of this Huragok's
 database, **the Python Huragok's whole export** when you chose to merge (merged in already, all but the Python

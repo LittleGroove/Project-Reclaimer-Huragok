@@ -92,7 +92,9 @@ fn removing_the_data_never_deletes_the_servers_folder_inside_it_whatever_the_dat
     assert!(done.failed, "the data was asked to go and was kept: a step not done, so the command exits 1 (G15)");
     let said = done.said;
     assert!(servers.join("Alpha").join("dedicated.toml").is_file() && data.join("huragok.db").is_file() && data.join("startup.log").is_file(), "{said:#?}");
-    assert!(said.iter().any(|line| line.starts_with(&format!("Kept the data folder {}: its database", data.display())) && line.contains("couldn't be read")), "{said:#?}");
+    // Named as Huragok names a folder, its long form (GitHub's Windows runner's TEMP is in its short 8.3 form)
+    let shown = service::places::plain(&data);
+    assert!(said.iter().any(|line| line.starts_with(&format!("Kept the data folder {}: its database", shown.display())) && line.contains("couldn't be read")), "{said:#?}");
     assert_eq!(said.last().unwrap(), "The servers folder (the one the database names) is left as it is: uninstalling never deletes it");
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -283,11 +285,13 @@ fn a_portable_copy_laid_out_the_old_way_keeps_working() {
     assert!(is_portable(&program));
     let layout = Layout::of(System::MacOs, &env_of(&root.join("home")));
     assert!(!first_launch(&layout, &program), "never asked again");
-    assert_eq!(portable_program_of(&old, System::MacOs), Some(program.clone()), "its entry runs its program");
+    // The program as Huragok names it, its long form (GitHub's Windows runner's TEMP is in its short 8.3 form)
+    let named = service::places::plain(&program);
+    assert_eq!(portable_program_of(&old, System::MacOs), Some(named.clone()), "its entry runs its program");
     // Laid out the new way too: the new place wins
     std::fs::create_dir_all(root.join("huragok-data")).unwrap();
     assert_eq!(start_folder(Some(&program)), root.join("huragok-data"));
-    assert_eq!(portable_program_of(&root.join("huragok-data"), System::MacOs), Some(program));
+    assert_eq!(portable_program_of(&root.join("huragok-data"), System::MacOs), Some(named));
     let _ = std::fs::remove_dir_all(&root);
 }
 

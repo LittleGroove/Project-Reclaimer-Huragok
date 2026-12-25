@@ -229,7 +229,9 @@ fn archive_place(folder: &Path) -> PathBuf {
 /// (`bans = "../../bans.json"`). Archiving one would take it from under the running servers: the switch's rehearsal
 /// (2026-12-23) archived the shared `bans.json` as a server read it, which then wrote a new one holding none of its
 /// bans, and on Linux and macOS `game` would have gone too (Windows refused only because its maps were open).
-/// Read by its path as written, never through a link, so a `game` that's a link into MCC's folder is still `game`.
+/// Read by its path as written, never through a link, so a `game` that's a link into MCC's folder is still `game`;
+/// only the folders above it are looked up when its words aren't `folder`'s (a short 8.3 name, a link on the way:
+/// [`names_inside`]).
 pub fn used_by_servers(folder: &Path, servers: &Path) -> Vec<String> {
     let folder = crate::places::plain(folder);
     let servers_at = crate::places::plain(servers);
@@ -257,10 +259,10 @@ pub fn used_by_servers(folder: &Path, servers: &Path) -> Vec<String> {
         for (path, file) in named {
             let path = Path::new(&path);
             let at = lexical(&if path.is_absolute() { path.to_path_buf() } else { server.join(path) });
-            if within(&at, &servers_at).is_some() {
+            if names_inside(&at, &servers_at).is_some() {
                 continue;
             }
-            let Some(inside) = within(&at, &folder) else { continue };
+            let Some(inside) = names_inside(&at, &folder) else { continue };
             let Some(top) = inside.first().cloned().map(&as_there) else { continue };
             // The program keeps a lock beside the file it writes (`bans.json.lock`), when that file is at the top
             let lock = (file && inside.len() == 1).then(|| as_there(format!("{top}.lock")));
@@ -306,6 +308,21 @@ fn within(path: &Path, folder: &Path) -> Option<Vec<String>> {
     let (path, folder) = (words(path), words(folder));
     let same = path.len() >= folder.len() && path.iter().zip(&folder).all(|(a, b)| same_name(a, b));
     same.then(|| path[folder.len()..].to_vec())
+}
+
+/// The names below `folder` (made plain: `places::plain`) that lead to `path` (as written, `.` and `..` worked out):
+/// by its words first; when they aren't `folder`'s, by the nearest folder above it that is `folder` once made plain.
+/// A dedicated.toml may name the same folder by other words: its short 8.3 form (`C:\Users\ZQTEST~1\…`, as GitHub's
+/// Windows runner's `TEMP` is, 25 December 2026, while `plain` gives the long one), or through a link on the way
+/// (macOS's `/var` is `/private/var`). Only what's above is looked up, never the names below it: a `game` that's a link
+/// is still `game`.
+fn names_inside(path: &Path, folder: &Path) -> Option<Vec<String>> {
+    if let Some(names) = within(path, folder) {
+        return Some(names);
+    }
+    path.ancestors()
+        .find(|above| within(&crate::places::plain(above), folder).is_some_and(|rest| rest.is_empty()))
+        .and_then(|above| within(path, above))
 }
 
 /// Moves every entry of `folder` into `archive` (made if need be) but those `keep` says stay: the names moved, and the
@@ -1049,6 +1066,66 @@ mod tests {
         assert!(python.join("game").is_dir() && !python.join("engine").exists(), "the game files stay, the rest goes");
         assert!(root.join("archive").join("HuragokPython").join("engine").join("x").is_file());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `path` reached through a link made at `link` (Windows: a junction, which needs no administrator).
+    fn link(link: &Path, path: &Path) {
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(path).output().unwrap();
+            assert!(made.status.success(), "mklink /J: {}", String::from_utf8_lossy(&made.stdout));
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(path, link).unwrap();
+    }
+
+    /// `path`'s short 8.3 form, as Windows' own Command Prompt gives it (`%~sI`); `None` when its drive makes none.
+    #[cfg(windows)]
+    fn short_form(path: &Path) -> Option<PathBuf> {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("cmd").arg("/C").raw_arg(format!("for %I in (\"{}\") do @echo %~sI", path.display())).output().ok()?;
+        let short = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && short.contains('~')).then(|| PathBuf::from(short))
+    }
+
+    /// A dedicated.toml may name what it uses in the Python folder by other words than the folder's own, made plain:
+    /// through a link above it (macOS's `/var` is `/private/var`), or by its short 8.3 form on Windows (GitHub's
+    /// runner's TEMP is in that form, while a folder made plain is its long form: found 25 December 2026). It's
+    /// the same folder, and it stays with the servers; a link inside the folder is still named by its own name.
+    #[test]
+    fn what_the_servers_name_by_another_path_to_the_python_folder_stays_with_them() {
+        let root = folder("archive-used-other-words");
+        let real = root.join("real");
+        let python = real.join("Huragok Python Folder");
+        let servers = root.join("servers");
+        for inside in ["game", "steamcmd", "engine", "mcc"] {
+            std::fs::create_dir_all(python.join(inside)).unwrap();
+        }
+        let via = root.join("via");
+        link(&via, &real);
+        // A link inside the folder, to a folder outside it (a `content` reaching MCC's): still its own name
+        link(&python.join("content"), &python.join("mcc"));
+        let whole = |path: &Path| path.display().to_string().replace('\\', "/");
+        let mut toml = format!("game = \"{}\"\ncontent = \"{}\"\n", whole(&via.join("Huragok Python Folder").join("game")), whole(&python.join("content")));
+        let mut wanted = vec!["content", "game"];
+        #[cfg(windows)]
+        let short = short_form(&python);
+        #[cfg(not(windows))]
+        let short: Option<PathBuf> = None;
+        if let Some(short) = short {
+            toml.push_str(&format!("[workshop]\nsteamcmd = \"{}\"\n", whole(&short.join("steamcmd").join("steamcmd.exe"))));
+            wanted.push("steamcmd");
+        } else if cfg!(windows) {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "skipped the short form: 8.3 names are off on this drive");
+        }
+        toml.push_str("[[server]]\nname = \"Alpha\"\nport = 46601\n");
+        std::fs::create_dir_all(servers.join("Alpha")).unwrap();
+        std::fs::write(servers.join("Alpha").join("dedicated.toml"), toml).unwrap();
+        assert_eq!(used_by_servers(&python, &servers), wanted);
+        // Named through the link, the Python folder is the same one
+        assert_eq!(used_by_servers(&via.join("Huragok Python Folder"), &servers), wanted);
+        let _ = std::fs::remove_dir_all(&root); // the links taken as links, never followed
     }
 
     /// A takeover in place left the Python Huragok's records and logs in its folder while the servers it started still

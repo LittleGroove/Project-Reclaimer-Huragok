@@ -127,14 +127,22 @@ pub fn splice(notice: &str, list: &str) -> Result<String, String> {
     Ok(format!("{}\n{list}{}", &notice[..after_begin], &notice[end..]))
 }
 
+/// `cargo tree`'s arguments for one target. `--locked`: a lock that isn't up to date is an error, not a quiet change.
+/// `--color never`: CI sets `CARGO_TERM_COLOR=always`, and cargo then colours the `(*)` after a crate already listed,
+/// which [`parse`] took for part of its licence (found by the first CI run on GitHub, 25 December 2026: block2's
+/// "MIT (*)" had no standard text).
+pub fn tree_args(target: &str) -> [&str; 14] {
+    ["tree", "--locked", "--color", "never", "--package", "huragok", "--edges", "normal", "--target", target, "--prefix", "none", "--format", "{p}\t{l}"]
+}
+
 /// The crates the program is compiled from, for the three systems, asked of `cargo tree` in the workspace at `root`
-/// (with `--locked`: a lock that isn't up to date is an error, not a quiet change).
+/// ([`tree_args`]).
 pub fn crates(root: &Path, cargo: &OsStr) -> Result<BTreeSet<Crate>, String> {
     let mut all = BTreeSet::new();
     for target in TARGETS {
         let ran = Command::new(cargo)
             .current_dir(root)
-            .args(["tree", "--locked", "--package", "huragok", "--edges", "normal", "--target", target, "--prefix", "none", "--format", "{p}\t{l}"])
+            .args(tree_args(target))
             .output()
             .map_err(|error| format!("couldn't run cargo tree: {error}"))?;
         if !ran.status.success() {
@@ -168,6 +176,15 @@ mod tests {
             "somecrate v1.0.0 (https://example.org/somecrate.git#0123abcd)\t".to_owned(),
         ]
         .join("\n")
+    }
+
+    /// CI's `CARGO_TERM_COLOR=always` coloured `cargo tree`'s `(*)` into the licences (25 December 2026): it's asked
+    /// for none, whatever the environment says.
+    #[test]
+    fn cargo_tree_is_asked_for_no_colour() {
+        let args = tree_args("x86_64-unknown-linux-gnu");
+        assert!(args.windows(2).any(|pair| pair == ["--color", "never"]), "{args:?}");
+        assert!(args.windows(2).any(|pair| pair == ["--target", "x86_64-unknown-linux-gnu"]), "{args:?}");
     }
 
     #[test]

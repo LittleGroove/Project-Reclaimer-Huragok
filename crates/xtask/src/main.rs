@@ -526,8 +526,17 @@ fn scan_program(program: &Path, places: &[remap::Place]) -> Result<(), String> {
         return Err(format!("the scan didn't find a path planted in {}'s bytes: its word on the program can't be trusted", program.display()));
     }
     let hits = scanner.binary(&bytes);
+    // On GitHub's builders the program is the public tree's, built on a machine that's nobody's: a public rule's find
+    // is shown there, to be judged (`scan::around`); never the private list's, never on a computer of ours
+    let on_github = std::env::var("GITHUB_ACTIONS").is_ok_and(|value| value == "true");
     for (place, rule) in &hits {
         println!("{}", scan::Hit { file: program.display().to_string(), place: place.clone(), rule: rule.clone() });
+        if let scan::Place::Offset(at) = place
+            && on_github
+            && scan::is_public(rule)
+        {
+            println!("  around it (GitHub's builder): {}", scan::around(&bytes, *at));
+        }
     }
     if !hits.is_empty() {
         return Err(format!("{} holds {} private thing(s): it's never to be handed over", program.display(), hits.len()));

@@ -244,6 +244,17 @@ fn never(question: &str) -> bool {
     panic!("asked when nothing about the account changes: {question}")
 }
 
+/// launchd's domain for this user's agent, `gui/<uid>`, as the code makes it: the tests' own user's number, never a
+/// fixed one (WSL runs them as root, 0; GitHub's runner as 1001, where the first CI run found `gui/0` assumed,
+/// 25 December 2026).
+fn gui() -> String {
+    #[cfg(unix)]
+    let uid = rustix::process::getuid().as_raw();
+    #[cfg(not(unix))]
+    let uid = 0;
+    format!("gui/{uid}")
+}
+
 fn root(test: &str) -> PathBuf {
     let root = std::env::temp_dir().join("huragok-autostart-tests").join(format!("{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -808,7 +819,7 @@ fn macos_at_boot_is_loaded_now_and_moving_between_login_and_boot_moves_huragok_n
     let said = entry.set(Start::Boot, &mut tools, &mut never).unwrap();
     let script = tools.scripts.last().unwrap().clone();
     assert!(
-        in_order(&script, &["/bin/cp ", "/bin/launchctl enable system/", &format!("/bin/launchctl bootout gui/0/{label}"), "/bin/launchctl bootstrap system "]),
+        in_order(&script, &["/bin/cp ", "/bin/launchctl enable system/", &format!("/bin/launchctl bootout {}/{label}", gui()), "/bin/launchctl bootstrap system "]),
         "the agent out before the daemon loads: {script}"
     );
     assert!(script.contains(&format!("/bin/launchctl print system/{label}")), "one already loaded stays loaded: {script}");
@@ -816,7 +827,7 @@ fn macos_at_boot_is_loaded_now_and_moving_between_login_and_boot_moves_huragok_n
     assert!(daemon.exists() && !agent.exists());
     // What a step failing takes back: the daemon removed, the agent loaded again
     let undo = script.split(" || {").nth(1).unwrap();
-    assert!(undo.contains("/bin/rm -f ") && undo.contains("/bin/launchctl bootstrap gui/0 ") && undo.contains("exit 1"), "{undo}");
+    assert!(undo.contains("/bin/rm -f ") && undo.contains(&format!("/bin/launchctl bootstrap {} ", gui())) && undo.contains("exit 1"), "{undo}");
     // At boot to at login: the daemon booted out and removed by root, the agent written and loaded now
     tools.calls.clear();
     let mut entry = autostart(&layout, true);
@@ -824,7 +835,7 @@ fn macos_at_boot_is_loaded_now_and_moving_between_login_and_boot_moves_huragok_n
     let script = tools.scripts.last().unwrap().clone();
     assert!(in_order(&script, &[&format!("/bin/launchctl bootout system/{label}"), "/bin/rm -f "]), "{script}");
     assert!(!daemon.exists() && agent.exists());
-    let load = format!("launchctl bootstrap gui/0 {}", agent.display());
+    let load = format!("launchctl bootstrap {} {}", gui(), agent.display());
     assert!(tools.lines().iter().any(|line| line.replace('"', "") == load), "{:?}", tools.lines());
     assert!(entry.loaded && said.iter().any(|line| line.contains("starts Huragok under it now")), "{said:?}");
     // Off, Huragok not running: the agent removed and launchd lets go of it (the takeover's undo then loads the Python
@@ -832,7 +843,7 @@ fn macos_at_boot_is_loaded_now_and_moving_between_login_and_boot_moves_huragok_n
     tools.calls.clear();
     autostart(&layout, true).set(Start::Off, &mut tools, &mut never).unwrap();
     assert!(!agent.exists());
-    assert_eq!(tools.lines(), [format!("launchctl bootout gui/0/{label}")]);
+    assert_eq!(tools.lines(), [format!("launchctl bootout {}/{label}", gui())]);
     // At boot to off, Huragok not running: booted out too
     autostart(&layout, true).set(Start::Boot, &mut tools, &mut never).unwrap();
     autostart(&layout, true).set(Start::Off, &mut tools, &mut never).unwrap();

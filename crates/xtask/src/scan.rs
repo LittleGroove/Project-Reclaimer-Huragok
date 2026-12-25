@@ -123,8 +123,10 @@ pub const ALLOWED: &[Allowed] = &[
               path (a release build was refused for it, 2026-12-23)",
     },
     Allowed {
-        pattern: r"CRYPTOGAMS by <appro@openssl\.org>",
-        why: "ring's assembly, OpenSSL's CRYPTOGAMS, credits its author inside the program, as its licence asks",
+        pattern: r"(?:CRYPTOGAMS|derived from ARMv4 version) by <appro@openssl\.org>",
+        why: "ring's assembly, OpenSSL's CRYPTOGAMS, credits its author inside the program, as its licence asks; on the \
+              Mac (ARMv8) one file words it \"GHASH for ARMv8, derived from ARMv4 version by <…>\" (the first macOS \
+              release build on CI was refused for it, 25 December 2026)",
     },
     Allowed {
         pattern: r"(?i)\bfriends and parties\b",
@@ -563,6 +565,21 @@ pub fn by_rule(hits: &[Hit]) -> BTreeMap<&str, usize> {
     counts
 }
 
+/// Whether `rule` is one of the public rules (never the private list's, nor a computer's own names).
+pub fn is_public(rule: &str) -> bool {
+    RULES.iter().any(|public| public.name == rule)
+}
+
+/// The bytes around `offset`, 48 before and 96 from it, printable ASCII as it is and the rest escaped: for a public
+/// rule's find in a program built on GitHub's builders only, where the program is the public tree's and the machine
+/// nobody's, so it can be judged (the first CI run's Windows program held "a drive path" no computer of ours could
+/// show, 25 December 2026). Never for the private list's finds, never on a computer of ours.
+pub fn around(bytes: &[u8], offset: usize) -> String {
+    let start = offset.saturating_sub(48).min(bytes.len());
+    let end = offset.saturating_add(96).min(bytes.len());
+    bytes[start..end].iter().flat_map(|byte| std::ascii::escape_default(*byte)).map(char::from).collect()
+}
+
 /// What a test plants, spelled with a `§` that's taken out: so this file's own text passes the scan it tests.
 #[cfg(test)]
 pub(crate) fn planted(text: &str) -> String {
@@ -610,6 +627,16 @@ mod tests {
         for fine in ["203.0.113.7", "172.32.0.1", "100.128.0.1", "10.0.19041", "version 1.10.2.3.4", "192.168.1.20", "127.0.0.1"] {
             assert_eq!(rules(fine), NONE, "{fine}");
         }
+    }
+
+    /// What GitHub's builder shows around a public rule's find: the bytes escaped; only the public rules count.
+    #[test]
+    fn around_a_find_the_bytes_are_shown_escaped_and_only_for_the_public_rules() {
+        assert_eq!(around(b"\x00\x01abc:\\x\\def\xff", 2), "\\x00\\x01abc:\\\\x\\\\def\\xff");
+        assert_eq!(around(b"abc", 99), "", "past the end: nothing");
+        assert_eq!(around(&[b'a'; 300], 150).len(), 144, "48 before and 96 from it");
+        assert!(is_public("a drive path") && is_public("an email address"));
+        assert!(!is_public("the private list's line 4") && !is_public("this computer's names and folders"));
     }
 
     #[test]
@@ -675,6 +702,8 @@ mod tests {
         assert_eq!(Scanner::public().binary(planted("\0r=I.@ H..t4@8k§gu.Hc.H\0").as_bytes()), []);
         assert_eq!(Scanner::public().binary(planted("\0write to pat@ex§ample-mail.net\0").as_bytes()).len(), 1);
         assert_eq!(Scanner::public().binary(b"\0SHA512 for x86_64, CRYPTOGAMS by <appro@openssl.org>\0"), []);
+        assert_eq!(Scanner::public().binary(b"\0GHASH for ARMv8, derived from ARMv4 version by <appro@openssl.org>\0"), [], "the Mac's wording");
+        assert_eq!(Scanner::public().binary(planted("\0written by <pat@ex§ample-mail.net>\0").as_bytes()).len(), 1, "anyone else's still found");
     }
 
     #[test]

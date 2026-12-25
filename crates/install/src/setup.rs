@@ -249,7 +249,10 @@ pub fn servers_setting_as_it_is(data: &DataFolder) -> Result<Option<PathBuf>, St
 }
 
 /// Every process running a program from inside `folder` (a server, started by Huragok or by hand): its number and
-/// program. A server's files can't move while it runs.
+/// program. A server's files can't move while it runs. A program is named as it was started: Windows says a program
+/// started by its short 8.3 path (`C:\Users\ZQTEST~1\…`, as GitHub's runner's `TEMP` is, 25 December 2026) by that
+/// path, and `folder` is made plain (its long form), so a program whose words aren't the folder's is made plain too
+/// before it's told apart: a server started so was never found, and its folder would have been moved from under it.
 pub fn running_in(folder: &Path) -> Vec<(u32, PathBuf)> {
     let folder = places::plain(folder);
     let key = |path: &Path| if cfg!(windows) { PathBuf::from(path.to_string_lossy().to_lowercase()) } else { path.to_path_buf() };
@@ -257,11 +260,12 @@ pub fn running_in(folder: &Path) -> Vec<(u32, PathBuf)> {
     let Ok(mut system) = sysinfo::System::new() else { return Vec::new() };
     let refresh = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh);
+    let is_inside = |exe: &Path| key(exe).starts_with(&inside) || key(&places::plain(exe)).starts_with(&inside);
     let mut found: Vec<(u32, PathBuf)> = system
         .processes()
         .iter()
         .filter(|(_, process)| process.thread_kind().is_none())
-        .filter_map(|(pid, process)| process.exe().filter(|exe| key(exe).starts_with(&inside)).map(|exe| (pid.as_u32(), exe.to_path_buf())))
+        .filter_map(|(pid, process)| process.exe().filter(|exe| is_inside(exe)).map(|exe| (pid.as_u32(), exe.to_path_buf())))
         .collect();
     found.sort();
     found

@@ -655,6 +655,22 @@ mod tests {
         std::fs::remove_dir_all(&here).unwrap();
     }
 
+    /// Whether an elevated administrator went through what this test shut this account out of (`opened`, looked at by
+    /// std's own calls, as [`look_in`] does): then the test's premise, an account with no rights beyond its access
+    /// lists, doesn't hold, and it says so and stops, never silently. GitHub's Windows runner runs the tests elevated
+    /// (25 December 2026): a folder denied to this account still listed there, and a file that lets only SYSTEM in still
+    /// opened. Anywhere else the test goes on, and its own checks say what went wrong.
+    #[cfg(windows)]
+    fn administrator_got_in(opened: bool, what: &str) -> bool {
+        let skipped = opened && process::elevated();
+        if skipped {
+            // Straight to stderr, which cargo test shows: it keeps what println! says for a test that passes
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "skipped: elevated, and an administrator opens what this test shuts ({what})");
+        }
+        skipped
+    }
+
     /// A data folder this account may not list (as a carried portable folder is: H3's private list, made for another
     /// computer's account) is refused saying what happened and the one command, which names the account on screen and
     /// Windows' variables in place of it for a log (decided 24 December 2026). Only a folder of this test's own: this
@@ -669,6 +685,11 @@ mod tests {
         let sid = process::user_sid().unwrap();
         let icacls = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(&folder).args(args).output().unwrap().status.success());
         icacls(&["/deny", &format!("*{sid}:(OI)(CI)(RD)")]);
+        if administrator_got_in(std::fs::read_dir(&folder).is_ok(), "a folder this account is denied listing lists") {
+            icacls(&["/remove:d", &format!("*{sid}")]);
+            std::fs::remove_dir_all(&root).unwrap();
+            return;
+        }
         let screen = refused(&folder).expect("refused");
         let user = account_shown();
         assert!(screen.contains(&format!("Huragok can't open its data folder {}", folder.display())), "{screen}");
@@ -718,6 +739,11 @@ mod tests {
         assert_eq!(refused(&folder), None);
         let shut = |file: &Path, args: &[&str]| assert!(std::process::Command::new("icacls").arg(file).args(args).output().unwrap().status.success());
         shut(&folder.join("huragok.db"), &["/inheritance:r", "/grant:r", "*S-1-5-18:F"]);
+        if administrator_got_in(std::fs::File::open(folder.join("huragok.db")).is_ok(), "a file that lets only SYSTEM in opens") {
+            shut(&folder.join("huragok.db"), &["/reset"]);
+            std::fs::remove_dir_all(&root).unwrap();
+            return;
+        }
         let opens = look_in(&folder);
         assert_eq!((opens.looked, opens.shut), (4, 1), "{opens:?}");
         let screen = refused(&folder).expect("refused");

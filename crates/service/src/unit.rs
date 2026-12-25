@@ -1787,12 +1787,26 @@ impl Unit {
     }
 
     /// Huragok closes: nothing is acted on any more, and its process is left running (A1). Its `server_process` row
-    /// stays, so the next Huragok picks it up.
+    /// stays, so the next Huragok picks it up. A process that ended since the last tick is let go of as a tick would:
+    /// its last lines read into the database and its spool emptied (nothing kept in files, D13), never left holding
+    /// that run until the server's next start (found by the first CI run on GitHub, 25 December 2026: a server stopped
+    /// moments before Huragok was left its whole run in `consoles/`, the computer's names with it).
     pub fn close(&mut self, ctx: &mut Ctx<'_>) {
         self.read_console(ctx);
+        let ended = self.server.as_mut().and_then(process::Server::poll).is_some();
+        if ended {
+            // Its last lines, written just before it ended
+            self.read_console(ctx);
+        }
         self.flush_output(ctx);
         self.step(Input::Mode(superintendent::Mode::Closing), ctx);
         self.stop_console();
+        if ended {
+            ctx.store.set_process(self.id, None, ctx.now.wall.as_second());
+            if let Err(error) = self.console.empty() {
+                self.note(ctx, Level::Warning, &format!("couldn't empty its console log ({error})"));
+            }
+        }
         self.server = None; // dropping it leaves the process running
     }
 

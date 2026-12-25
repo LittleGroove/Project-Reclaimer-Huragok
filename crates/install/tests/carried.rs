@@ -214,6 +214,22 @@ fn icacls(path: &Path, args: &[&str]) {
     assert!(out.status.success(), "icacls {args:?}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
 
+/// Whether an elevated administrator went through what this test shut this account out of (`opened`, looked at by
+/// std's own calls, as `service::places::look_in` does): then the test's premise, an account with no rights beyond its
+/// access lists, doesn't hold, and it says so and stops, never silently. GitHub's Windows runner runs the tests
+/// elevated (25 December 2026): a folder denied to this account still listed there, and files that let only SYSTEM in
+/// still opened. Anywhere else the test goes on, and its own checks say what went wrong.
+#[cfg(windows)]
+fn administrator_got_in(opened: bool, what: &str) -> bool {
+    let skipped = opened && process::elevated();
+    if skipped {
+        // Straight to stderr, which cargo test shows: it keeps what println! says for a test that passes
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "skipped: elevated, and an administrator opens what this test shuts ({what})");
+    }
+    skipped
+}
+
 /// A carried folder for real (Windows): another account's permissions on it, this one denied listing it, every account
 /// let in by an entry of its own. The administrator's steps run for real (`icacls`, as this test owns the folder; the
 /// stand-in's one part is letting the administrators in to look, which here lifts the deny). Taken over, it opens, and
@@ -226,6 +242,10 @@ fn taken_over_a_carried_folder_opens_and_is_this_accounts_and_systems_alone() {
     let sid = process::user_sid().unwrap();
     icacls(&folder, &["/grant", "*S-1-5-11:(OI)(CI)M"]);
     icacls(&folder, &["/deny", &format!("*{sid}:(OI)(CI)(RD)")]);
+    if administrator_got_in(std::fs::read_dir(&folder).is_ok(), "a folder this account is denied listing lists") {
+        icacls(&folder, &["/remove:d", &format!("*{sid}")]);
+        return remove(&folder);
+    }
     assert!(service::places::unopenable(&folder).is_some(), "this account can't open it, as a carried folder");
     let mut tools = Tools::new();
     let (target, me) = (folder.clone(), sid.clone());
@@ -286,6 +306,9 @@ fn put_back(folder: &Path) {
 #[test]
 fn files_with_a_list_of_their_own_are_reached_and_every_one_opens() {
     let folder = with_files_of_their_own("own-lists");
+    if administrator_got_in(std::fs::File::open(folder.join("huragok.db")).is_ok(), "a file that lets only SYSTEM in opens") {
+        return put_back(&folder);
+    }
     let before = service::places::look_in(&folder);
     assert_eq!((before.looked, before.shut), (5, 3), "the folder, consoles and three shut files: {before:?}");
     let named: Vec<String> = before.first.iter().map(|(path, _)| path.strip_prefix(&folder).unwrap().display().to_string()).collect();
@@ -315,6 +338,9 @@ fn files_with_a_list_of_their_own_are_reached_and_every_one_opens() {
 #[test]
 fn files_still_shut_after_the_tools_said_yes_are_named_and_nothing_carries_on() {
     let folder = with_files_of_their_own("tools-said-yes");
+    if administrator_got_in(std::fs::File::open(folder.join("huragok.db")).is_ok(), "a file that lets only SYSTEM in opens") {
+        return put_back(&folder);
+    }
     let list_before = permissions(&folder);
     let sid = process::user_sid().unwrap();
     let mut tools = Tools::new(); // every tool "works", and changes nothing
@@ -361,6 +387,10 @@ fn a_folder_that_still_wont_open_after_it_was_taken_over_is_said_and_left() {
     let folder = folder("still-shut");
     let sid = process::user_sid().unwrap();
     icacls(&folder, &["/deny", &format!("*{sid}:(OI)(CI)(RD)")]);
+    if administrator_got_in(std::fs::read_dir(&folder).is_ok(), "a folder this account is denied listing lists") {
+        icacls(&folder, &["/remove:d", &format!("*{sid}")]);
+        return remove(&folder);
+    }
     // The administrator's side: let in to look (the deny lifted, as the administrators' own entry lets them), then a
     // rule of Windows' own denying this account again once the tools have run
     let mut tools = Tools::new();
@@ -392,6 +422,10 @@ fn a_folder_the_administrator_cant_look_through_is_never_taken_over() {
     let sid = process::user_sid().unwrap();
     let icacls = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(&folder).args(args).output().unwrap().status.success());
     icacls(&["/deny", &format!("*{sid}:(OI)(CI)(RD)")]);
+    if administrator_got_in(std::fs::read_dir(&folder).is_ok(), "a folder this account is denied listing lists") {
+        icacls(&["/remove:d", &format!("*{sid}")]);
+        return remove(&folder);
+    }
     let mut tools = Tools::new(); // the administrator's tools "work", and change nothing
     let (said, ended) = take_over(&folder, &sid, &mut tools);
     let why = ended.unwrap_err();

@@ -82,6 +82,15 @@ pub fn make_private(path: &std::path::Path, folder: bool) -> std::io::Result<boo
     windows::make_private(path, folder)
 }
 
+/// Windows: whether this process runs elevated, as an administrator (its token's `TokenElevation`). An elevated
+/// administrator may open what an access list shuts this account out of: on GitHub's Windows runner (25 December
+/// 2026, elevated, its account the built-in Administrator) a folder denied to this account still listed, and files
+/// that let only SYSTEM in still opened. Tests whose premise is an account denied something ask this first.
+#[cfg(windows)]
+pub fn elevated() -> bool {
+    windows::is_elevated()
+}
+
 /// The security identifier of the user this process runs as, on Windows (`S-1-5-21-…`): the same in every session
 /// they have, signed in or started by a task at boot. `None` elsewhere, or if Windows wouldn't say.
 pub fn user_sid() -> Option<String> {

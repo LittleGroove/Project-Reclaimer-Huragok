@@ -5,15 +5,17 @@
 //! - **A process by its handle** ([`Handle`]): its creation time (its birth, and its start time in seconds), its
 //!   priority class, and ending it. A handle names one process for as long as it's open, so a number reused
 //!   meanwhile can't be reached by mistake.
-//! - **Elevation** ([`is_elevated`]): Windows gives Realtime only to a program started as administrator.
+//! - **Elevation** ([`is_elevated`]): Windows gives Realtime only to a program started as administrator; and tests whose
+//!   premise is an account denied something know an administrator may be let in anyway (`crate::elevated`).
 //! - **Its own standard handles kept to itself** ([`keep_std_handles`]): Windows hands a new process every inheritable
 //!   handle of the one starting it, whatever it's told to give it for its input and output.
 //! - **A folder or file only this user's** ([`make_private`]): its access list made this user's and SYSTEM's alone,
 //!   nothing inherited from the drive, as Linux and macOS's 0700 and 0600 (no crate already here sets one).
 //! - **Who is at the other end of a named pipe** ([`process_user`], [`owner_of`]): the user a process runs as, and a
 //!   pipe's owner, so a command talks only to its own user's Huragok.
-//! - **A path's short 8.3 form** ([`short_path`]): the profile folder as `C:\Users\ZQTEST~1`, as the temporary folder is
-//!   often named, so it's hidden in that form too (`crate::private`).
+//! - **A path's short 8.3 form and its long one** ([`short_path`], [`long_path`]): the profile folder as
+//!   `C:\Users\ZQTEST~1`, as the temporary folder is often named, and as `C:\Users\Zq Tester` when it was handed over in
+//!   its short form, so it's hidden in both (`crate::private`).
 //!
 //! Every `unsafe` block is one Win32 call whose arguments are plain values, a handle this module owns, or a pointer
 //! to a local that outlives the call.
@@ -285,6 +287,23 @@ pub(crate) fn short_path(path: &Path) -> Option<std::path::PathBuf> {
     (short != path.to_string_lossy()).then(|| std::path::PathBuf::from(short))
 }
 
+/// A path's long form as Windows gives it, each short 8.3 name in it written out (`C:\Users\Zq Tester` for
+/// `C:\Users\ZQTEST~1`), never through a link: `None` when it can't say (the path isn't there), or the long form is the
+/// path itself. GitHub's Windows runner hands its programs `TEMP` in its short form (25 December 2026).
+pub(crate) fn long_path(path: &Path) -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
+    let short = wide(path);
+    let mut buffer = vec![0u16; 1024];
+    let size = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+    // SAFETY: a NUL-ended string that lives past the call, and a local buffer of exactly the size given to write into.
+    let length = unsafe { GetLongPathNameW(short.as_ptr(), buffer.as_mut_ptr(), size) } as usize;
+    if length == 0 || length >= buffer.len() {
+        return None;
+    }
+    let long = String::from_utf16_lossy(&buffer[..length]);
+    (long != path.to_string_lossy()).then(|| std::path::PathBuf::from(long))
+}
+
 /// What every file system flags that keeps and enforces access lists (NTFS, ReFS): `FILE_PERSISTENT_ACLS`, from
 /// `GetVolumeInformationW`. FAT and exFAT (a USB stick) don't.
 const FILE_PERSISTENT_ACLS: u32 = 0x8;
@@ -469,10 +488,12 @@ mod tests {
         (protected, entries.into_iter().map(str::to_string).collect())
     }
 
-    fn sorted(entries: &[&str]) -> Vec<String> {
-        let mut entries: Vec<String> = entries.iter().map(|entry| entry.to_string()).collect();
-        entries.sort_unstable();
-        entries
+    /// Access list entries (`(A;;FA;;;S-1-5-…)(A;;FA;;;SY)`) as Windows writes them back, sorted: its own names for
+    /// the accounts it knows, as `make_private` compares them. GitHub's Windows runner runs as the built-in
+    /// Administrator, whose SID Windows writes `LA` (25 December 2026).
+    fn written(entries: &str) -> Vec<String> {
+        let text = super::Descriptor::from_text(&format!("D:{entries}")).unwrap().access_text().unwrap();
+        super::access_parts(&text).1.into_iter().map(str::to_string).collect()
     }
 
     #[test]
@@ -502,7 +523,7 @@ mod tests {
         assert!(icacls(&folder.join("huragok.db")).contains("NT AUTHORITY\\Authenticated Users:(I)(M)"), "{}", icacls(&folder.join("huragok.db")));
         let sid = super::user_sid().unwrap();
         assert!(super::make_private(&folder, true).unwrap(), "changed");
-        assert_eq!(parts(&folder), (true, sorted(&[&format!("A;OICI;FA;;;{sid}"), "A;OICI;FA;;;SY"])), "nothing inherited, the two alone");
+        assert_eq!(parts(&folder), (true, written(&format!("(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)"))), "nothing inherited, the two alone");
         // icacls says the same: no Authenticated Users, no Users, nothing inherited ("(I)") on the folder
         let said = icacls(&folder);
         assert!(!said.contains("Authenticated Users") && !said.contains("BUILTIN\\Users") && !said.contains("(I)"), "{said}");
@@ -510,7 +531,7 @@ mod tests {
         // The file there already, and one made after: only the two, inherited from the folder
         std::fs::write(folder.join("made after.txt"), b"after").unwrap();
         for file in [folder.join("huragok.db"), folder.join("made after.txt")] {
-            assert_eq!(parts(&file).1, sorted(&[&format!("A;ID;FA;;;{sid}"), "A;ID;FA;;;SY"]), "{}", file.display());
+            assert_eq!(parts(&file).1, written(&format!("(A;ID;FA;;;{sid})(A;ID;FA;;;SY)")), "{}", file.display());
             assert!(!icacls(&file).contains("Authenticated Users"), "{}", icacls(&file));
         }
         assert_eq!(std::fs::read(folder.join("huragok.db")).unwrap(), b"before", "still this user's to read");
@@ -519,8 +540,27 @@ mod tests {
         let file = root.join("export.db.zst");
         std::fs::write(&file, b"secrets").unwrap();
         assert!(super::make_private(&file, false).unwrap());
-        assert_eq!(parts(&file), (true, sorted(&[&format!("A;;FA;;;{sid}"), "A;;FA;;;SY"])));
+        assert_eq!(parts(&file), (true, written(&format!("(A;;FA;;;{sid})(A;;FA;;;SY)"))));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Windows writes some accounts by its own short names, never their SIDs: this computer's built-in Administrator
+    /// (its own SID's computer part, then 500) as `LA`, SYSTEM as `SY`. GitHub's Windows runner runs as that account
+    /// (25 December 2026), so its own entries read `LA`: an entry is compared as Windows writes it, never as the SID's
+    /// text. A user's SID that isn't this computer's account (a domain's) can't say, and is left out.
+    #[test]
+    fn the_built_in_administrators_entry_is_written_la_and_compared_as_windows_writes_it() {
+        assert_eq!(written("(A;;FA;;;S-1-5-18)"), ["A;;FA;;;SY"]);
+        let sid = super::user_sid().unwrap();
+        let Some((computer, _)) = sid.rsplit_once('-') else { panic!("{sid}") };
+        let administrator = format!("{computer}-500");
+        let mine = written(&format!("(A;;FA;;;{administrator})"));
+        if mine != ["A;;FA;;;LA"] {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "skipped: this account's SID isn't this computer's own (a domain's?), so its 500 isn't the built-in Administrator");
+            return;
+        }
+        assert_eq!(written(&format!("(A;OICI;FA;;;{administrator})(A;OICI;FA;;;SY)")), ["A;OICI;FA;;;LA", "A;OICI;FA;;;SY"]);
     }
 
     #[test]

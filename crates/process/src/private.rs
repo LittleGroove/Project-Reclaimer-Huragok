@@ -14,8 +14,9 @@
 //! - **The profile folder** (`C:\Users\<name>`, `/home/<name>`, `/Users/<name>`), by its path: where a path starts
 //!   with it and its last folder ends there (`C:\Users\Zq` in `C:\Users\Zq\AppData`, `C:\Users\Zq.` or
 //!   `"C:\Users\Zq"`; never in `C:\Users\Zqx` or `C:\Users\Zq.old`). On Windows any case, either slash, a doubled
-//!   backslash (JSON's, and a path printed with `{:?}`), `\\?\` before it (taken with it), and its short 8.3 form as
-//!   Windows gives it (`C:\Users\ZQTEST~1`). On Linux and macOS as it's written, case and all.
+//!   backslash (JSON's, and a path printed with `{:?}`), `\\?\` before it (taken with it), its short 8.3 form as
+//!   Windows gives it (`C:\Users\ZQTEST~1`), and its long form when `USERPROFILE` names it in the short one. On Linux
+//!   and macOS as it's written, case and all.
 //! - **The account's name** only as a path's folder after `Users` or `home` (`D:\Users\<name>`, `/mnt/c/Users/<name>`),
 //!   in `DOMAIN\<name>` (the account's own domain, or this computer's name) and in `<name>@…`. A plain word is never
 //!   taken for it elsewhere: an account called `Owner`, `Admin`, `host` or `server` leaves "the host" and "server 3
@@ -172,16 +173,21 @@ impl Identity {
         self
     }
 
-    /// With the short 8.3 form Windows gives each profile folder there is (`C:\Users\ZQTEST~1`), as the temporary
-    /// folder is often named. Elsewhere, or with none, as it was.
-    pub fn with_short_forms(self) -> Identity {
+    /// With the long form of each profile folder there is (`C:\Users\Zq Tester`), when it was handed over in its short
+    /// 8.3 form (GitHub's Windows runner names its `TEMP` so, 25 December 2026, and a path Huragok shows is its long
+    /// form), then the short form Windows gives each (`C:\Users\ZQTEST~1`), as the temporary folder is often named.
+    /// Elsewhere, or with neither, as it was.
+    pub fn with_short_and_long_forms(self) -> Identity {
         #[cfg(windows)]
         {
-            let paths: Vec<String> = self.profiles.iter().map(|folder| folder.text(self.system)).collect();
-            paths.iter().fold(self, |identity, path| match crate::windows::short_path(std::path::Path::new(path)) {
-                Some(short) => identity.also_profile(&short.to_string_lossy()),
-                None => identity,
-            })
+            let other = |identity: Identity, form: fn(&std::path::Path) -> Option<std::path::PathBuf>| {
+                let paths: Vec<String> = identity.profiles.iter().map(|folder| folder.text(identity.system)).collect();
+                paths.iter().fold(identity, |identity, path| match form(std::path::Path::new(path)) {
+                    Some(other) => identity.also_profile(&other.to_string_lossy()),
+                    None => identity,
+                })
+            };
+            other(other(self, crate::windows::long_path), crate::windows::short_path)
         }
         #[cfg(not(windows))]
         {
@@ -205,7 +211,7 @@ impl Identity {
             let user = var("USERNAME").or_else(|| profile.as_deref().and_then(|profile| owner_of_home(profile, System::Windows)));
             let computer = var("COMPUTERNAME").or_else(host);
             Identity::new(System::Windows, profile.as_deref(), user.as_deref(), var("USERDOMAIN").as_deref(), computer.as_deref())
-                .with_short_forms()
+                .with_short_and_long_forms()
         }
         #[cfg(not(windows))]
         {
@@ -640,19 +646,32 @@ mod tests {
         ]);
     }
 
-    /// The short 8.3 form Windows gives a long folder's name is hidden as the folder is (when its drive makes them).
+    /// The short 8.3 form Windows gives a long folder's name is hidden as the folder is (when its drive makes them), and
+    /// the long form when the folder was handed over in its short one.
     #[cfg(windows)]
     #[test]
-    fn a_long_profile_folders_short_form_goes_too() {
+    fn a_long_profile_folders_short_form_goes_too_and_its_long_form_when_given_the_short() {
         let profile = std::env::temp_dir().join(format!("Zq Long Profile Name {}", std::process::id()));
         std::fs::create_dir_all(&profile).unwrap();
-        let identity = Identity::new(System::Windows, Some(&profile.to_string_lossy()), None, None, None).with_short_forms();
+        let identity = Identity::new(System::Windows, Some(&profile.to_string_lossy()), None, None, None).with_short_and_long_forms();
         let short = crate::windows::short_path(&profile);
+        // Its long form as Windows' own `canonicalize` writes it, every name long (the temporary folder's too)
+        let long = std::fs::canonicalize(&profile).unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        // Handed over in its short form (GitHub's runner's `TEMP`, 25 December 2026): its long form goes too, as the
+        // paths Huragok shows are written
+        let from_short = short.as_ref().map(|short| Identity::new(System::Windows, Some(&short.to_string_lossy()), None, None, None).with_short_and_long_forms());
         let _ = std::fs::remove_dir(&profile);
-        let Some(short) = short else { return }; // 8.3 names off on this drive: nothing else to hide
+        let (Some(short), Some(from_short)) = (short, from_short) else {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "skipped: 8.3 names are off on this drive, so there's no short form to hide");
+            return;
+        };
         assert!(short.to_string_lossy().contains('~'), "{}", short.display());
-        assert_eq!(identity.hide(&format!(r"{}\x.txt", short.display())), r"%USERPROFILE%\x.txt");
-        assert_eq!(identity.hide(&format!(r"{}\x.txt", profile.display())), r"%USERPROFILE%\x.txt");
+        assert_eq!(identity.hide(&format!(r"{}\x.txt", profile.display())), r"%USERPROFILE%\x.txt", "as it was given");
+        for identity in [&identity, &from_short] {
+            assert_eq!(identity.hide(&format!(r"{}\x.txt", short.display())), r"%USERPROFILE%\x.txt");
+            assert_eq!(identity.hide(&format!(r"{long}\x.txt")), r"%USERPROFILE%\x.txt");
+        }
     }
 
     /// This computer's own identity hides its own profile folder (read from the environment, as the service reads it).

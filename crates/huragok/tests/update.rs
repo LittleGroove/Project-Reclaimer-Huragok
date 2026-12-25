@@ -435,7 +435,10 @@ fn a_drains_restart_called_off_by_a_person_lets_the_others_back_up_and_isnt_plan
     let held = format!("[workshop] {item}: installing the update failed (cannot move content/Mods/Workshop/{item} aside: Access is denied. (os error 5)); trying again\n");
     std::fs::write(huragok.folder("Alpha").join("fake_print"), &held).unwrap();
     let told = |h: &Portable| sent(h, "Bravo").iter().filter(|c| c["command"] == "say" && c["args"].to_string().contains("stops after this game")).count();
-    huragok.wait("Bravo told it stops after its game", |h| told(h) == 1);
+    // Waited for once said, then held to once: told twice, it says so with what Bravo was sent (the first CI run on
+    // GitHub, 25 December 2026, waited out its 150 s on `== 1` and showed nothing)
+    huragok.wait("Bravo told it stops after its game", |h| told(h) >= 1);
+    assert_eq!(told(&huragok), 1, "Bravo told more than once: {:?}", sent(&huragok, "Bravo"));
     let said = huragok.ok(&["server", "cancel", "Bravo"]);
     assert!(said.contains("Bravo:"), "{said}");
     huragok.wait("its players told it's off", |h| sent(h, "Bravo").iter().any(|c| c["command"] == "say" && c["args"].to_string().contains("called off")));

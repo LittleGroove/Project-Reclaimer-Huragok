@@ -293,6 +293,22 @@ fn a_pointer_to_a_data_folder_that_isnt_there_is_refused_saying_where_and_nothin
     assert!(gone.join("huragok.db").is_file() && !pointing.join("huragok.db").exists());
 }
 
+/// Whether an elevated administrator went through what this test shut this account out of (`opened`, looked at by
+/// std's own calls, as `service::places::look_in` does): then the test's premise, an account with no rights beyond its
+/// access lists, doesn't hold, and it says so and stops, never silently. GitHub's Windows runner runs the tests
+/// elevated (25 December 2026): a folder denied to this account still listed there, and a file that lets only SYSTEM
+/// in still opened. Anywhere else the test goes on, and its own checks say what went wrong.
+#[cfg(windows)]
+fn administrator_got_in(opened: bool, what: &str) -> bool {
+    let skipped = opened && process::elevated();
+    if skipped {
+        // Straight to stderr, which cargo test shows: it keeps what println! says for a test that passes
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "skipped: elevated, and an administrator opens what this test shuts ({what})");
+    }
+    skipped
+}
+
 /// A portable folder carried to another PC on an NTFS drive (decided 24 December 2026): its data folder is another
 /// account's, this one can't open it. At a terminal Huragok gives the full warning and asks; no changes nothing and
 /// leaves the line for doing it by hand. With nobody to answer, and with `--yes`, it never asks. Only a folder of this
@@ -322,6 +338,11 @@ fn a_data_folder_another_account_made_is_offered_at_a_terminal_and_no_changes_no
         }
     }
     let shut = Let(data.clone(), sid.clone());
+    if administrator_got_in(std::fs::read_dir(&data).is_ok(), "a folder this account is denied lists") {
+        return;
+    }
+    // The folder as Huragok names it, its long form (GitHub's Windows runner's TEMP is in its short 8.3 form)
+    let shown = s(&service::places::plain(&data));
     let tools = world.path("tools.txt");
     let asked = |extra: &[&str], answer: &str| {
         let mut args = vec!["status", "--data", &d];
@@ -343,13 +364,13 @@ fn a_data_folder_another_account_made_is_offered_at_a_terminal_and_no_changes_no
     let output = asked(&[], "no\n");
     let (out, err) = (String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned());
     assert_eq!(output.status.code(), Some(1), "{out}{err}");
-    assert!(out.contains(&format!("Huragok's data folder {d} was made by another account, on this computer or another (a portable folder carried here?)")), "{out}");
+    assert!(out.contains(&format!("Huragok's data folder {shown} was made by another account, on this computer or another (a portable folder carried here?)")), "{out}");
     assert!(out.contains("Yes: after Windows' administrator prompt, Huragok makes this account the owner of the folder and everything in it"), "{out}");
     assert!(out.contains("Be careful: the folder holds Huragok's database, with the Discord bot's token, the bans and the ranks."), "{out}");
-    assert!(out.contains("No changes nothing. To do it by hand instead") && out.contains(&format!("takeown /F \"{d}\" /R /A /D Y")), "{out}");
+    assert!(out.contains("No changes nothing. To do it by hand instead") && out.contains(&format!("takeown /F \"{shown}\" /R /A /D Y")), "{out}");
     assert!(out.contains("Take this folder over for this account? Yes or no [no]: "), "{out}");
     assert!(!out.contains("Windows asks for an administrator"), "no prompt: {out}");
-    assert!(err.starts_with("Nothing was changed.") && err.contains(&format!("Huragok can't open its data folder {d}")), "{err}");
+    assert!(err.starts_with("Nothing was changed.") && err.contains(&format!("Huragok can't open its data folder {shown}")), "{err}");
     assert!(!tools.exists(), "no tool run, no administrator asked for: {:?}", std::fs::read_to_string(&tools));
     // Enter alone is a no too
     let output = asked(&[], "\n");
@@ -388,12 +409,17 @@ fn a_data_folder_whose_database_this_account_cant_open_is_refused_naming_it() {
     let d = s(&data);
     let icacls = |args: &[&str]| assert!(Command::new("icacls").arg(data.join("huragok.db")).args(args).output().unwrap().status.success());
     icacls(&["/inheritance:r", "/grant:r", "*S-1-5-18:F"]);
+    if administrator_got_in(std::fs::File::open(data.join("huragok.db")).is_ok(), "a file that lets only SYSTEM in opens") {
+        return icacls(&["/reset"]);
+    }
     let output = world.huragok(&["status", "--data", &d]);
     let text = said(&output);
     icacls(&["/reset"]);
     assert_eq!(output.status.code(), Some(1), "{text}");
-    assert!(text.contains(&format!("Huragok can't open huragok.db in its data folder {d} (")), "{text}");
-    assert!(text.contains(&format!("icacls \"{}\" /reset /T /Q", data.join("*").display())), "the line for doing it by hand reaches it: {text}");
+    // The folder as Huragok names it, its long form (GitHub's Windows runner's TEMP is in its short 8.3 form)
+    let shown = service::places::plain(&data);
+    assert!(text.contains(&format!("Huragok can't open huragok.db in its data folder {} (", shown.display())), "{text}");
+    assert!(text.contains(&format!("icacls \"{}\" /reset /T /Q", shown.join("*").display())), "the line for doing it by hand reaches it: {text}");
     assert_eq!(std::fs::read(data.join("huragok.db")).unwrap(), b"never opened", "never opened as a database");
 }
 
@@ -744,6 +770,52 @@ fn a_portable_folder_is_picked_and_swaps_with_an_install_both_ways_twice_its_ser
     assert!(text.contains("The servers stay in") && text.contains("as they're running"), "{text}");
     assert!(installed_data.join("huragok.db").is_file(), "{text}");
     assert_eq!(servers_setting(&installed_data).map(PathBuf::from), Some(service::places::plain(&from.join("huragok-servers"))), "pointing where they are");
+}
+
+/// `path`'s short 8.3 form, as Windows' own Command Prompt gives it (`%~sI`); `None` when its drive makes none.
+#[cfg(windows)]
+fn short_form(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::process::CommandExt;
+    let out = Command::new("cmd").arg("/C").raw_arg(format!("for %I in (\"{}\") do @echo %~sI", path.display())).output().ok()?;
+    let short = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && short.contains('~')).then(|| PathBuf::from(short))
+}
+
+/// A server started by its short 8.3 path runs, as Windows names it, from that path (as `C:\Users\ZQTEST~1\…`;
+/// GitHub's Windows runner's TEMP is in that form, 25 December 2026): it's found running from its folder however the
+/// folder is named, so its files are never moved from under it. The stand-in, in a folder of this test's own with a
+/// long name, so its drive gives it a short one.
+#[cfg(windows)]
+#[test]
+fn a_server_started_by_its_short_path_is_found_running_from_its_folder() {
+    let world = World::new("short-path");
+    let servers = world.path("Servers With A Long Name");
+    std::fs::create_dir_all(servers.join("Alpha")).unwrap();
+    let program = servers.join("Alpha").join("project-reclaimer.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_huragok-stand-in"), &program).unwrap();
+    let (Some(short), Some(short_servers)) = (short_form(&program), short_form(&servers)) else {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "skipped: 8.3 names are off on this drive, so nothing can be started by a short path");
+        return;
+    };
+    let mut running = process::spawn_when_free(
+        Command::new(&short).arg("worker").env(process::stand_in::WATCH, std::process::id().to_string()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()),
+    )
+    .unwrap();
+    let pid = running.id();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let found = loop {
+        let found = install::setup::running_in(&servers);
+        if !found.is_empty() || Instant::now() > deadline {
+            break found;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let by_short = install::setup::running_in(&short_servers);
+    let _ = running.kill();
+    let _ = running.wait();
+    assert_eq!(found.iter().map(|(found, _)| *found).collect::<Vec<_>>(), [pid], "found by its folder's long form: {found:?}");
+    assert_eq!(by_short.iter().map(|(found, _)| *found).collect::<Vec<_>>(), [pid], "and by its short one: {by_short:?}");
 }
 
 /// A portable folder carried to another drive or computer, moved whole with nothing left where it was (the guide's
