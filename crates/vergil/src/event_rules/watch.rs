@@ -1,0 +1,387 @@
+//! What each server's event rules watch (stage 2): its facts, kept from what Vergil hears, and the moments a trigger
+//! can answer, worked out as each thing comes. Pure: nothing here reads a clock, the database or a console.
+//! Behaviour from ONI RCON's spec, `design/oni-rcon/07` §2-3, with its bugs fixed (P21, OQ17: a kill seen after a game
+//! was joined midway is never its first).
+
+use std::collections::HashMap;
+
+use super::blocks::Trigger;
+
+/// A player a moment is about.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Who {
+    /// Their player ID ('' when the console didn't say).
+    pub id: String,
+    /// Their name.
+    pub name: String,
+}
+
+impl Who {
+    /// Someone by ID and name.
+    pub fn new(id: &str, name: &str) -> Who {
+        Who { id: id.to_owned(), name: name.to_owned() }
+    }
+}
+
+/// Something heard about a server, as the watch takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// A medal, from the service's live medals or a game's report.
+    Medal {
+        /// Who earned it.
+        player: Who,
+        /// As the game names it.
+        medal: String,
+    },
+    /// A kill, its killer and victim found by their engine numbers.
+    Kill {
+        /// Who killed (none: nobody, or not known).
+        killer: Option<Who>,
+        /// Who died.
+        victim: Who,
+        /// Killer and victim on one team.
+        team_kill: bool,
+    },
+    /// The server's own count of a player's kills this game (`players`' `kills`): a game joined midway starts there.
+    Tally {
+        /// Their player ID.
+        id: String,
+        /// Their kills.
+        kills: u32,
+    },
+    /// A player joined (with the name they have).
+    Join(Who),
+    /// A player left.
+    Leave(Who),
+    /// A vote was called.
+    Vote {
+        /// Who called it.
+        caller: Who,
+        /// Its subject's first word, in lower case (`kick`).
+        subject: String,
+        /// The rest of the subject (whom it's against, for a kick).
+        target: String,
+    },
+    /// A `phase` event or reading (`no_game`, `playing`, `finished`).
+    Phase(String),
+    /// A `server_phase` event or reading (`lobby`, `voting`, `countdown`, `loading`, `in_game`, `post_game`).
+    ServerPhase(String),
+    /// How many are on now, and the slots when known.
+    Count {
+        /// On now.
+        players: u32,
+        /// Slots (`max_players`).
+        slots: Option<u32>,
+    },
+    /// A frame-rate reading.
+    FrameRate(u32),
+}
+
+/// A moment a trigger can answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Moment {
+    /// A medal earned.
+    Medal {
+        /// Who.
+        player: Who,
+        /// Which.
+        medal: String,
+    },
+    /// The first kill of a game seen from its start.
+    FirstKill {
+        /// The killer.
+        player: Who,
+        /// Who they killed.
+        victim: Who,
+    },
+    /// A kill, with the killer's kills this game now.
+    Kills {
+        /// The killer.
+        player: Who,
+        /// Who they killed.
+        victim: Who,
+        /// Their kills this game.
+        kills: u32,
+    },
+    /// A teammate killed.
+    Betrayal {
+        /// The killer.
+        player: Who,
+        /// Their teammate.
+        victim: Who,
+    },
+    /// A reading after another (or the first).
+    FrameRate {
+        /// The reading before, if any.
+        before: Option<u32>,
+        /// This one.
+        now: u32,
+    },
+    /// A join.
+    Join(Who),
+    /// A leave.
+    Leave(Who),
+    /// A vote called: the player is its caller (P21).
+    Vote {
+        /// Who called it.
+        caller: Who,
+        /// Its subject's first word.
+        subject: String,
+        /// Whom it's against.
+        target: String,
+    },
+    /// A game started.
+    GameStart,
+    /// A game ended, seen playing.
+    GameEnd,
+    /// A playlist's ballot opened.
+    Ballot,
+    /// The count changed from one known count to another.
+    Count {
+        /// Before.
+        before: u32,
+        /// Now.
+        now: u32,
+        /// The slots, when known.
+        slots: Option<u32>,
+    },
+}
+
+impl Moment {
+    /// The player it's about, if any.
+    pub fn player(&self) -> Option<&Who> {
+        match self {
+            Moment::Medal { player, .. } | Moment::FirstKill { player, .. } | Moment::Kills { player, .. } | Moment::Betrayal { player, .. } => Some(player),
+            Moment::Join(player) | Moment::Leave(player) => Some(player),
+            Moment::Vote { caller, .. } => Some(caller),
+            _ => None,
+        }
+    }
+}
+
+impl Trigger {
+    /// Whether a moment is this trigger's. The time-kept ones (`down`, `back`, `every`, `at`) never are: they come
+    /// from [`super::timers`].
+    pub fn answers(&self, moment: &Moment) -> bool {
+        match (self, moment) {
+            (Trigger::Medal { medals }, Moment::Medal { medal, .. }) => medals.is_empty() || medals.iter().any(|m| m.eq_ignore_ascii_case(medal)),
+            (Trigger::FirstKill, Moment::FirstKill { .. }) => true,
+            (Trigger::KillsReached { kills: n }, Moment::Kills { kills, .. }) => kills == n,
+            (Trigger::Betrayal, Moment::Betrayal { .. }) => true,
+            (Trigger::FrameRateUnder { fps }, Moment::FrameRate { before, now }) => now < fps && before.is_none_or(|b| b >= *fps),
+            (Trigger::FrameRateBack { fps }, Moment::FrameRate { before, now }) => now >= fps && before.is_some_and(|b| b < *fps),
+            (Trigger::Join, Moment::Join(_)) | (Trigger::Leave, Moment::Leave(_)) => true,
+            (Trigger::Vote { subject: want }, Moment::Vote { subject, .. }) => want.as_ref().is_none_or(|w| w == subject),
+            (Trigger::GameStart, Moment::GameStart) | (Trigger::GameEnd, Moment::GameEnd) | (Trigger::Ballot, Moment::Ballot) => true,
+            (Trigger::Full, Moment::Count { before, now, slots }) => slots.is_some_and(|s| s > 0 && now >= &s && before < &s),
+            (Trigger::Empty, Moment::Count { before, now, .. }) => *now == 0 && *before > 0,
+            (Trigger::PlayersUpTo { players: n }, Moment::Count { before, now, .. }) => before < n && now >= n,
+            (Trigger::PlayersUnder { players: n }, Moment::Count { before, now, .. }) => before >= n && now < n,
+            _ => false,
+        }
+    }
+}
+
+/// One server's facts, as its rules see them. Forgotten when its console's link drops (a new link starts afresh:
+/// the first phase seen on it never fires anything).
+#[derive(Clone, Debug, Default)]
+pub struct Watch {
+    /// How many are on, once known.
+    pub count: Option<u32>,
+    /// Its slots, once known.
+    pub slots: Option<u32>,
+    /// Its latest frame rate.
+    pub fps: Option<u32>,
+    /// Its `phase`, as last heard on this link.
+    pub phase: Option<String>,
+    /// Its `server_phase`, as last heard on this link.
+    pub server_phase: Option<String>,
+    /// This game was seen from its start.
+    from_start: bool,
+    /// Its first kill came already.
+    first_kill: bool,
+    /// Kills this game, by player ID.
+    kills: HashMap<String, u32>,
+}
+
+impl Watch {
+    /// A server just seen (its console signed in again: everything but its frame rate starts afresh).
+    pub fn new() -> Watch {
+        Watch::default()
+    }
+
+    /// The link dropped: what only the link knew goes.
+    pub fn link_dropped(&mut self) {
+        *self = Watch { fps: self.fps, slots: self.slots, ..Watch::default() };
+    }
+
+    /// A player's kills this game, as counted.
+    pub fn kills_of(&self, id: &str) -> Option<u32> {
+        self.kills.get(id).copied()
+    }
+
+    /// One thing heard: the moments it makes, in order.
+    pub fn hear(&mut self, heard: Heard) -> Vec<Moment> {
+        match heard {
+            Heard::Medal { player, medal } => vec![Moment::Medal { player, medal }],
+            Heard::Kill { killer, victim, team_kill } => {
+                let Some(killer) = killer.filter(|k| !(k.id.is_empty() && k.name.is_empty())) else { return Vec::new() };
+                if killer == victim || (!killer.id.is_empty() && killer.id == victim.id) {
+                    return Vec::new(); // a suicide earns nothing
+                }
+                if team_kill {
+                    return vec![Moment::Betrayal { player: killer, victim }];
+                }
+                let mut out = Vec::new();
+                if self.from_start && !self.first_kill {
+                    out.push(Moment::FirstKill { player: killer.clone(), victim: victim.clone() });
+                }
+                self.first_kill = true;
+                let kills = if killer.id.is_empty() {
+                    None
+                } else {
+                    let count = self.kills.entry(killer.id.clone()).or_insert(0);
+                    *count += 1;
+                    Some(*count)
+                };
+                if let Some(kills) = kills {
+                    out.push(Moment::Kills { player: killer, victim, kills });
+                }
+                out
+            }
+            Heard::Tally { id, kills } => {
+                // The server's count is the truth; a kill heard since it was read is in it already
+                let count = self.kills.entry(id).or_insert(0);
+                *count = (*count).max(kills);
+                Vec::new()
+            }
+            Heard::Join(who) => vec![Moment::Join(who)],
+            Heard::Leave(who) => vec![Moment::Leave(who)],
+            Heard::Vote { caller, subject, target } => vec![Moment::Vote { caller, subject, target }],
+            Heard::Phase(phase) => {
+                let before = self.phase.replace(phase.clone());
+                match (before.as_deref(), phase.as_str()) {
+                    (None, "playing") => {
+                        // Joined midway: the game counts, its first kill doesn't (OQ17)
+                        self.first_kill = true;
+                        Vec::new()
+                    }
+                    (Some(before), "playing") if before != "playing" => {
+                        self.from_start = true;
+                        self.first_kill = false;
+                        self.kills.clear();
+                        vec![Moment::GameStart]
+                    }
+                    (Some("playing"), "finished") => {
+                        self.from_start = false;
+                        vec![Moment::GameEnd]
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            Heard::ServerPhase(phase) => {
+                let before = self.server_phase.replace(phase.clone());
+                match before {
+                    Some(before) if before != "voting" && phase == "voting" => vec![Moment::Ballot],
+                    _ => Vec::new(),
+                }
+            }
+            Heard::Count { players, slots } => {
+                if slots.is_some() {
+                    self.slots = slots;
+                }
+                let before = self.count.replace(players);
+                match before {
+                    Some(before) if before != players => vec![Moment::Count { before, now: players, slots: self.slots }],
+                    _ => Vec::new(),
+                }
+            }
+            Heard::FrameRate(now) => {
+                let before = self.fps.replace(now);
+                vec![Moment::FrameRate { before, now }]
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn who(n: u32) -> Who {
+        Who::new(&format!("{n:064x}"), &format!("P{n}"))
+    }
+
+    fn kill(a: u32, b: u32) -> Heard {
+        Heard::Kill { killer: Some(who(a)), victim: who(b), team_kill: false }
+    }
+
+    #[test]
+    fn a_game_seen_from_its_start_has_a_first_kill_and_kills_counted_from_nothing() {
+        let mut w = Watch::new();
+        assert!(w.hear(Heard::Phase("no_game".into())).is_empty(), "the first phase on a link says nothing");
+        assert_eq!(w.hear(Heard::Phase("playing".into())), [Moment::GameStart]);
+        assert_eq!(w.hear(kill(1, 2)), [Moment::FirstKill { player: who(1), victim: who(2) }, Moment::Kills { player: who(1), victim: who(2), kills: 1 }]);
+        assert_eq!(w.hear(kill(1, 3)), [Moment::Kills { player: who(1), victim: who(3), kills: 2 }], "the first only once");
+        assert!(w.hear(Heard::Kill { killer: Some(who(2)), victim: who(2), team_kill: false }).is_empty(), "a suicide");
+        assert!(w.hear(Heard::Kill { killer: None, victim: who(2), team_kill: false }).is_empty(), "the world killed them");
+        assert_eq!(w.hear(Heard::Kill { killer: Some(who(3)), victim: who(4), team_kill: true }), [Moment::Betrayal { player: who(3), victim: who(4) }]);
+        assert_eq!(w.kills_of(&who(3).id), None, "a betrayal counts toward nothing");
+        assert_eq!(w.hear(Heard::Phase("finished".into())), [Moment::GameEnd]);
+        assert_eq!(w.hear(Heard::Phase("no_game".into())), []);
+        assert_eq!(w.hear(Heard::Phase("playing".into())), [Moment::GameStart]);
+        assert_eq!(w.kills_of(&who(1).id), None, "a new game starts everyone afresh");
+    }
+
+    #[test]
+    fn a_game_joined_midway_has_no_first_kill_and_takes_the_servers_own_count() {
+        let mut w = Watch::new();
+        assert!(w.hear(Heard::Phase("playing".into())).is_empty(), "no start seen");
+        w.hear(Heard::Tally { id: who(1).id, kills: 9 });
+        assert_eq!(w.hear(kill(1, 2)), [Moment::Kills { player: who(1), victim: who(2), kills: 10 }], "never a first kill (OQ17)");
+        w.hear(Heard::Tally { id: who(1).id, kills: 10 });
+        assert_eq!(w.kills_of(&who(1).id), Some(10), "a kill heard since the count was read isn't counted twice");
+        assert_eq!(w.hear(Heard::Phase("finished".into())), [Moment::GameEnd], "its end is still an end");
+    }
+
+    #[test]
+    fn counts_cross_and_a_lost_link_forgets_the_game() {
+        let mut w = Watch::new();
+        assert!(w.hear(Heard::Count { players: 3, slots: Some(4) }).is_empty(), "the first count is only known");
+        assert_eq!(w.hear(Heard::Count { players: 4, slots: None }), [Moment::Count { before: 3, now: 4, slots: Some(4) }]);
+        assert!(w.hear(Heard::Count { players: 4, slots: None }).is_empty(), "no change, no moment");
+        w.hear(Heard::Phase("no_game".into()));
+        w.hear(Heard::FrameRate(60));
+        w.link_dropped();
+        assert_eq!((w.count, w.phase.clone(), w.fps, w.slots), (None, None, Some(60), Some(4)));
+        assert!(w.hear(Heard::Phase("playing".into())).is_empty(), "a new link's first phase says nothing");
+        assert_eq!(w.hear(Heard::ServerPhase("in_game".into())), []);
+        assert_eq!(w.hear(Heard::ServerPhase("voting".into())), [Moment::Ballot]);
+        assert_eq!(w.hear(Heard::ServerPhase("voting".into())), [], "once a gap");
+    }
+
+    #[test]
+    fn each_trigger_answers_its_own_moments() {
+        let count = |before, now, slots| Moment::Count { before, now, slots };
+        assert!(Trigger::Full.answers(&count(7, 8, Some(8))) && !Trigger::Full.answers(&count(8, 8, Some(8))) && !Trigger::Full.answers(&count(7, 8, None)));
+        assert!(Trigger::Empty.answers(&count(1, 0, None)) && !Trigger::Empty.answers(&count(2, 1, None)));
+        assert!(Trigger::PlayersUpTo { players: 8 }.answers(&count(6, 9, None)) && !Trigger::PlayersUpTo { players: 8 }.answers(&count(8, 9, None)));
+        assert!(Trigger::PlayersUnder { players: 4 }.answers(&count(4, 3, None)) && !Trigger::PlayersUnder { players: 4 }.answers(&count(3, 2, None)));
+        let fps = |before, now| Moment::FrameRate { before, now };
+        let under = Trigger::FrameRateUnder { fps: 40 };
+        assert!(under.answers(&fps(None, 30)) && under.answers(&fps(Some(55), 39)) && !under.answers(&fps(Some(35), 30)));
+        let back = Trigger::FrameRateBack { fps: 54 };
+        assert!(back.answers(&fps(Some(40), 54)) && !back.answers(&fps(None, 60)) && !back.answers(&fps(Some(55), 60)));
+        let medal = |m: &str| Moment::Medal { player: who(1), medal: m.into() };
+        assert!(Trigger::Medal { medals: vec![] }.answers(&medal("Killjoy")));
+        assert!(Trigger::Medal { medals: vec!["Double Kill".into()] }.answers(&medal("double kill")));
+        assert!(!Trigger::Medal { medals: vec!["Overkill".into()] }.answers(&medal("Double Kill")));
+        let vote = Moment::Vote { caller: who(1), subject: "kick".into(), target: "P2".into() };
+        assert!(Trigger::Vote { subject: None }.answers(&vote) && Trigger::Vote { subject: Some("kick".into()) }.answers(&vote));
+        assert!(!Trigger::Vote { subject: Some("shuffle".into()) }.answers(&vote));
+        assert_eq!(vote.player(), Some(&who(1)), "the player of a vote is its caller (P21)");
+        assert!(Trigger::KillsReached { kills: 2 }.answers(&Moment::Kills { player: who(1), victim: who(2), kills: 2 }));
+        assert!(!Trigger::KillsReached { kills: 2 }.answers(&Moment::Kills { player: who(1), victim: who(2), kills: 3 }));
+        assert!(!Trigger::Every { minutes: 1 }.answers(&Moment::GameStart), "a timer never answers a moment");
+    }
+}

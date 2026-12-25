@@ -1,0 +1,105 @@
+[host] Project Reclaimer 0.10.12 (rcl-engine)
+[host] build: features translated (x86_64-pc-windows-msvc)
+[host] services: stats http://stats.ibigs.us:8792, friends and parties http://party.ibigs.us:8791 (this build's defaults: stats http://stats.ibigs.us:8792, friends and parties http://party.ibigs.us:8791)
+[host] merges keep to the room of a 7168 MB map memory pool
+[host] 32632 MB of memory left beside the pool: the Forge library is built on 8 threads
+[host] headless: no window shown, no GPU or sound device
+[mods] 29 packages, 28 multiplayer maps, 4 campaigns in C:\servers\verify\content
+[host] engine settings applied
+[online] hosting session 0x1234abcd5678ef90
+[host] 56 of Reach's variants are Firefight's or a campaign's, not game types
+[mods] sharing ready in 0.0 s
+[server] RCON on TCP 192.0.2.7:50000
+[stats] this server does not report games (stats_server = "off"); players earn no EXP here
+[players] no player on this PC: the session's host has none
+[server] "Verify": 1 game(s), starting with Slayer on Guardian
+[online] taking joins
+[host] engine packets go through the engine's transport (N12)
+[host] rendering at 640 x 360
+[host] graphics initialised
+[host] MultiplayerLaunch { map: 320, kind: 2, teams: false, map_variant: None } configured
+[host] network role Host { session: 13424374154241183699 } over the game's transport
+[host] engine thread started
+[session] mode 0 -> 1 (no cause noted here: the engine's own step; a look before: machines 0, players 0)
+[rcon] 192.0.2.7:50000 signed in (WebSocket)
+[rcon] 192.0.2.7:50000 as Probe: admin list
+[rcon] 192.0.2.7:50000 as Probe: immune list
+[rcon] 192.0.2.7:50000 as Probe: queue list
+[rcon] 192.0.2.7:50000 as Probe: role list
+[rcon] 192.0.2.7:50000 as Probe: commands
+[rcon] 192.0.2.7:50000 as Probe: state
+[rcon] 192.0.2.7:50000 as Probe: vpn
+[rcon] 192.0.2.7:50000 as Probe: bots
+[rcon] 192.0.2.7:50000 as Probe: frobnicate
+[rcon] 192.0.2.7:50000 as Probe: tell 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef "probe: hello"
+[rcon] 192.0.2.7:50000 as Probe: say "Probe: a server line"
+[rcon] 192.0.2.7:50000 as Probe: admin remove 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[rcon] 192.0.2.7:50000 as Probe: state save
+[rcon] 192.0.2.7:50000 as Probe: reload
+[reload] Nothing changed.
+[rcon] 192.0.2.7:50000: The remote console is full: 4 tools are connected. Close one of them, or run dedicated rcon on the server's own machine, which has a spot kept for it.
+[online] connected to 0x1234abcd5678ef90 at 192.0.2.7:50000
+[server] a visit (mods or a bot) from 192.0.2.7:50000: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[online] 0x1234abcd5678ef90 disconnected: closed by the peer (0)
+[server] player #1 joined: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef from 192.0.2.7:50000
+[looks] 0x1234abcd5678ef90's characters: [None]
+[looks] 0x1234abcd5678ef90's 1 looks
+[server] 1 player(s) in the lobby: Slayer on Guardian starts in 3 s
+[looks] 0x1234abcd5678ef90 player 0: unproven, helmet fire none
+[looks] the engine draws 1 other players' looks
+[server] starting Slayer on Guardian
+[session] mode 1 -> 2 (last noted cause: host command reload, 156 s ago; a look before: machines 2, players 1)
+[session] mode 2 -> 3 (last noted cause: host command reload, 156 s ago; a look before: machines 2, players 1)
+[server] game 1 begun: Slayer on Guardian with 1 player(s)
+[host] this game plays at 60 ticks a second (the game's own)
+[host] notification: {"campaign_objectives":[]}
+[rcon] 192.0.2.7:50000 as Probe: startvote endround
+[rcon] 192.0.2.7:50000 as Probe: cancelvote
+[rcon] 192.0.2.7:50000 as Probe: mute #1 voice 2m "probe mute" shadow
+[rcon] 192.0.2.7:50000 as Probe: unmute #1
+[rcon] 192.0.2.7:50000 as Probe: team #1 blue
+[rcon] 192.0.2.7:50000 as Probe: tell #1 "Probe: a private line"
+[rcon] 192.0.2.7:50000 as Probe: endgame
+[server] game over: 1 players in the results
+[rcon] 192.0.2.7:50000 as Probe: kick #1 "10m probe kick reason"
+[online] 0x1234abcd5678ef90 disconnected: kicked: 10m probe kick reason
+[server] player #1 (Recomp) left: kicked: 10m probe kick reason
+[session] mode 3 -> 5 (last noted cause: host command kick, 0 s ago; a look before: machines 2, players 1)
+[rcon] 192.0.2.7:50000 as Probe: pardon 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[session] mode 5 -> 1 (last noted cause: host command pardon, 8 s ago; a look before: machines 2, players 1)
+[server] back in the lobby: memory 1,637 MiB (+1,201 this game, +1,201 since start; the engine's heap 1,294 MiB)
+[server] next game: Slayer on Guardian
+[looks] the engine draws 0 other players' looks
+[rcon] 192.0.2.7:50000: An existing connection was forcibly closed by the remote host. (os error 10054)
+[rcon] 192.0.2.7:50000 as Probe: kick #1 "45m one-argument reason"
+[server] Network upload over the last 5 minutes: 0.0 MB/s to 1 players (0 KB/s each): the game 0.0 MB/s, messages 0.0 MB/s; 0.0 MB/s on the wire
+[server] player #2 joined: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef from 192.0.2.7:50000
+[session] mode 1 -> 2 (last noted cause: host command kick, 239 s ago; a look before: machines 2, players 1)
+[server] game 2 begun: Slayer on Guardian with 1 player(s)
+[session] mode 2 -> 3 (last noted cause: host command kick, 239 s ago; a look before: machines 2, players 1)
+[rcon] 192.0.2.7:50000 as Probe: kick 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef "45m one-argument reason"
+[online] 0x1234abcd5678ef90 disconnected: kicked: 45m one-argument reason
+[server] player #2 (Recomp) left: kicked: 45m one-argument reason
+[server] every player left: ending the game
+[session] mode 3 -> 5 (last noted cause: the server's game 1 is over (its own end), 7 s ago; a look before: machines 2, players 1)
+[session] mode 5 -> 1 (last noted cause: the server's game 1 is over (its own end), 8 s ago; a look before: machines 1, players 0)
+[server] back in the lobby: memory 1,635 MiB (-2 this game, +1,199 since start; the engine's heap 1,294 MiB)
+[server] Network upload over the last 5 minutes: 0.0 MB/s to 1 players (1 KB/s each): the game 0.0 MB/s, messages 0.0 MB/s; 0.0 MB/s on the wire
+[server] player #3 joined: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef from 192.0.2.7:50000
+[session] mode 1 -> 2 (last noted cause: the server's game 1 is over (its own end), 277 s ago; a look before: machines 2, players 1)
+[server] game 3 begun: Slayer on Guardian with 1 player(s)
+[session] mode 2 -> 3 (last noted cause: the server's game 1 is over (its own end), 277 s ago; a look before: machines 2, players 1)
+[rcon] 192.0.2.7:50000 as Probe: kick 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 45m "separate reason"
+[online] 0x1234abcd5678ef90 disconnected: kicked: separate reason
+[server] player #3 (Recomp) left: kicked: separate reason
+[rcon] 192.0.2.7:50000 as Probe: ban 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 1h "probe ban"
+[server] back in the lobby: memory 1,646 MiB (+11 this game, +1,211 since start; the engine's heap 1,294 MiB)
+[server] refused 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef from 192.0.2.7:50000: You are banned from this server for another 57 minutes. Reason: probe ban
+[server] refused 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef from 192.0.2.7:50000: You are banned from this server for another 47 minutes. Reason: probe ban
+[host] 21719 MB of memory left beside the pool: the Forge library is built on 8 threads
+[server] VPN block: 45354 ranges from C:\servers\test\data\vpn\ranges.txt (637 KiB)
+[server] "Test": 12 game(s), voted on for 20 s, starting with Oddball on Valhalla
+[host] MultiplayerLaunch { map: 340, kind: 3, teams: false, map_variant: None } configured
+[host] network role Host { session: 6722281521286636477 } over the game's transport
+[rcon] 192.0.2.7:50000: immune list
+[rcon] 192.0.2.7:50000: role list

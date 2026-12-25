@@ -1,0 +1,106 @@
+[server] "LZ Night Test": UDP 46188, 1 game(s), up to 16 players
+[server] "LZ Night Test": RCON on TCP 192.0.2.7:50000
+[server] VPN block: off
+[stats] reports to http://192.0.2.7:50000 are signed with D:\Servers\LZ Night Test/data/stats-key.json; once that service keeps a whitelist, its operator adds this key with:
+[server] "LZ Night Test" on port 46188: Slayer on Guardian (pid 4242)
+[LZ Night Test] [server] RCON on TCP 192.0.2.7:50000
+[LZ Night Test] [stats] reporting to http://192.0.2.7:50000 as AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+[LZ Night Test] [server] "LZ Night Test": 1 game(s), starting with Slayer on Guardian
+[LZ Night Test] [server] the main loop turns again, after 77 s
+[LZ Night Test] [rcon] 192.0.2.7:50000 signed in (WebSocket)
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: immune list
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: role list
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: state
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: vpn
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: bots
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: commands
+[LZ Night Test] [server] player #1 joined: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef from 192.0.2.7:50000
+[LZ Night Test] [server] 1 player(s) in the lobby: Slayer on Guardian starts in 3 s
+[LZ Night Test] [server] starting Slayer on Guardian
+[LZ Night Test] [server] game 1 begun: Slayer on Guardian with 1 player(s)
+[LZ Night Test] [server] game 1 is game c9c75749
+[LZ Night Test] [server] game c9c75749's players by slot: player #1 is slot 0
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: mute #1 voice 2m "test reason"
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: unmute #1
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: mute #1 all 2m test shadow
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: say hello from the probe
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: tell #1 "hi there"
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: admin add #1
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: admin remove 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: role add #1 vip
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: role remove #1
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: immune add #1
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: immune remove #1
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: startvote endround
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: cancelvote
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: commands add word1 "/word1 <player>"
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: commands clear
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: state save
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: queue add Valhalla Slayer
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: queue clear
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: reload
+[reload] checking the configuration (asked by Probe)
+[reload] Configuration reloaded: nothing changed.
+[LZ Night Test] [reload] Nothing changed.
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: kick #1 1m "night kick"
+[LZ Night Test] [server] player #1 (Nate Hill) left: kicked: night kick; was on foot
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: pardon 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[LZ Night Test] [server] every player left: ending the game
+[LZ Night Test] [g15] the game ended: the host ended it; teams (free-for-all: players) with a living player 1, with anyone present 1; 1 in the game (bots included), 0 left it
+[LZ Night Test] [g15] the game is over; its last ending: [g15] the game ended: the host ended it; teams (free-for-all: players) with a living player 1, with anyone present 1; 1 in the game (bots included), 0 left it
+[LZ Night Test] [server] game 1: round 1 of 1 ended
+[LZ Night Test] [server] back in the lobby: memory 2,017 MiB (+972 this game, +972 since start; the engine's heap 1,295 MiB)
+[LZ Night Test] [server] next game: Slayer on Guardian
+[LZ Night Test] [server] Network upload over the last 5 minutes: 0.0 MB/s to 1 players (1 KB/s each): the game 0.0 MB/s, messages 0.0 MB/s; 0.0 MB/s on the wire
+[LZ Night Test] [server] Messages over the last 5 minutes by kind: scores 0.2 KB/s, playlist and votes 0.1 KB/s, text chat 0.1 KB/s, camera choices 0.1 KB/s, the rest 0.2 KB/s
+[reload] checking the configuration (its files changed)
+[reload] Configuration reloaded.
+[LZ Night Test] [reload] Restarts once it has no players, for: combat_bots.
+[LZ Night Test] [server] restarting for the reloaded configuration (combat_bots) (no players on)
+[server] "LZ Night Test" restarts (its configuration or the console asked for it)
+[LZ Night Test] [server] 4 combat bots, including 0 vehicle pilots
+[LZ Night Test] [server] game 2 is game 69f83e24
+[LZ Night Test] [server] game 3 is game 0f0541a3
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: ban 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 1h "night ban"
+[LZ Night Test] [server] refused 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef from 192.0.2.7:50000: You are banned from this server for another 60 minutes. Reason: night ban
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: unban 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[LZ Night Test] [server] Probe (RCON) (no player ID) lifted the ban on 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: quit
+[server] "LZ Night Test" stopped
+[server] every server is stopped
+[server] "LZ Night Test": playlist "Night ballot" (D:\Servers\LZ Night Test/playlists/night.playlist.json), voted on for 20 s
+[server] "LZ Night Test" on port 46188: Slayer on Valhalla (pid 4242)
+[LZ Night Test] [server] "LZ Night Test": 6 game(s), voted on for 20 s, starting with Slayer on Valhalla
+[LZ Night Test] [server] playlist lobby voting opened: Night ballot (Slayer on Narrows, Slayer on High Ground, Slayer on Guardian, Slayer on The Pit, Slayer on Construct), 20 s
+[LZ Night Test] [server] playlist selected: Slayer on Narrows
+[LZ Night Test] [server] getting Slayer on Narrows ready
+[LZ Night Test] [server] next game: Slayer on Narrows
+[LZ Night Test] [server] 0 player(s) in the lobby: Slayer on Narrows starts in 3 s
+[LZ Night Test] [server] starting Slayer on Narrows
+[LZ Night Test] [server] game 1 begun: Slayer on Narrows with 12 player(s)
+[LZ Night Test] [server] game 1 is game 673d421c
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: endgame
+[LZ Night Test] [server] game over: 12 players in the results
+[LZ Night Test] [stats] game not reported: fewer than two identified players
+[LZ Night Test] [server] back in the lobby: memory 2,076 MiB (+1,199 this game, +1,199 since start; the engine's heap 1,295 MiB)
+[LZ Night Test] [server] playlist selected: Slayer on The Pit
+[LZ Night Test] [server] getting Slayer on The Pit ready
+[LZ Night Test] [server] next game: Slayer on The Pit
+[LZ Night Test] [server] 0 player(s) in the lobby: Slayer on The Pit starts in 3 s
+[LZ Night Test] [server] starting Slayer on The Pit
+[LZ Night Test] [server] the game has not started after 20 s, waiting on no player in particular (the start goes once the session is ready): asking again
+[LZ Night Test] [server] still waiting on no player in particular: load_timeout lets them load, asking once more
+[LZ Night Test] [server] game 2 begun: Slayer on The Pit with 12 player(s)
+[LZ Night Test] [server] game 2 is game 32efd275
+[LZ Night Test] [rcon] 192.0.2.7:50000: closed before signing in
+[LZ Night Test] [server] game 3 is game 87d7ae44
+[LZ Night Test] [rcon] 192.0.2.7:50000 as Probe: load Guardian Slayer
+[LZ Night Test] [server] back in the lobby: memory 2,017 MiB (-386 this game, +1,140 since start; the engine's heap 1,295 MiB)
+[LZ Night Test] [server] getting Slayer on Guardian ready
+[LZ Night Test] [server] game 4 is game 24d1c012
+[LZ Night Test] [server] game 5 is game 713fee52
+[LZ Night Test] [rcon] 192.0.2.7:50000: idle
+[LZ Night Test] [g15] the round ended: the time limit ran out; teams (free-for-all: players) with a living player 12, with anyone present 12; 12 in the game (bots included), 0 left it
+[LZ Night Test] [g15] the game is over; its last ending: [g15] the round ended: the time limit ran out; teams (free-for-all: players) with a living player 12, with anyone present 12; 12 in the game (bots included), 0 left it
+[LZ Night Test] [server] game 6 is game 223a30f1
+[LZ Night Test] [server] game 223a30f1's players by slot: player #1 is slot 12

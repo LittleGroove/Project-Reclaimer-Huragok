@@ -1,0 +1,16 @@
+[package]
+name = "superintendent"
+description = "The Superintendent: one pure state machine per server that keeps it up, counts down and restarts it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Only what the machine needs: timestamps, civil dates and the time zone it's handed. The service turns on
+# `tz-system` for TimeZone::system().
+jiff = { version = "1.0.1", default-features = false, features = ["std"] }
+lore = { path = "../lore" }
+
+[lints]
+workspace = true

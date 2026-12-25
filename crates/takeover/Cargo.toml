@@ -1,0 +1,37 @@
+[package]
+name = "takeover"
+description = "The switch from the Python Huragok (D25): its last export checked, its stop with the servers left running, the database and the running servers taken over, its start-at-login item turned off, each step logged and undoable, and going back"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The database the export becomes (opened, so its migrations run), and its meta.
+db = { path = "../db" }
+# The system's own tools (systemctl, launchctl) through install's Runner, so tests see every command and run none;
+# Huragok's own start-by-itself, turned off when the servers go back to Python.
+install = { path = "../install" }
+# A process known by its number and its start time (X3): the Python Huragok's lock, the servers it started.
+process = { path = "../process" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# The data folder, its lock, and the facts the takeover leaves for the service and Clean up (`handover`).
+service = { path = "../service" }
+# The schema's SHA-256, as the Python exporter writes it into each export (`meta.schema_sha256`).
+sha2 = "0.10.9"
+# Times in the journal's lines and a set-aside database's name; the Python version's activity log's local times.
+jiff = { version = "1.0.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+# A Python Huragok found running: its folder, from the processes' command lines and working folders.
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+# The Python Huragok's settings.toml: where its servers are.
+toml = "1.2.2"
+# The updater's guard: nothing is installed while a takeover runs (`updates::notes::hold`).
+updates = { path = "../updates" }
+
+[target.'cfg(unix)'.dependencies]
+# The user's number: launchd's domain for the Python version's LaunchAgent (`gui/<uid>`).
+rustix = { version = "1.1.6", features = ["process"] }
+
+[lints]
+workspace = true

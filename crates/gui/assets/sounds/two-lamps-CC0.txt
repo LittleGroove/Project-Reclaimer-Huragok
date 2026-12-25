@@ -1,0 +1,12 @@
+Two lamps (two-lamps.wav): Huragok's own alert sound, picked 3 December 2026.
+
+Two bell notes going up a fifth (E5, then B5 0.16 s later), like two lamps lighting one after the other: 1.26 s,
+32 kHz, 16-bit mono. Made from nothing but arithmetic by tools/alert-sounds/make.py (Python 3, no packages; run it
+and it writes two-lamps.wav beside itself, the same bytes as this file). No recording, sample or game audio is in it.
+
+Offered as CC0 1.0: to the extent possible under law, the Huragok contributors have waived all copyright and related
+or neighbouring rights to this sound. https://creativecommons.org/publicdomain/zero/1.0/
+
+The host's own sound in the `sound.alert` slot (the Huragok page's Art and sounds) takes its place. The window plays
+it through the system's own player as an alert comes (crates/gui/src/sound.rs). NOTICE, at the source's root, names
+it among what Huragok carries.

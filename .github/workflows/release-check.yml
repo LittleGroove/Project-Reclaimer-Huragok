@@ -1,0 +1,96 @@
+name: Release check
+
+# The rules, kept when a release is published or edited by hand (release.yml keeps them for the releases it makes; its
+# own edits, made with GitHub's token, never start this). A `release` event runs the workflows of the commit its tag
+# names, so this file sees the Rust source's releases only; a Python release (v0.7.x) runs the Python source's own
+# release-check.yml. Two release lines share this repository and never update each other (decided 24 December 2026):
+#
+# - **Tagged rust-v<version>, 0.8.0 and up.** A Rust commit tagged anything else fails the run: a plain v0.8.x is the
+#   Python line's form, and every Python Huragok before 0.7.2 takes one as its own update.
+# - **Every beta is a GitHub pre-release.** A beta published without the mark is marked at once (marking a release as a
+#   pre-release never makes anything GitHub's latest), and the run fails so it's seen. A full release marked as a
+#   pre-release fails: only Huragoks with `beta` on are offered it.
+# - **Never GitHub's "Latest"**, a full release as much as a beta: it stays the Python version's (every Python Huragok
+#   with `beta` off asks for it, and those before 0.7.2 refuse a Rust release found there with an error every hour).
+#   Publishing a draft from its page ticks "Set as the latest release" by default. A Rust release that's the latest
+#   fails the run, which names the Python release to make the latest again by hand. It isn't moved back from here:
+#   which Python release is the latest is the Python line's to say, and GitHub's own choice, when one is taken off,
+#   can't be tried anywhere but on this repository.
+# - **A published release holds this version's three files and the sums.**
+
+on:
+  release:
+    types: [published, edited]
+
+permissions:
+  contents: write # to mark a beta as a pre-release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    name: rust-v, a beta is a pre-release, never the latest, and the files are there
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+      PRERELEASE: ${{ github.event.release.prerelease }}
+      DRAFT: ${{ github.event.release.draft }}
+    steps:
+      - name: Tagged rust-v, 0.8.0 and up; a beta is a pre-release, a full release isn't
+        id: tag
+        run: |
+          case "$TAG" in
+            rust-v*) version="${TAG#rust-v}" ;;
+            *)
+              echo "::error::$TAG is a release of the Rust source but isn't tagged rust-v<version>: Python Huragoks before 0.7.2 take a v0.8.x release as their own update. If it's GitHub's latest, make the newest Python release the latest first (gh release edit v0.7.<n> --latest), then delete this release and its tag (gh release delete $TAG --cleanup-tag) and tag rust-v<version>."
+              exit 1
+              ;;
+          esac
+          if [[ ! "$version" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$TAG isn't a version: Huragok can't offer it (tags are rust-v0.8.0, rust-v0.8.0-beta.1)"
+            exit 1
+          fi
+          if [ "$((10#${BASH_REMATCH[1]}))" -eq 0 ] && [ "$((10#${BASH_REMATCH[2]}))" -lt 8 ]; then
+            echo "::error::$TAG is below 0.8.0, the Python version's numbers: this Huragok's releases are 0.8.0 and up, and it passes this one over."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then kind=beta; else kind=full; fi
+          echo "$TAG is a $kind release (pre-release: $PRERELEASE, draft: $DRAFT)"
+          if [ "$kind" = beta ] && [ "$PRERELEASE" != true ] && [ "$DRAFT" != true ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false
+            echo "::error::$TAG is a beta but was published as a full release: it is marked as a pre-release now."
+            exit 1
+          fi
+          if [ "$kind" = full ] && [ "$PRERELEASE" = true ]; then
+            echo "::error::$TAG is a full release marked as a pre-release: only Huragoks with beta on are offered it."
+            exit 1
+          fi
+      - name: No Rust release is GitHub's latest
+        # Read after any mark above, and also when the tag's check failed
+        if: ${{ !cancelled() && !github.event.release.draft }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || echo none)
+          if [[ "$latest" == rust-v* ]] || [ "$latest" = "$TAG" ]; then
+            python=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select((.draft or .prerelease) | not) | select(.tag_name | test("^v0\\.7\\.[0-9]+$"))] | sort_by(.tag_name | ltrimstr("v0.7.") | tonumber) | last | .tag_name // "v0.7.x"')
+            echo "::error::$latest, a release of the Rust source, is GitHub's latest release: it must stay the Python version's. Make the newest Python release the latest again: gh release edit $python --repo $GITHUB_REPOSITORY --latest"
+            exit 1
+          fi
+          echo "GitHub's latest release is $latest, the Python version's."
+      - name: This version's three files and the sums
+        if: ${{ !cancelled() && steps.tag.outcome == 'success' && !github.event.release.draft }}
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          listed=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for file in "huragok-$VERSION-windows-x64.exe" "huragok-$VERSION-macos-arm64.zip" "huragok-$VERSION-linux-x64.tar.gz" SHA256SUMS.txt; do
+            if ! grep -qxF "$file" <<< "$listed"; then
+              echo "::error::$TAG has no $file: a Huragok on that system is told this version has no build for it"
+              exit 1
+            fi
+          done
+          echo "$TAG holds its three files and the sums."

@@ -1,0 +1,28 @@
+[online] peer 0x873479d694730d64 at 127.0.0.1:46184: rtt 0.2 ms (min 0.1, 0.2 to 0.2 in the window) loss in 0.1% out 0.2% sent 28008 pkt 1469.0 KiB (engine 512.7) received 27784 pkt 1432.1 KiB (engine 600.3) resent 8 (2 overtaken) out of order 47 window 61.9 queued 0.0 KiB
+[online] peer 0xb41b55eca429482e at 127.0.0.1:46185: rtt 0.2 ms (min 0.1, 0.1 to 0.3 in the window) loss in 0.1% out 0.2% sent 43258 pkt 2186.4 KiB (engine 688.8) received 44516 pkt 2297.4 KiB (engine 959.7) resent 6 (3 overtaken) out of order 90 window 120.7 queued 0.0 KiB
+[runtime] exception 0xc0000005 at 0x10 (info 0x8 0x10)
+[runtime] guest registers: none, this thread never ran guest code
+[runtime] guest image at 0x7ff624f37000 (addresses below are running ones; subtract 0x7ff4a4f37000 for the preferred base's)
+[runtime] recent guest functions (oldest first, preferred base): 
+[runtime] fault thread 30608 (name: none), stack 0xdd4e9fd000 to 0xdd4ea00000
+[runtime] fault code 0xc0000005, flags 0x0, 2 parameters
+[runtime] fault at 0x10: +0x10 (UNLOADED); nothing is mapped there
+[runtime] fault at 0x10 lies below project-reclaimer-dedicated-v0.10.12.exe (starts 131032.4 GiB above), no module lower
+[runtime] fault registers pc=0x10 sp=0xdd4e9ff888 rcx=0x0 rdx=0x10 r8=0x0 r9=0x10
+[runtime] fault word at sp (the return address if a call jumped here): 0x7ffba379dda7 <KERNEL32.DLL+0x2dda7>
+[runtime] fault word below sp (the return address if a ret jumped here, stale after a call): 0x0
+[runtime] fault stack +0x0: 7ffba379dda7 0 0 0 0 0 7ffba4af9c5c 0
+[runtime] fault stack +0x40: 0 4f0fffffb30 4d0fffffb30 21 0 0 0 0
+[runtime] fault stack +0x80: 0 0 0 0 0 0 0 0
+[runtime] fault stack +0xc0: 0 0 0 0 0 0 0 0
+[runtime] fault stack words in modules: +0x0 KERNEL32.DLL+0x2dda7; +0x30 ntdll.dll+0xc9c5c;
+[runtime] modules loaded: 73
+[runtime] modules: project-reclaimer-dedicated-v0.10.12.exe 7ff61b080000+f3c7000 (beside the game); mfreadwrite.dll 7ffa079a0000+d5000 (Windows); d3d12.dll 7ffafd8e0000+23000 (Windows); rdpendp.dll 7ffb2bbe0000+59000 (Windows); CLIPC.dll 7ffb65e20000+38000 (Windows); midimap.dll 7ffb68870000+c000 (Windows); MSACM32.dll 7ffb68890000+21000 (Windows); msacm32.drv 7ffb688c0000+f000 (Windows); wdmaud2.drv 7ffb688e0000+25000 (Windows); wdmaud.drv 7ffb68910000+47000 (Windows);
+[runtime] modules: winmmbase.dll 7ffb68960000+31000 (Windows); AUDIOSES.DLL 7ffb7a0e0000+1b4000 (Windows); mfplat.dll 7ffb7dba0000+227000 (Windows); xinput1_4.dll 7ffb7f360000+1c000 (Windows); inputhost.dll 7ffb7f730000+1ea000 (Windows); textinputframework.dll 7ffb825b0000+146000 (Windows); winmm.dll 7ffb92910000+36000 (Windows); Windows.System.Profile.SystemId.dll 7ffb93fc0000+1b000 (Windows); RTWorkQ.DLL 7ffb94950000+3b000 (Windows);
+[runtime] modules: rasadhlp.dll 7ffb94fb0000+b000 (Windows); MMDevApi.dll 7ffb95ae0000+9a000 (Windows); fwpuclnt.dll 7ffb9a190000+86000 (Windows); WinTypes.dll 7ffb9b4a0000+16a000 (Windows); AVRT.dll 7ffb9c0d0000+b000 (Windows); propsys.dll 7ffb9ca50000+f4000 (Windows); d3d11.dll 7ffb9ddc0000+25f000 (Windows); CoreMessaging.dll 7ffb9e700000+12d000 (Windows); WTSAPI32.dll 7ffb9eb50000+2a000 (Windows); uxtheme.dll 7ffb9ec60000+aa000 (Windows);
+[runtime] modules: dxgi.dll 7ffb9ed90000+143000 (Windows); resourcepolicyclient.dll 7ffb9f190000+14000 (Windows); windows.storage.dll 7ffb9f5e0000+8c0000 (Windows); iphlpapi.dll 7ffba01e0000+33000 (Windows); DNSAPI.dll 7ffba0270000+14c000 (Windows); kernel.appcore.dll 7ffba0830000+1b000 (Windows); SspiCli.dll 7ffba0af0000+4a000 (Windows); DSPARSE.dll 7ffba0bd0000+d000 (Windows); mswsock.dll 7ffba0dd0000+6b000 (Windows); CRYPTBASE.DLL 7ffba1030000+c000 (Windows);
+[runtime] modules: winsta.dll 7ffba16e0000+66000 (Windows); DEVOBJ.dll 7ffba1750000+2f000 (Windows); cfgmgr32.dll 7ffba1790000+52000 (Windows); UMPDC.dll 7ffba1a00000+15000 (Windows); powrprof.dll 7ffba1a20000+5e000 (Windows); bcrypt.dll 7ffba1ab0000+2a000 (Windows); profapi.dll 7ffba1ae0000+29000 (Windows); bcryptprimitives.dll 7ffba1bd0000+ac000 (Windows); win32u.dll 7ffba1c90000+27000 (Windows); gdi32full.dll 7ffba1cc0000+129000 (Windows);
+[runtime] modules: KERNELBASE.dll 7ffba1df0000+409000 (Windows); ucrtbase.dll 7ffba2200000+14c000 (Windows); msvcp_win.dll 7ffba2360000+a3000 (Windows); crypt32.dll 7ffba2560000+17e000 (Windows); gdi32.dll 7ffba2780000+2b000 (Windows); msvcrt.dll 7ffba27b0000+a9000 (Windows); shell32.dll 7ffba2860000+7b0000 (Windows); ws2_32.dll 7ffba30b0000+80000 (Windows); IMM32.DLL 7ffba35e0000+31000 (Windows); shlwapi.dll 7ffba3620000+68000 (Windows); NSI.dll 7ffba3690000+a000 (Windows);
+[runtime] modules: advapi32.dll 7ffba36a0000+bc000 (Windows); KERNEL32.DLL 7ffba3770000+cb000 (Windows); USER32.dll 7ffba3840000+1de000 (Windows); sechost.dll 7ffba3a30000+a8000 (Windows); combase.dll 7ffba3ae0000+3a5000 (Windows); clbcatq.dll 7ffba3e90000+af000 (Windows); ole32.dll 7ffba3fe0000+199000 (Windows); shcore.dll 7ffba41a0000+f8000 (Windows); RPCRT4.dll 7ffba42b0000+118000 (Windows); psapi.dll 7ffba45c0000+8000 (Windows); MSCTF.dll 7ffba45d0000+15c000 (Windows);
+[runtime] modules: oleaut32.dll 7ffba4840000+da000 (Windows); ntdll.dll 7ffba4a30000+26c000 (Windows);
+[runtime] modules unloaded (the system's own list):  0+f3ea5a7; ? 54+4400000005;  7ffba4c07740+1007fffff; ? 28c028c+2c176f91614; ? 0+100000058;  0+2;

@@ -1,0 +1,263 @@
+name: CI
+
+# Tests, clippy and the release files on the three systems Huragok is released for (Q10): GitHub's Windows x64,
+# Linux x64 and macOS runners (macos-latest is Apple Silicon); and nothing private in the tree or the files.
+# release.yml runs this whole
+# workflow before it publishes anything, and takes its three files from the `package` jobs here. How a release goes:
+# docs/releasing.md.
+#
+# Learned from the Python Huragok's CI: GitHub's runners are much slower than a desktop PC (macOS runners are sometimes
+# short too), so a test waits for what it waits for, never a short sleep; and no test depends on the runner's free disk.
+#
+# The repository is shared with the Python Huragok (decided 24 December 2026): the branch `rust` holds this source,
+# `python` the Python source, and `main` only the explanation and documentation. A push runs the workflows of the
+# commit pushed, so this runs for `rust` and branches made from it, never for `python` or `main`, which hold none of
+# these files.
+
+on:
+  push:
+    branches: ["**"] # any branch holding this file; a tag's push (rust-v*) runs release.yml, which runs this
+  pull_request:
+  # GitHub offers "Run workflow" only for a workflow on the default branch, `main`, which holds no source: to run this
+  # again by hand, re-run one of its runs, or push
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  # The toolchain Huragok is built and linted with, in one place: raised on purpose (a newer clippy can fail
+  # -D warnings), as the PC it's developed on is.
+  RUST_TOOLCHAIN: "1.100.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: tests and clippy (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120 # a test that hangs fails the run instead of holding it for hours
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - name: Files as they're committed (LF, never turned into CRLF on Windows)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Linux's libraries for the window (as on the WSL Ubuntu the tests pass on)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev libx11-dev libdbus-1-dev
+      - name: Rust ${{ env.RUST_TOOLCHAIN }} and clippy
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy, warnings as errors
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: tests
+        if: success() || failure() # after clippy has failed too: both are worth seeing
+        run: cargo test --workspace --exclude huragok --locked --no-fail-fast
+      # Huragok's end-to-end tests each copy the whole debug program and start it, with a minute for it to answer: as
+      # many at once as the machine has cores starved the disk on Linux and six failed for time (a WSL run of the clean
+      # tree, 2026-12-23); two at a time they pass, as the local check runs them
+      - name: Huragok's end-to-end tests, two at a time
+        if: success() || failure()
+        run: cargo test -p huragok --locked --no-fail-fast -- --test-threads=2
+
+  private:
+    # Nothing private is published (docs/releasing.md, "Nothing private, published or built"): this tree holds only
+    # files the clean tree's rules let in (no design note, no AI instruction file), nothing in it is private, and
+    # NOTICE's list and the licence texts the program carries are what Cargo.lock says, and every crate's licence is one
+    # deny.toml allows (audit H9). The private list's words, when the repository has the secret, join the public rules;
+    # a hit is said by file, line and rule only.
+    name: nothing private, NOTICE as Cargo.lock says, and the licences
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Files as they're committed (LF, never turned into CRLF on Windows)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Linux's libraries (as the tests' job)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev libx11-dev libdbus-1-dev
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: private
+      - name: Every file is one the clean tree's rules let in
+        run: cargo xtask clean-tree --check
+      - name: Nothing private in the tree
+        env:
+          HURAGOK_SCAN_PRIVATE: ${{ secrets.HURAGOK_SCAN_PRIVATE }}
+        run: cargo xtask scan .
+      - name: NOTICE's list and the licence texts carried are what Cargo.lock says
+        if: success() || failure()
+        run: cargo xtask notice --check
+      - name: Every crate under a licence that combines with the AGPL (deny.toml)
+        # cargo deny check licenses, for the three systems deny.toml names, the tests' and build scripts' crates too
+        if: success() || failure()
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses
+          arguments: --all-features --locked
+
+  package:
+    # This system's release file (crates/xtask), read back by the updater's own code as it's made, then looked at as
+    # a host gets it: Explorer's details on Windows; on the Mac the app as Finder unpacks it, its seal, and what
+    # Gatekeeper makes of it downloaded; on Linux the program as tar unpacks it, runnable and needing nothing but the
+    # C library.
+    name: release file (${{ matrix.system }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: windows
+            os: windows-latest
+            file: windows-x64.exe
+          - system: macos
+            os: macos-latest
+            file: macos-arm64.zip
+          - system: linux
+            # The Linux program needs the C library (glibc) its build machine had, or newer: built on 22.04, it runs on
+            # Ubuntu 22.04, Debian 12 and later. ubuntu-latest would raise that floor.
+            os: ubuntu-22.04
+            file: linux-x64.tar.gz
+    env:
+      # Windows: the C runtime linked into the exe, so it starts where the Visual C++ Redistributable isn't
+      # (crates/xtask refuses an exe that needs VCRUNTIME140.dll).
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      # macOS: the oldest the app says it runs on (LSMinimumSystemVersion, install::program::info_plist).
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - name: Files as they're committed (LF, never turned into CRLF on Windows)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Linux's libraries for the window
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev libx11-dev libdbus-1-dev
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: package
+      - name: The program, built for release with no builder's folder in it, and scanned
+        # `cargo xtask build`: every folder the build reads or writes remapped, Rust's and C's (docs/releasing.md),
+        # on Windows the C runtime linked in; then the scan of the program
+        env:
+          HURAGOK_SCAN_PRIVATE: ${{ secrets.HURAGOK_SCAN_PRIVATE }}
+        run: cargo run --release --locked --package xtask -- build --locked
+      - name: The release file and its sum, read back by the updater
+        env:
+          HURAGOK_SCAN_PRIVATE: ${{ secrets.HURAGOK_SCAN_PRIVATE }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "huragok") | .version')
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          program=target/package/release/huragok
+          if [ "$RUNNER_OS" = Windows ]; then program=target/package/release/huragok.exe; fi
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          cargo run --release --locked --package xtask -- package --binary "$program" --out dist
+          ls -l dist
+          cat dist/SHA256SUMS.txt
+      - name: Nothing private in the release file (inside the .zip and the .tar.gz too)
+        env:
+          HURAGOK_SCAN_PRIVATE: ${{ secrets.HURAGOK_SCAN_PRIVATE }}
+        run: cargo run --release --locked --package xtask -- scan dist
+
+      - name: Windows, Explorer's details and the program's answer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist/huragok-$env:VERSION-windows-x64.exe"
+          $info = $exe.VersionInfo
+          $info | Format-List ProductName, FileDescription, ProductVersion, FileVersion, OriginalFilename, CompanyName, LegalCopyright
+          if ($info.ProductName -ne 'Huragok' -or $info.FileDescription -ne 'Huragok' -or $info.ProductVersion -ne $env:VERSION) {
+            throw "Explorer would show $($info.ProductName) $($info.ProductVersion), not Huragok $env:VERSION"
+          }
+          $said = & $exe.FullName version
+          if ($said -ne "huragok $env:VERSION") { throw "the exe says '$said', not 'huragok $env:VERSION'" }
+          "$($exe.Name) says: $said"
+
+      - name: macOS, the app as Finder unpacks it, its seal and its answer
+        if: runner.os == 'macOS'
+        run: |
+          rm -rf /tmp/unpacked && mkdir /tmp/unpacked
+          ditto -x -k "dist/huragok-$VERSION-macos-arm64.zip" /tmp/unpacked
+          app=/tmp/unpacked/Huragok.app
+          find /tmp/unpacked -exec ls -ld {} +
+          plutil -lint "$app/Contents/Info.plist"
+          plutil -p "$app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${VERSION%%-*}"
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "$VERSION"
+          test "$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")" = huragok
+          # The icon the plist names, read by Apple's own iconutil: every slot it holds
+          icon="$app/Contents/Resources/$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")"
+          iconutil --convert iconset --output /tmp/huragok.iconset "$icon"
+          ls /tmp/huragok.iconset
+          test -x "$app/Contents/MacOS/huragok"
+          test "$(lipo -archs "$app/Contents/MacOS/huragok")" = arm64
+          otool -l "$app/Contents/MacOS/huragok" | grep -A4 LC_BUILD_VERSION
+          codesign --verify --strict --verbose=2 "$app"
+          codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|Signature|Sealed Resources)'
+          said=$(perl -e 'alarm 60; exec @ARGV' "$app/Contents/MacOS/huragok" version)
+          test "$said" = "huragok $VERSION"
+          echo "Huragok.app says: $said"
+      - name: macOS, the app downloaded in a browser (quarantined), then let through
+        if: runner.os == 'macOS'
+        run: |
+          app=/tmp/unpacked/Huragok.app
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$app"
+          if spctl --assess --type execute --verbose=4 "$app"; then
+            echo "Gatekeeper lets it through as downloaded."
+          else
+            echo "Gatekeeper refuses it as downloaded (not notarized, D3): the host opens it once by hand (D19)."
+          fi
+          xattr -dr com.apple.quarantine "$app"
+          said=$(perl -e 'alarm 60; exec @ARGV' "$app/Contents/MacOS/huragok" version)
+          test "$said" = "huragok $VERSION"
+          echo "With the quarantine taken off, it says: $said"
+
+      - name: Linux, the program as tar unpacks it, runnable on a server with no desktop
+        if: runner.os == 'Linux'
+        run: |
+          file="dist/huragok-$VERSION-linux-x64.tar.gz"
+          tar -tvzf "$file"
+          rm -rf /tmp/unpacked && mkdir /tmp/unpacked
+          tar -xzf "$file" -C /tmp/unpacked
+          test "$(ls /tmp/unpacked)" = huragok
+          test "$(stat -c %a /tmp/unpacked/huragok)" = 755
+          said=$(/tmp/unpacked/huragok version)
+          test "$said" = "huragok $VERSION"
+          echo "huragok says: $said"
+          ldd /tmp/unpacked/huragok
+          others=$(ldd /tmp/unpacked/huragok | grep -vE 'linux-vdso|ld-linux|lib(c|m|gcc_s|pthread|dl|rt)\.so' || true)
+          if [ -n "$others" ]; then
+            echo "::error::the Linux program needs libraries a server without a desktop may lack (the window's are opened only when it opens): $others"
+            exit 1
+          fi
+          echo "The newest glibc it needs: $(objdump -T /tmp/unpacked/huragok | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: huragok-${{ matrix.system }}
+          path: dist/huragok-*-${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 14

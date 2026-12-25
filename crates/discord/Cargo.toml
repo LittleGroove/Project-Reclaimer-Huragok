@@ -1,0 +1,57 @@
+[package]
+name = "discord"
+description = "Huragok's Discord bot: one Discord, one bot, every request through one outbox; tickets, moderation, the setup panels and the per-server feed channels; the stats, the boards, Sides, films and the extras"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# What's sent to Discord never names this computer or its account (`process::private`, decided 24 December 2026).
+process = { path = "../process" }
+db = { path = "../db" }
+lore = { path = "../lore" }
+stats = { path = "../stats" }
+# The films reader's guard (D31): the versions it was verified against, what it meets that it doesn't know.
+surfaces = { path = "../surfaces" }
+# A server's dedicated.toml, for where it keeps its films (D21).
+toml = "1.2.2"
+vergil = { path = "../vergil" }
+# The gateway (events, interactions, presence) and Discord's types for what goes over it. Without compression, so a
+# fake gateway speaks plain JSON.
+twilight-gateway = { version = "0.18.0", default-features = false, features = ["rustls-platform-verifier"] }
+twilight-model = "0.18.0"
+# The web client: hyper, as twilight-http drives it, but sent once and never again. twilight-http without its rate
+# limiter tries a 429 again at once, in a loop (its ResponseFuture), and the outbox keeps every pace itself (D6).
+hyper = "1.13.0"
+hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
+hyper-rustls = { version = "0.27.10", default-features = false, features = ["http1", "ring", "tls12", "rustls-platform-verifier"] }
+http-body-util = "0.1.5"
+bytes = "1.12.2"
+serde = { version = "1.0.229", features = ["derive"] }
+# Times as Discord writes them (a member's timeout), read.
+jiff = { version = "1.0.1", default-features = false, features = ["std"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
+futures-util = "0.3.34"
+# A request's parts.
+http = "1.5.0"
+# TLS's cryptography for twilight's connections (rustls without a provider of its own): ring, already built here.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Claim codes compared without leaking how much matched; the commands' digest.
+sha2 = "0.10.9"
+# A fake Discord's web API (with the `fake` feature): requests read as the stats relay reads them.
+httparse = { version = "1.10.1", optional = true }
+# A fake Discord's gateway (with the `fake` feature).
+tokio-tungstenite = { version = "0.30.0", optional = true }
+
+[features]
+# A fake Discord (its web API and its gateway), for tests here and in the crates that run the bot.
+fake = ["dep:httparse", "dep:tokio-tungstenite"]
+
+[dev-dependencies]
+discord = { path = ".", features = ["fake"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
+
+[lints]
+workspace = true

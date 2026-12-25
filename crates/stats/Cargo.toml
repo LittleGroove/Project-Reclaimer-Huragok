@@ -1,0 +1,30 @@
+[package]
+name = "stats"
+description = "Huragok's stats: the relay between each server and the stats service, every game's report kept, and the stats worked out from them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+db = { path = "../db" }
+surfaces = { path = "../surfaces" }
+# Reports and the service's answers are JSON.
+serde_json = "1.0.154"
+# The stand-in IDs the Python version's copies of the reports carry: "P-" and sha256(key + ID)'s first 10 letters.
+sha2 = "0.10.9"
+# Reports, answers and kill feeds are kept compressed (05, rule 6).
+zstd = "0.13.3"
+# A body the server or the service sent gzipped is read gzipped.
+flate2 = "1.1.9"
+# The relay's own HTTP: each request read and passed on as it came (the report is signed), each answer passed back.
+httparse = "1.10.1"
+tokio = { version = "1.54.1", features = ["rt", "net", "time", "sync", "io-util", "macros"] }
+# A server's stats_server, read from its dedicated.toml.
+toml = "1.2.2"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+
+[lints]
+workspace = true

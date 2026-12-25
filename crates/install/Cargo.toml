@@ -1,0 +1,63 @@
+[package]
+name = "install"
+description = "Huragok installed like a real program (D11, D14): the program in its folder, the data and servers folders and moving them, starting by itself (at login on Windows; at login or at boot on macOS and Linux), the Start menu entry, and uninstalling"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The database read as the file is, never migrated: the servers folder it names (uninstalling), and whether this build
+# reads it at all (installing, before the program is put in).
+db = { path = "../db" }
+process = { path = "../process" }
+service = { path = "../service" }
+# The swap that puts the program in (`program::put`), the updater's too.
+updates = { path = "../updates" }
+# A setting's value is JSON (the servers folder's, in the database).
+serde_json = "1.0.154"
+# When the computer started (a stop the host asked for holds until then), and Windows' build (the console a scheduled
+# task would open, 24H2's console allocation policy).
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+
+[target.'cfg(unix)'.dependencies]
+# The program's icon: the Mac's app's .icns, Linux's desktop icons (each system's program carries only its own; a
+# Windows program has no use for either, its icon being the .exe's own).
+mark = { path = "../mark" }
+# The user's number: launchd's domain for the LaunchAgent (`gui/<uid>`); the terminal's echo off while a secret is
+# pasted (`unechoed`).
+rustix = { version = "1.1.6", features = ["process", "termios"] }
+
+[target.'cfg(windows)'.dependencies]
+# Letting go of a console Windows opened for this program alone, on a Windows older than 24H2; taking back through LSA
+# the "Log on as a batch job" right an earlier copy gave for its task at boot (src/windows.rs).
+# The user's own Path (HKCU\Environment) read and written, and running programs told it changed (D27). The console's
+# echo off while a secret is pasted (`unechoed`).
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authentication_Identity",
+    "Win32_Security_Authorization",
+    "Win32_System_Console",
+    "Win32_System_Registry",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# The icon files the tests compare against, on every system (the tests write both the app's and the desktop's).
+mark = { path = "../mark" }
+
+[target.'cfg(unix)'.dev-dependencies]
+# A pseudo-terminal of the tests' own, its echo turned off and back (`unechoed`).
+rustix = { version = "1.1.6", features = ["process", "termios", "pty"] }
+
+[features]
+# Test builds only (the huragok program's stand-in feature turns it on): the user's Path is a file a test names in
+# HURAGOK_TEST_USER_PATH, never the registry, and without it nothing is touched. Never shipped.
+test-seams = []
+
+[lints.rust]
+# The workspace forbids unsafe code. Here it's denied instead, so that one module, src/windows.rs, can allow it: no
+# crate wraps asking Windows which processes share this console and letting go of it, or LSA's account rights. See that
+# module.
+unsafe_code = "deny"

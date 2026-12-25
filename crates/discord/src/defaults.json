@@ -1,0 +1,973 @@
+{
+ "settings": {
+  "mode": "off",
+  "guild": "",
+  "voice": "lore",
+  "ranks": {
+   "admin": [],
+   "moderator": [],
+   "probationary_moderator": [],
+   "member": [],
+   "faculty": [],
+   "discord_administrators": "nothing",
+   "faculty_in_game": "faculty",
+   "moderators_see_ids": false,
+   "timeout_suspends": true,
+   "scoped": []
+  },
+  "channels": {
+   "status": "",
+   "info": "",
+   "games": "",
+   "stats": "",
+   "staff": "",
+   "reports": "",
+   "appeals": "",
+   "alerts": "",
+   "logs": "",
+   "huragok-logs": ""
+  },
+  "tickets": {
+   "when_closed": "move",
+   "stale_after_days": 2,
+   "buttons": [
+    "mute",
+    "kick",
+    "ban",
+    "whois",
+    "note"
+   ],
+   "threads": true,
+   "evidence_lines": 5,
+   "evidence_minutes": 30,
+   "record": true,
+   "case_numbers": true,
+   "colours": {
+    "active": "blurple",
+    "stale": "slate",
+    "closed": "green"
+   }
+  },
+  "feeds": {
+   "servers": "*",
+   "silent": true,
+   "style": "card",
+   "public": false,
+   "merge_seconds": 30
+  },
+  "feed": {
+   "moderation": {
+    "enabled": false,
+    "persona": "vergil",
+    "sources": [
+     "*"
+    ]
+   },
+   "requests": {
+    "enabled": false,
+    "persona": "vergil"
+   },
+   "vergil": {
+    "enabled": false,
+    "persona": "vergil"
+   },
+   "votes": {
+    "enabled": false,
+    "persona": "vergil"
+   },
+   "alerts": {
+    "enabled": false,
+    "persona": "superintendent",
+    "silent": false,
+    "repeat_minutes": 30,
+    "recovery_summary": true,
+    "grace_seconds": 120
+   },
+   "servers": {
+    "enabled": false,
+    "persona": "superintendent"
+   },
+   "games": {
+    "enabled": false,
+    "persona": "superintendent",
+    "min_players": 2,
+    "kill_feed": true,
+    "rare_medals": [
+     "killtacular",
+     "killtrocity",
+     "killimanjaro",
+     "killtastrophe",
+     "killpocalypse",
+     "killionaire",
+     "rampage",
+     "untouchable",
+     "invincible",
+     "kills_in_a_row_35",
+     "kills_in_a_row_40",
+     "extermination",
+     "perfection"
+    ]
+   },
+   "joins": {
+    "enabled": false,
+    "persona": "superintendent",
+    "returning_days": 30
+   },
+   "watch": {
+    "enabled": false,
+    "persona": "vergil",
+    "back_after_kick_minutes": 15,
+    "quiet_players": 2
+   },
+   "calls": {
+    "enabled": false,
+    "persona": "vergil",
+    "cooldown_seconds": 300,
+    "recent_lines": 5
+   },
+   "findings": {
+    "enabled": false,
+    "persona": "vergil"
+   },
+   "audit": {
+    "enabled": false,
+    "persona": "huragok"
+   }
+  },
+  "colours": {
+   "red": "#E74C3C",
+   "crimson": "#B3122F",
+   "maroon": "#7B1E2B",
+   "rose": "#F2708A",
+   "pink": "#F58CC4",
+   "magenta": "#D81B8C",
+   "fuchsia": "#FF2BD6",
+   "plum": "#8E4585",
+   "coral": "#FF7F50",
+   "orange": "#E67E22",
+   "peach": "#FFB07C",
+   "amber": "#F5A623",
+   "gold": "#F1C40F",
+   "yellow": "#FEE75C",
+   "olive": "#8A9A1E",
+   "chartreuse": "#A4D65E",
+   "lime": "#7ED321",
+   "green": "#57F287",
+   "emerald": "#1ABC6B",
+   "mint": "#7FE7C4",
+   "teal": "#1ABC9C",
+   "turquoise": "#40E0D0",
+   "aqua": "#4DD0E1",
+   "cyan": "#00BCD4",
+   "sky": "#5DADE2",
+   "blue": "#3498DB",
+   "navy": "#2C4F8C",
+   "blurple": "#5865F2",
+   "indigo": "#5C6BC0",
+   "violet": "#8E6BD8",
+   "purple": "#9B59B6",
+   "lilac": "#C8A2E8",
+   "lavender": "#B9A7F2",
+   "brown": "#8D6E63",
+   "steel": "#607D8B",
+   "slate": "#708090",
+   "grey": "#95A5A6",
+   "silver": "#C4CCD4",
+   "white": "#F4F6F8",
+   "black": "#23272A"
+  },
+  "status": {
+   "board": {
+    "enabled": false,
+    "channel": "status",
+    "layout": "per-server",
+    "servers": "*",
+    "show": [
+     "state",
+     "map",
+     "mode",
+     "players",
+     "score",
+     "next",
+     "uptime",
+     "playlist"
+    ],
+    "player_list": "names",
+    "join_button": true,
+    "join_address": {},
+    "update_seconds": 120,
+    "colours": {
+     "up": "green",
+     "busy": "gold",
+     "down": "red",
+     "restarting": "grey"
+    },
+    "all_servers": false
+   },
+   "seeding": {
+    "enabled": false,
+    "seed_at": [
+     1,
+     3
+    ],
+    "cooldown_minutes": 120
+   },
+   "presence": {
+    "enabled": false,
+    "lines": [
+     "{players_total} Spartans on {servers_up} servers",
+     "{map} · {mode} on {server}"
+    ],
+    "activity": "watching",
+    "rotate_seconds": 120,
+    "dot": "health"
+   },
+   "bio": {
+    "enabled": false,
+    "text": "{servers_up} servers up · {players_total} playing · {unique_players} Spartans so far",
+    "update_minutes": 30
+   },
+   "nickname": {
+    "enabled": false,
+    "template": "Huragok · {players_total} on",
+    "update_minutes": 15
+   },
+   "channel_names": {
+    "enabled": false,
+    "channels": {},
+    "update_minutes": 10
+   },
+   "topics": {
+    "enabled": false,
+    "channels": {},
+    "update_minutes": 10
+   },
+   "voice_status": {
+    "enabled": false,
+    "channels": {},
+    "update_minutes": 3
+   }
+  },
+  "notify": {
+   "enabled": false,
+   "cooldown_minutes": 120
+  },
+  "answers": {
+   "done_minutes": 10,
+   "looks_minutes": 14,
+   "public_minutes": 10,
+   "tests_minutes": 10
+  },
+  "commands": {
+   "enabled": false,
+   "game_commands": true,
+   "staff_permission": "manage_messages",
+   "names": {},
+   "hidden": [],
+   "power_buttons": [
+    "start",
+    "stop",
+    "restart",
+    "restart-after-game",
+    "restart-when-empty",
+    "cancel",
+    "updates"
+   ],
+   "shown_as": "{name}",
+   "public": []
+  },
+  "reports": {
+   "enabled": false,
+   "from": [
+    "game",
+    "discord"
+   ],
+   "evidence_lines": 8,
+   "threshold": 3,
+   "threshold_minutes": 10,
+   "buttons": [
+    "mute",
+    "kick",
+    "ban",
+    "strike",
+    "warn",
+    "whois",
+    "note"
+   ],
+   "right_click": true,
+   "thank_reporter": true,
+   "reporter_cooldown_seconds": 60,
+   "most_at_once": 5,
+   "tell_in_game": true,
+   "tell_reporter": "acted",
+   "acted_after_hours": 24
+  },
+  "appeals": {
+   "enabled": false,
+   "for": [
+    "ban"
+   ],
+   "cooldown_days": 7,
+   "questions": [
+    "What happened?",
+    "Why should it be lifted?"
+   ],
+   "buttons": [
+    "lift",
+    "shorten",
+    "deny"
+   ],
+   "tell_outcome": "dm",
+   "lift_clears_strike": true,
+   "code_only": false,
+   "in_reason": ""
+  },
+  "contact": {
+   "enabled": false,
+   "channel": "info",
+   "categories": [
+    "Question",
+    "A problem with a server",
+    "Something else"
+   ],
+   "thread_role": "",
+   "transcript": true,
+   "close_after_days": 7,
+   "cooldown_minutes": 10
+  },
+  "link": {
+   "enabled": false,
+   "code_minutes": 10,
+   "names": "discord",
+   "unlink": "self"
+  },
+  "stats": {
+   "enabled": false,
+   "rows": 10,
+   "min_games": 5,
+   "private": true
+  },
+  "leaderboards": {
+   "enabled": false,
+   "channel": "stats",
+   "boards": [
+    "kills all",
+    "kd all",
+    "wins all",
+    "kills season",
+    "kd season",
+    "wins season",
+    "best_streak season",
+    "red-blue"
+   ],
+   "update_minutes": 15,
+   "season_channel": ""
+  },
+  "roles": {
+   "sync": false,
+   "faculty": "",
+   "check_minutes": 15,
+   "top_roles": false,
+   "top": {},
+   "top_count": 1
+  },
+  "sides": {
+   "enabled": false,
+   "most_apart": 2,
+   "roles": false,
+   "red_role": "",
+   "blue_role": "",
+   "lock_for_season": false,
+   "reset_at_season_end": false,
+   "force_for_season": false
+  },
+  "notes": {
+   "enabled": false,
+   "expire_days": 0,
+   "flags": {
+    "watch": "red",
+    "voice abuser": "orange",
+    "trusted": "green",
+    "regular": "blue"
+   },
+   "watch_flags": [
+    "watch",
+    "voice abuser"
+   ],
+   "note_lines": 3
+  },
+  "personas": {
+   "enabled": true,
+   "superintendent": {
+    "name": "Superintendent",
+    "picture": ""
+   },
+   "vergil": {
+    "name": "Vergil",
+    "picture": ""
+   },
+   "huragok": {
+    "name": "Huragok",
+    "picture": ""
+   }
+  },
+  "text": {},
+  "limits": {
+   "status_seconds": 60,
+   "rename_minutes": 5,
+   "voice_status_minutes": 1,
+   "presence_seconds": 30,
+   "profile_minutes": 15,
+   "logins_per_day": 100,
+   "wait_seconds": 30
+  },
+  "server_feeds": {
+   "merge_seconds": 5,
+   "chat": true,
+   "joins": true,
+   "games": true,
+   "votes": true,
+   "moderation": true,
+   "server": true
+  }
+ },
+ "messages": {
+  "moderation-ban": {
+   "channel": "logs",
+   "colour": "crimson",
+   "post": true,
+   "ping": ""
+  },
+  "moderation-kick": {
+   "channel": "logs",
+   "colour": "orange",
+   "post": true,
+   "ping": ""
+  },
+  "moderation-mute": {
+   "channel": "logs",
+   "colour": "amber",
+   "post": true,
+   "ping": ""
+  },
+  "moderation-warn": {
+   "channel": "logs",
+   "colour": "yellow",
+   "post": true,
+   "ping": ""
+  },
+  "moderation-unmute": {
+   "channel": "logs",
+   "colour": "mint",
+   "post": true,
+   "ping": ""
+  },
+  "moderation-unban": {
+   "channel": "logs",
+   "colour": "emerald",
+   "post": true,
+   "ping": ""
+  },
+  "moderation-pardon": {
+   "channel": "logs",
+   "colour": "teal",
+   "post": true,
+   "ping": ""
+  },
+  "vergil-strike": {
+   "channel": "staff",
+   "colour": "gold",
+   "post": true,
+   "ping": ""
+  },
+  "vergil-name-kick": {
+   "channel": "staff",
+   "colour": "coral",
+   "post": true,
+   "ping": ""
+  },
+  "vergil-heard": {
+   "channel": "staff",
+   "colour": "amber",
+   "post": true,
+   "ping": ""
+  },
+  "vergil-name-asked": {
+   "channel": "staff",
+   "colour": "peach",
+   "post": true,
+   "ping": ""
+  },
+  "watch-flagged-joined": {
+   "channel": "staff",
+   "colour": "fuchsia",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 12
+  },
+  "watch-back-after-kick": {
+   "channel": "staff",
+   "colour": "coral",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 12
+  },
+  "watch-staff-lookalike": {
+   "channel": "staff",
+   "colour": "plum",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 12
+  },
+  "watch-banned-elsewhere": {
+   "channel": "staff",
+   "colour": "rose",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 12
+  },
+  "watch-anti-cheat": {
+   "channel": "staff",
+   "colour": "crimson",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 12
+  },
+  "findings-call": {
+   "channel": "staff",
+   "colour": "yellow",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 24
+  },
+  "findings-accusation": {
+   "channel": "staff",
+   "colour": "orange",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 24
+  },
+  "findings-kick-votes": {
+   "channel": "staff",
+   "colour": "amber",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 24
+  },
+  "findings-kill-burst": {
+   "channel": "staff",
+   "colour": "sky",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 24
+  },
+  "findings-kill-rate": {
+   "channel": "staff",
+   "colour": "coral",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 24
+  },
+  "findings-anti-cheat": {
+   "channel": "staff",
+   "colour": "crimson",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 24
+  },
+  "calls-called": {
+   "channel": "reports",
+   "colour": "yellow",
+   "post": true,
+   "ping": "",
+   "silent": false,
+   "stale_after_hours": 24
+  },
+  "contact-opened": {
+   "channel": "reports",
+   "colour": "sky",
+   "post": true,
+   "ping": "",
+   "silent": false
+  },
+  "appeals-made": {
+   "channel": "appeals",
+   "colour": "teal",
+   "post": true,
+   "ping": "",
+   "silent": false
+  },
+  "reports-made": {
+   "channel": "reports",
+   "colour": "orange",
+   "post": true,
+   "ping": "",
+   "silent": false,
+   "stale_after_hours": 336
+  },
+  "reports-message": {
+   "channel": "reports",
+   "colour": "orange",
+   "post": true,
+   "ping": "",
+   "silent": false,
+   "stale_after_hours": 336
+  },
+  "reports-many": {
+   "channel": "reports",
+   "colour": "orange",
+   "post": true,
+   "ping": "",
+   "silent": false,
+   "remove_after_minutes": 60
+  },
+  "requests-asked": {
+   "channel": "reports",
+   "colour": "sky",
+   "post": true,
+   "ping": ""
+  },
+  "tickets-opened": {
+   "channel": "staff",
+   "colour": "steel",
+   "post": true,
+   "ping": "",
+   "stale_after_hours": 24
+  },
+  "alerts-crashed": {
+   "channel": "alerts",
+   "colour": "red",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-faulted": {
+   "channel": "alerts",
+   "colour": "maroon",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-hung": {
+   "channel": "alerts",
+   "colour": "rose",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-start-failed": {
+   "channel": "alerts",
+   "colour": "pink",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-update-failed": {
+   "channel": "alerts",
+   "colour": "magenta",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-slow": {
+   "channel": "alerts",
+   "colour": "peach",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-watchdog-restart": {
+   "channel": "alerts",
+   "colour": "orange",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-part-off": {
+   "channel": "alerts",
+   "colour": "brown",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-rcon-sign-in": {
+   "channel": "alerts",
+   "colour": "fuchsia",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-relay-lockout": {
+   "channel": "alerts",
+   "colour": "plum",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-restart-loop": {
+   "channel": "alerts",
+   "colour": "magenta",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-warning-refused": {
+   "channel": "alerts",
+   "colour": "orange",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-warning-seen": {
+   "channel": "alerts",
+   "colour": "amber",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-warning-check": {
+   "channel": "alerts",
+   "colour": "yellow",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-warning-info": {
+   "channel": "alerts",
+   "colour": "steel",
+   "post": true,
+   "ping": ""
+  },
+  "vergil-would": {
+   "channel": "huragok-logs",
+   "colour": "slate",
+   "post": true,
+   "ping": ""
+  },
+  "watch-first-time-quiet": {
+   "channel": "huragok-logs",
+   "colour": "lilac",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-recovered": {
+   "channel": "huragok-logs",
+   "colour": "green",
+   "post": true,
+   "ping": ""
+  },
+  "alerts-huragok-started": {
+   "channel": "huragok-logs",
+   "colour": "blurple",
+   "post": true,
+   "ping": ""
+  },
+  "servers-started": {
+   "channel": "huragok-logs",
+   "colour": "lime",
+   "post": true,
+   "ping": ""
+  },
+  "servers-adopted": {
+   "channel": "huragok-logs",
+   "colour": "olive",
+   "post": true,
+   "ping": ""
+  },
+  "servers-stopped": {
+   "channel": "huragok-logs",
+   "colour": "slate",
+   "post": true,
+   "ping": ""
+  },
+  "servers-restarted": {
+   "channel": "huragok-logs",
+   "colour": "chartreuse",
+   "post": true,
+   "ping": ""
+  },
+  "servers-repaired": {
+   "channel": "huragok-logs",
+   "colour": "cyan",
+   "post": true,
+   "ping": ""
+  },
+  "vergil-name-ban": {
+   "channel": "logs",
+   "colour": "purple",
+   "post": true,
+   "ping": ""
+  },
+  "vergil-name-allowed": {
+   "channel": "logs",
+   "colour": "lavender",
+   "post": true,
+   "ping": ""
+  },
+  "vergil-word-ban": {
+   "channel": "logs",
+   "colour": "violet",
+   "post": true,
+   "ping": ""
+  },
+  "vergil-word-allowed": {
+   "channel": "logs",
+   "colour": "lilac",
+   "post": true,
+   "ping": ""
+  },
+  "vergil-rule-changed": {
+   "channel": "logs",
+   "colour": "indigo",
+   "post": true,
+   "ping": ""
+  },
+  "vergil-pardon": {
+   "channel": "logs",
+   "colour": "aqua",
+   "post": true,
+   "ping": ""
+  },
+  "votes-called": {
+   "channel": "logs",
+   "colour": "sky",
+   "post": true,
+   "ping": ""
+  },
+  "votes-passed": {
+   "channel": "logs",
+   "colour": "red",
+   "post": true,
+   "ping": ""
+  },
+  "votes-failed": {
+   "channel": "logs",
+   "colour": "green",
+   "post": true,
+   "ping": ""
+  },
+  "votes-cancelled": {
+   "channel": "logs",
+   "colour": "grey",
+   "post": true,
+   "ping": ""
+  },
+  "joins-first": {
+   "channel": "logs",
+   "colour": "sky",
+   "post": true,
+   "ping": ""
+  },
+  "joins-back": {
+   "channel": "logs",
+   "colour": "turquoise",
+   "post": false,
+   "ping": ""
+  },
+  "joins-new-name": {
+   "channel": "logs",
+   "colour": "lavender",
+   "post": true,
+   "ping": ""
+  },
+  "joins-refused": {
+   "channel": "logs",
+   "colour": "rose",
+   "post": true,
+   "ping": ""
+  },
+  "joins-joined": {
+   "channel": "logs",
+   "colour": "cyan",
+   "post": false,
+   "ping": ""
+  },
+  "joins-left": {
+   "channel": "logs",
+   "colour": "silver",
+   "post": false,
+   "ping": ""
+  },
+  "audit-settings": {
+   "channel": "logs",
+   "colour": "violet",
+   "post": true,
+   "ping": ""
+  },
+  "audit-notes": {
+   "channel": "logs",
+   "colour": "lavender",
+   "post": true,
+   "ping": ""
+  },
+  "audit-power": {
+   "channel": "logs",
+   "colour": "peach",
+   "post": true,
+   "ping": ""
+  },
+  "audit-setup": {
+   "channel": "logs",
+   "colour": "purple",
+   "post": true,
+   "ping": ""
+  },
+  "audit-link": {
+   "channel": "logs",
+   "colour": "indigo",
+   "post": true,
+   "ping": ""
+  },
+  "seeding-wanted": {
+   "channel": "info",
+   "colour": "chartreuse",
+   "post": true,
+   "ping": "",
+   "remove_after_minutes": 30
+  },
+  "notify-told": {
+   "channel": "info",
+   "colour": "lime",
+   "post": true,
+   "ping": "",
+   "remove_after_minutes": 60
+  },
+  "servers-restart-planned": {
+   "channel": "info",
+   "colour": "gold",
+   "post": true,
+   "ping": "",
+   "remove_after_minutes": 120
+  },
+  "servers-program-updated": {
+   "channel": "info",
+   "colour": "blue",
+   "post": true,
+   "ping": ""
+  },
+  "servers-countdown": {
+   "channel": "info",
+   "colour": "amber",
+   "post": false,
+   "ping": "",
+   "remove_after_minutes": 15
+  },
+  "games-ended": {
+   "channel": "games",
+   "colour": "steel",
+   "post": true,
+   "ping": ""
+  },
+  "games-started": {
+   "channel": "games",
+   "colour": "green",
+   "post": false,
+   "ping": "",
+   "remove_after_minutes": 30
+  },
+  "games-playlist": {
+   "channel": "games",
+   "colour": "teal",
+   "post": true,
+   "ping": ""
+  },
+  "games-report": {
+   "channel": "games",
+   "colour": "blurple",
+   "post": true,
+   "ping": ""
+  },
+  "games-season": {
+   "channel": "games",
+   "colour": "purple",
+   "post": true,
+   "ping": ""
+  }
+ }
+}

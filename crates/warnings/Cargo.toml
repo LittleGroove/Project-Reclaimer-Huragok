@@ -1,0 +1,23 @@
+[package]
+name = "warnings"
+description = "Huragok's warnings: the catalogue of what can be wrong with a server's own setup and state (its words as data), the checkers' decisions, and the book that raises each once, keeps it through a restart, clears it when it goes and holds a dismissal until what it's about changes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+db = { path = "../db" }
+# A game the server couldn't play, as its console and server.log say it.
+serverlog = { path = "../serverlog" }
+# The surface guards (D31): a reader behind the server's version, or one that met something it doesn't know.
+surfaces = { path = "../surfaces" }
+# A playlist file, read (D30, P29).
+serde_json = "1.0.154"
+# A dedicated.toml read for its fingerprint, without what Huragok writes into it (the voice keys, its role blocks).
+toml_edit = "0.25.20"
+# A warning's words as they're kept and sent: never naming this computer or its account (`process::private`).
+process = { path = "../process" }
+
+[lints]
+workspace = true

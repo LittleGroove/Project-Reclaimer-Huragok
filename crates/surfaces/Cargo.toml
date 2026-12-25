@@ -1,0 +1,10 @@
+[package]
+name = "surfaces"
+description = "What Huragok reads of Project Reclaimer and how sure it is (D31): each reader's verified versions, and the guard that marks a reader unverified on a newer version or a shape it doesn't know"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

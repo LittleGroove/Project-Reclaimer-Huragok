@@ -1,0 +1,172 @@
+name: Release
+
+# A `rust-v*` tag's release (docs/releasing.md): the tag checked against the program's version, CI's whole run (tests
+# and clippy on the three systems, their three release files, nothing private in the tree or the files, NOTICE as
+# Cargo.lock says, every crate's licence one deny.toml allows), then one GitHub release holding the three files and
+# SHA256SUMS.txt, its notes docs/changelog.md's section for the version. The files are scanned once more as they're
+# downloaded, before anything is attached.
+#
+# **Two release lines share this repository and never update each other** (decided 24 December 2026): the Python
+# Huragok's, tagged v0.7.x, which stays GitHub's "Latest", and this one's, tagged rust-v<version>, 0.8.0 and up, which
+# never is. Every Python Huragok with `beta` off asks GitHub for /releases/latest, and those before 0.7.2 take a v0.8.x
+# release as their own update (a beta with `beta` on; a full release that's "Latest" with it off). So:
+# - only a rust-v tag starts this, and tools/release-version.sh refuses any other tag and a version below 0.8.0;
+# - every release made here, a full release as much as a beta, is published with --latest=false;
+# - the last check fails the run if any Rust release is GitHub's latest, naming the Python release to make the latest
+#   again by hand.
+# This Huragok's own updater reads the list of releases and takes only rust-v tags (updates::github::own); "Latest"
+# means nothing to it.
+#
+# The rule kept from before: **every beta is a GitHub pre-release**. The release is made as a draft, its files checked,
+# and only then published, so nobody is offered a release whose file for their system isn't there yet.
+
+on:
+  push:
+    # A tag's push runs the workflows of the commit it tags: a Python tag (v*) the Python source's own, never these
+    tags: ["rust-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RUST_TOOLCHAIN: "1.100.0" # as ci.yml's
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: the tag is rust-v and the program's version, with notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      prerelease: ${{ steps.read.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - id: read
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          bash tools/release-version.sh "$TAG" | tee -a "$GITHUB_OUTPUT"
+      - name: The notes (docs/changelog.md's section)
+        env:
+          VERSION: ${{ steps.read.outputs.version }}
+        run: |
+          bash tools/release-notes.sh "$VERSION" > notes.md
+          cat notes.md
+
+  ci:
+    name: CI
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: the release on GitHub
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # to make the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: huragok-*
+          path: dist
+          merge-multiple: true
+      - name: The three files, nothing else, and their sums
+        run: |
+          cd dist
+          expected=$(printf '%s\n' "huragok-$VERSION-linux-x64.tar.gz" "huragok-$VERSION-macos-arm64.zip" "huragok-$VERSION-windows-x64.exe")
+          found=$(ls -1 | LC_ALL=C sort)
+          if [ "$found" != "$expected" ]; then
+            echo "::error::CI made $(tr '\n' ' ' <<< "$found"), not the three files of $VERSION"
+            exit 1
+          fi
+          sha256sum huragok-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}, for the scan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev libx11-dev libdbus-1-dev
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: private
+      - name: Nothing private in the files about to be attached (inside the .zip and the .tar.gz too)
+        env:
+          HURAGOK_SCAN_PRIVATE: ${{ secrets.HURAGOK_SCAN_PRIVATE }}
+        run: cargo xtask scan dist
+      - name: The notes
+        run: bash tools/release-notes.sh "$VERSION" > notes.md
+      - name: A draft, its files checked, then published (a beta as a pre-release), never GitHub's latest
+        run: |
+          # A draft is never the latest. Publishing one makes it the latest unless told otherwise (GitHub's make_latest
+          # defaults to true), so --latest=false is said as it's published, for a full release as much as a beta:
+          # "Latest" stays the Python version's
+          if [ "$PRERELEASE" = true ]; then
+            draft=(--prerelease)
+            published=(--prerelease --latest=false)
+          else
+            draft=()
+            published=(--prerelease=false --latest=false)
+          fi
+          # A draft left by a run that failed half way is made again; a published release is never touched
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft > "$RUNNER_TEMP/draft" 2>/dev/null; then
+            if [ "$(cat "$RUNNER_TEMP/draft")" != true ]; then
+              echo "::error::$TAG is already published: a release is never made twice (tag a new version)"
+              exit 1
+            fi
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Huragok $VERSION (Rust)" --notes-file notes.md "${draft[@]}"
+          listed=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort)
+          if [ "$listed" != "$(ls -1 dist | LC_ALL=C sort)" ]; then
+            echo "::error::the draft holds $(tr '\n' ' ' <<< "$listed"), not every file made: left as a draft"
+            exit 1
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false "${published[@]}"
+      - name: As published, the way the updaters see it (never GitHub's latest)
+        run: |
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          if [ "$(jq -r .prerelease <<< "$published")" != "$PRERELEASE" ]; then
+            echo "::error::$TAG's pre-release mark isn't $PRERELEASE: fix it on its page now (a beta must be a pre-release)"
+            exit 1
+          fi
+          # GitHub's SHA-256 of each file is the one the updater checks
+          while read -r sum name; do
+            digest=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .digest // ""' <<< "$published")
+            if [ -z "$digest" ]; then
+              echo "::warning::GitHub lists no SHA-256 for $name: the updater checks its size alone"
+            elif [ "$digest" != "sha256:$sum" ]; then
+              echo "::error::GitHub's SHA-256 of $name ($digest) isn't the one made ($sum)"
+              exit 1
+            fi
+          done < dist/SHA256SUMS.txt
+          # "Latest" is the Python version's: every Python Huragok with beta off asks for it, and those before 0.7.2
+          # refuse a Rust release found there with an error every hour. Not moved back from here: which Python release
+          # is the latest is the Python line's to say, so the run fails and names the command
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || echo none)
+          if [[ "$latest" == rust-v* ]]; then
+            python=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select((.draft or .prerelease) | not) | select(.tag_name | test("^v0\\.7\\.[0-9]+$"))] | sort_by(.tag_name | ltrimstr("v0.7.") | tonumber) | last | .tag_name // "v0.7.x"')
+            echo "::error::$latest, a Rust release, is GitHub's latest release: it must stay the Python version's. Make the newest Python release the latest again: gh release edit $python --repo $GITHUB_REPOSITORY --latest"
+            exit 1
+          fi
+          echo "$TAG is published: pre-release $PRERELEASE; GitHub's latest is still $latest."

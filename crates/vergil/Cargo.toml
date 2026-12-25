@@ -1,0 +1,27 @@
+[package]
+name = "vergil"
+description = "Vergil, Huragok's moderator: the word matcher, word rules as data, the strike ladder, and acting on them on every server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+db = { path = "../db" }
+lore = { path = "../lore" }
+# `!stats`, `!season`, `!newseason` and `!endseason`: the stats' own queries.
+stats = { path = "../stats" }
+# The console's events and replies, and the tickets' cards.
+serde_json = "1.0.154"
+# Event rules' blocks kept as JSON (E9).
+serde = { version = "1.0.229", features = ["derive"] }
+# Event rules' time zones (P22): a rule's own, else this machine's.
+jiff = { version = "1.0.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+# Each listed word's body is matched by `regex` (no lookaround: the edges are checked by hand, see matcher.rs).
+regex = "1.13.1"
+# What text looks like: NFKD, and the categories taken out (format characters, marks, unassigned).
+unicode-normalization = "0.1.24"
+unicode-general-category = "1.1.0"
+
+[lints]
+workspace = true

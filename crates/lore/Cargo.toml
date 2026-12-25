@@ -1,0 +1,15 @@
+[package]
+name = "lore"
+description = "Who's who in Huragok: the three parts, the Superintendent's words and faces, the colours, the credits, and the licence texts of the crates it's built from"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The licence texts of the crates by other people the program carries (src/licences.rs), kept compressed as
+# `cargo xtask notice` writes them; the same zstd the console's chunks and the exports use.
+zstd = "0.13.3"
+
+[lints]
+workspace = true

@@ -1,0 +1,56 @@
+[package]
+name = "process"
+description = "The Superintendent's process backend: starts, stops and picks back up Project Reclaimer's dedicated servers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+superintendent = { path = "../superintendent" }
+# The process table: numbers, parents, start times, zombies. Only its process part.
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+# Only the stand-in server (src/stand_in.rs) catches Ctrl+Break and SIGINT, writes status.json and answers RCON.
+ctrlc = { version = "3.5.3", optional = true }
+serde_json = { version = "1.0.154", optional = true }
+tungstenite = { version = "0.30.0", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# Windows' own socket tables (GetExtendedTcpTable, GetExtendedUdpTable). Not elsewhere: on Linux and macOS it needs
+# bindgen and libclang to build, and Linux's tables are plain files.
+netstat2 = "0.11.2"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    # The volume a folder is on: whether its file system keeps access lists (a data folder made private)
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+# Signals, nice values, the effective user, macOS's quarantine attribute and a port tried without listening on it, all
+# without unsafe code.
+rustix = { version = "1.1.6", features = ["process", "fs", "net"] }
+
+[features]
+# Builds the stand-in server for the tests. Never shipped: only tests turn it on (this crate's, and the crates that run
+# servers in theirs, each with a two-line program of its own calling `stand_in::main`).
+stand-in = ["dep:ctrlc", "dep:serde_json", "dep:tungstenite"]
+
+[dev-dependencies]
+# The tests run the stand-in, so they turn its feature on.
+process = { path = ".", features = ["stand-in"] }
+
+[[bin]]
+name = "fake-dedicated"
+path = "src/bin/fake_dedicated.rs"
+required-features = ["stand-in"]
+test = false
+doc = false
+
+[lints.rust]
+# The workspace forbids unsafe code. Here it's denied instead, so that one module, src/windows.rs, can allow it: no
+# crate wraps attaching to another process's console for Ctrl+Break, or Windows' priority classes. See that module.
+unsafe_code = "deny"

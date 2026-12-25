@@ -1,0 +1,35 @@
+[host] Project Reclaimer 0.10.10 (rcl-engine)
+[host] build: features translated (x86_64-pc-windows-msvc)
+[host] headless: no window shown, no GPU or sound device
+Skipped content file C:/Steam/steamapps/workshop/content/976730/1212121212/halo3/maps/fonts/font_package_icon.bin: Expected an MCC BLF variant file
+[server] VPN block: 44987 ranges from C:/SERVERS/Alpha/data/vpn/ranges.txt (633 KiB)
+[server] RCON on TCP 127.0.0.1:50208
+[stats] reporting to http://127.0.0.1:45736 as c3RhdHMta2V5LW1hZGUtdXAtZm9yLXRoZS10ZXN0cw==
+[achievements] players' achievements go to http://127.0.0.1:45736 as c3RhdHMta2V5LW1hZGUtdXAtZm9yLXRoZS10ZXN0cw==
+[server] "Alpha": 11 game(s), voted on for 25 s, starting with BR CTF on More Everything V5
+[chat] dedicated host on 0x1111111111111111; settings C:/SERVERS/Alpha/data/alpha/profile/settings.json
+[online] taking joins
+[rcon] 127.0.0.1:61823 signed in (WebSocket)
+[online] connected to 0x00000000000000a1 at 198.51.100.20:57302
+[server] a visit (mods or a bot) from 198.51.100.20:57302: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+[online] 0x00000000000000a1 disconnected: closed by the peer (0)
+[online] connected to 0x00000000000000a2 at 198.51.100.21:44330
+[server] player #1 joined: 0a1b2c3d00000000000000000000000000000000000000000000000000009e8f from 198.51.100.21:44330
+[map change] 0x00000000000000a2's game reports while it makes a map
+[server] playlist lobby voting opened: HugeGrass BR Rotation (BR Fiesta CTF on More Vehicles, Ace Combat on Majestic Alps, BR Fiesta Conquest on Cliffside GroundWar), 25 s
+[looks] 0x00000000000000a2's player Bravo proved their identity
+[looks] 0x00000000000000a2 player 0: proven, helmet fire none
+[chat] {"available":false,"lines":0,"members":1,"pending":0,"proximity":false,"team":false}
+[server] None of the above won: another ballot
+[server] playlist selected: BR Fiesta CTF on More Vehicles
+[server] 1 player(s) in the lobby: BR Fiesta CTF on More Vehicles starts in 3 s
+[server] game 1 begun: BR Fiesta CTF on More Vehicles with 1 player(s)
+[rcon] 127.0.0.1:61823: say "Join us on Discord!"
+[cmd] Bravo (0a1b2c3d00000000000000000000000000000000000000000000000000009e8f): /vote endgame
+[chat] line Bravo: Host roster lost 99 of 99 players in one update (0 now present)
+[server] Network upload over the last 5 minutes: 0.0 MB/s to 1 players (4 KB/s each): the game 0.0 MB/s, messages 0.0 MB/s; 0.0 MB/s on the wire
+[engine] HUD notice: Bravo left the server
+[server] player #1 (Bravo) left: closed by the peer (0)
+[server] every player left: ending the game
+[stats] game 93b47c07-9cdb-47a7-9667-05c140faa9c8 stored; it counts once the stats service whitelists this server
+[stats] left out (no identity): Bravo has no verified identity

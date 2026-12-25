@@ -1,0 +1,19 @@
+[package]
+name = "watchdog"
+description = "The Superintendent's watchdog, keepalive and status.json reader: notices a server that is dead, stuck, slow or hung, and asks for its restart"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lore = { path = "../lore" }
+serverlog = { path = "../serverlog" }
+superintendent = { path = "../superintendent" }
+# status.json's reader is guarded (D31): what it doesn't know, and the versions it was verified against.
+surfaces = { path = "../surfaces" }
+# status.json is JSON, and a console's join and leave events come as JSON maps.
+serde_json = "1.0.154"
+
+[lints]
+workspace = true

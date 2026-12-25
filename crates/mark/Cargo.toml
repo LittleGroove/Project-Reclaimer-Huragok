@@ -1,0 +1,10 @@
+[package]
+name = "mark"
+description = "Huragok's mark, the program's icon: the files `cargo xtask icon` draws (the Mac's .icns, Linux's PNGs, the window's), as the bytes the programs carry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,41 @@
+[package]
+name = "xtask"
+description = "Huragok's release files (D25), made and checked: `cargo xtask package` makes this system's (the bare .exe, the Mac's app in a .zip, Linux's .tar.gz) and SHA256SUMS.txt, each read back by the updater's own code first; `cargo xtask icon` draws the mark; `cargo xtask notice` writes NOTICE's list of crates and the licence texts the program carries. Never shipped"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The Mac's app's Info.plist, exactly as installing writes it, and where its program goes.
+install = { path = "../install" }
+# The updater's own choice of a release's file and its reading of it: every file made is read back by them first.
+updates = { path = "../updates" }
+# SHA256SUMS.txt.
+sha2 = "0.10.9"
+# Linux's .tar.gz (plain ustar, its run bit in the header) and the Mac's .zip (Unix modes, so the app's program stays
+# runnable; deflated, never zip64, as the updater reads).
+flate2 = "1.1.9"
+tar = { version = "0.4.46", default-features = false }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
+# The archives' times from one stamp (SOURCE_DATE_EPOCH), in a zip's MS-DOS form.
+jiff = { version = "1.0.1", default-features = false, features = ["std"] }
+# `cargo xtask icon` (src/icon.rs): the mark drawn as SVG and rasterised by resvg (pure Rust, no fonts or system
+# libraries: it draws the same everywhere), each size written as a PNG, into Windows' .ico and the Mac's .icns. Here
+# only: xtask never ships, and the files it draws are committed.
+resvg = { version = "0.50.0", default-features = false }
+png = "0.18.1"
+ico = "0.6.0"
+icns = { version = "0.5.0", default-features = false, features = ["pngio"] }
+# The icons the programs carry, as committed (the Mac's app gets its .icns from here).
+mark = { path = "../mark" }
+# `cargo xtask notice` (src/licences.rs): the licence texts the program carries, in lore's form (lore::licences),
+# compressed with the zstd the program reads them with; `cargo metadata`'s answer, read to find each crate's source.
+lore = { path = "../lore" }
+zstd = "0.13.3"
+serde_json = "1.0.154"
+# `cargo xtask scan` (src/scan.rs): its rules and the private list's patterns.
+regex = "1.13.1"
+
+[lints]
+workspace = true

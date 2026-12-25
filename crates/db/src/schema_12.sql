@@ -1,0 +1,13 @@
+-- Huragok's database, version 12: Rust's own, on top of schema 11 (design/05-database.md, `server_process`).
+--
+-- A server's process is known by its birth (`process::same_process`): what its system recorded as it made the
+-- process, which no correction of the clock moves, compared exactly. As text: `linux:<boot id>:<clock ticks from
+-- boot to its start>`, `windows:<its creation time, a FILETIME>`, `macos:<the start the kernel recorded, seconds>`.
+-- Linux's start time on the wall clock is worked out from the boot time, which clock corrections move (2 s in half a
+-- minute on WSL): a second Huragok, after an update or a restart, worked out another and took its own server for one
+-- started some other way.
+--
+-- `create_time` stays: the start on the wall clock, for people, and for the Python version (the takeover's undo hands
+-- it its servers by it). A row from before, or one the Python exporter wrote, has no birth: it's picked up by
+-- `create_time` within 3 s once, and its birth is written in then.
+ALTER TABLE server_process ADD COLUMN birth TEXT;

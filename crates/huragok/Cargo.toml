@@ -1,0 +1,72 @@
+[package]
+name = "huragok"
+description = "Huragok: keeps Project Reclaimer servers up and watches over their players"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# `huragok console`: Huragok in a terminal (D39, L3).
+console = { path = "../console" }
+# `huragok report`: the database read as it is, read only (it works when Huragok won't start).
+db = { path = "../db" }
+gui = { path = "../gui" }
+install = { path = "../install" }
+lore = { path = "../lore" }
+# `huragok setting`: a setting's value is JSON.
+serde_json = "1.0.154"
+# `huragok selftest`: the report's times, the service process's owner.
+jiff = { version = "1.0.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "user"] }
+process = { path = "../process" }
+service = { path = "../service" }
+# `huragok takeover`: the switch from the Python version (D25).
+takeover = { path = "../takeover" }
+# Times as Vergil says them (`every 2 hours`), for the editing commands' lists.
+vergil = { path = "../vergil" }
+# The warnings' kinds, as `check` marks them.
+warnings = { path = "../warnings" }
+
+[target.'cfg(unix)'.dependencies]
+# `huragok selftest`: never as root.
+rustix = { version = "1.1.6", features = ["process"] }
+
+[features]
+# Builds the stand-in server (src/bin/stand_in.rs) for the tests. Never shipped.
+stand-in = ["process/stand-in", "install/test-seams"]
+
+[dev-dependencies]
+huragok = { path = ".", features = ["stand-in"] }
+# The takeover's harness: the Python folder's files compared by their digest.
+sha2 = "0.10.9"
+# A fake GitHub for the updates' tests (never the real one).
+updates = { path = "../updates", features = ["fake"] }
+db = { path = "../db" }
+serde_json = "1.0.154"
+# A kept kill feed read back (its medals, decided 4 December 2026).
+stats = { path = "../stats" }
+# The Python Huragok's settings.toml written and read back (tests/from_python.rs).
+toml = "1.2.2"
+# `huragok console` driven end to end, drawn into ratatui's TestBackend (tests/console.rs).
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+
+[build-dependencies]
+# huragok.exe's version resource (build.rs): Explorer's details say Huragok and its version. Used only when building
+# for Windows, through the Windows SDK's rc.exe.
+winresource = { version = "0.1.34", default-features = false }
+
+[[bin]]
+name = "huragok"
+path = "src/main.rs"
+
+# Named apart from `process`'s own `fake-dedicated`: the workspace's programs share one target folder.
+[[bin]]
+name = "huragok-stand-in"
+path = "src/bin/stand_in.rs"
+required-features = ["stand-in"]
+test = false
+doc = false
+
+[lints]
+workspace = true

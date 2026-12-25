@@ -1,0 +1,44 @@
+[package]
+name = "gui"
+description = "Huragok's window (D10): five pages, each one scrollable list with the log panel at the bottom, onto the running service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lore = { path = "../lore" }
+service = { path = "../service" }
+# A word rule's steps read as the service reads them, so the editor shows what they'd do as they're typed.
+vergil = { path = "../vergil" }
+# egui through eframe (Q11): wgpu draws it (DX12 on Windows, which works over Remote Desktop and on a machine without
+# an OpenGL driver; Metal on macOS; Vulkan or GL on Linux), winit opens the window on X11 or Wayland, AccessKit lets
+# a screen reader (and the tests) read it, and the system's fonts stand in for what egui's own lack (players' names
+# in CJK, Arabic, Devanagari).
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "system_fonts", "wayland", "wgpu", "x11"] }
+# Times on log lines in this computer's zone, as the service reads it.
+jiff = { version = "1.0.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# The host's own pictures in place of Huragok's art (D40, P43): PNG and JPEG read into textures, the bytes coming from the
+# service in base64. Pure Rust, no system libraries.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+mark = { path = "../mark" }
+base64 = "0.22.1"
+
+[target.'cfg(windows)'.dependencies]
+# Windows' own PlaySound (winmm) for the alert sound (picked 2026-12-03, B: the system's own player, no new crate; the
+# workspace already builds windows-sys). Elsewhere the system's player programs: afplay, pw-play, paplay, aplay.
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Media_Audio"] }
+
+[dev-dependencies]
+# wgpu and snapshot: the editors' screenshots (an ignored test, run by hand with HURAGOK_SHOTS set).
+egui_kittest = { version = "0.38.0", features = ["snapshot", "wgpu"] }
+# A stand-in service answering on the local connection, for the connection's own tests (src/link.rs).
+tokio = { version = "1.54.1", features = ["rt", "time", "macros"] }
+interprocess = { version = "2.4.11", features = ["tokio"] }
+
+[lints.rust]
+# The workspace forbids unsafe code. Here it's denied instead, so that one module, src/sound/windows.rs, can allow it:
+# Windows' PlaySound, which no crate already here wraps. See that module.
+unsafe_code = "deny"

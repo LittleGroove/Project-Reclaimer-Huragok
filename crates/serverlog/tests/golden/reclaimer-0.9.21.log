@@ -1,0 +1,24 @@
+23:00:41 Cluster references: the loaded state holds no array at 0x7ff3fcbe03f8
+23:00:46 Community roster: Delta left the server
+23:00:46 Delta left the server.
+23:00:50 Network upload over the last 5 minutes: 1.3 MB/s to 26 players (50 KB/s each): the game 1.0 MB/s, scoreboard 93 KB/s, voice 63 KB/s, votes, modes and Forge 86 KB/s, appearances 14 KB/s, other messages 16 KB/s; 1.3 MB/s on the wire.
+23:00:53 Public admission rejected: aborted by peer: the application or application protocol caused the connection to be closed during the handshake
+23:01:00 Bravo Two connected from 203.0.113.40 (player ID 111111111111111111111111111111111111111111111111111111111111aaaa, ping 40 ms).
+23:01:01 Community roster: Bravo Two joined the server
+23:01:01 A guest's new look applies from their next spawn (1111111111111111).
+23:01:06 Public admission rejected: timed out
+23:01:23 Skipped map package C:/SERVERS/Alpha/content/Mods/HugeGrass/old.map: Map needs matching .mapinfo metadata
+23:01:55 (6 more refused connections in the last minute)
+23:02:15 RCON 127.0.0.1:58770: tell 222222222222222222222222222222222222222222222222222222222222bbbb "Warning from Alice: spawncamping"
+23:02:48 Charlie called a vote to kick Delta.
+23:02:59 RCON 127.0.0.1:58770 as Alice: passvote
+23:03:14 Refused Delta from 203.0.113.41 (player ID 222222222222222222222222222222222222222222222222222222222222bbbb): You were kicked from this server. You can rejoin in 10 minutes.
+23:04:01 Public admission rejected: Preflight: You are banned from this server.
+23:10:51 Server falling behind: under 54 frames a second for 40 of the last 59 seconds (48 on average, longest frame 79 ms) with 108 players. Each player gets one update a frame, so they see lag: give this server more processor time or fewer players.
+23:13:29 Team change made: You'll join Blue team when you next respawn.
+23:13:35 Team change made: Echo joined Blue team.
+23:29:39 Host shell received a native match report; player data discarded.
+23:29:39 Stats reporting skipped: Map stem must be lowercase letters, digits, _ or -
+23:30:21 Skipped content file C:/Users/host/AppData/LocalLow/MCC/LocalFiles/0009/Halo3/GameType/11111111-2222-4333-8444-555555555555.bin: Expected an MCC BLF variant file
+23:31:00 Native channel to Bravo Two closed: the observer timed out (5).
+23:31:02 Error: Engine probe worker failed: exit code: 1

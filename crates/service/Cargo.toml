@@ -1,0 +1,64 @@
+[package]
+name = "service"
+description = "Huragok's service: finds the servers, runs one Superintendent per server, and answers the commands over the local connection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+db = { path = "../db" }
+discord = { path = "../discord" }
+lore = { path = "../lore" }
+process = { path = "../process" }
+rcon = { path = "../rcon" }
+serverlog = { path = "../serverlog" }
+stats = { path = "../stats" }
+superintendent = { path = "../superintendent" }
+# The surface guards (D31): each reader of Project Reclaimer, the versions it was verified against, what it met.
+surfaces = { path = "../surfaces" }
+vergil = { path = "../vergil" }
+# Huragok's updates (D25): its own new versions, Project Reclaimer's releases and held mod updates.
+updates = { path = "../updates" }
+# The warnings catalogue, its checkers' decisions and the book (raised once, kept, dismissed).
+warnings = { path = "../warnings" }
+watchdog = { path = "../watchdog" }
+# The local connection: a named pipe on Windows, a Unix socket elsewhere (04).
+interprocess = { version = "2.4.11", features = ["tokio"] }
+# The host's time zone, for the daily restart (the superintendent crate leaves the system's zone to the service): its
+# name from the system, and the zone database to read it with (Windows has none of its own, so it's bundled there;
+# Linux and macOS have theirs in /usr/share/zoneinfo).
+jiff = { version = "1.0.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# A slug for a name with no Latin letters or digits ("server-" and a short hash of the name), as the Python version.
+sha1_smol = "1.0.1"
+# The window's art and sounds (D40, P43): each file's SHA-256 as it's kept, its bytes to the window in base64.
+sha2 = "0.10.9"
+base64 = "0.22.1"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "signal"] }
+# When the computer started: a stop the host asked for holds until then for a start by the system (run.rs).
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+# Each server folder's dedicated.toml.
+toml = "1.2.2"
+# The voice toggles' keys in a server's own block, the rest of its dedicated.toml as the host wrote it (B2).
+toml_edit = "0.25.20"
+# Each server's console output, kept in the database in compressed chunks (05); an export's file (E8).
+zstd = "0.13.3"
+
+[dev-dependencies]
+# The fake Discord, for the bot as the fleet runs it.
+discord = { path = "../discord", features = ["fake"] }
+# The fake GitHub, for the updates as the fleet runs them.
+updates = { path = "../updates", features = ["fake"] }
+
+[target.'cfg(unix)'.dependencies]
+# The user's number, for the folder the local connection's socket goes in when there's no XDG_RUNTIME_DIR.
+rustix = { version = "1.1.6", features = ["process", "fs"] }
+
+[target.'cfg(windows)'.dependencies]
+# The named pipe's permissions, as the security descriptor string `interprocess` reads (UTF-16).
+widestring = "1.2.1"
+
+[lints]
+workspace = true

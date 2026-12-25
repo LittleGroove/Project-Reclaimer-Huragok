@@ -1,0 +1,190 @@
+[host] Project Reclaimer 0.10.15 (rcl-engine)
+[host] build: features translated (x86_64-unknown-linux-gnu)
+[host] profile D:\Servers\LZ Night Test/data/lz-night-test/profile, caches D:\Servers\cache
+[online] node 0xa3b9554b68e55519 on 192.0.2.7:50000
+[mods] 0 packages, 0 multiplayer maps, 0 campaigns in D:\Servers\LZ Night Test/content
+[mods] read in 0.0 s: their folders looked at 0.0 s, their files found 0.0 s, the maps 0.0 s, other games' mods 0.0 s, the campaigns 0.0 s, the packages 0.0 s
+[mods] this PC's mods read in 4 ms, the longest of its steps 0 ms
+[runtime] guest files confined: 2 write roots, 8 read roots, 2 read-only, 2 hidden
+[engine] kept a copy in D:\Servers\LZ Night Test/data/lz-night-test/profile/Native/retail-engine/halo3.dll
+[engine] halo3.dll: D:\Servers\game/halo3/halo3.dll, the build lifted (b209d8454b12dc77)
+[host] the engine's code is 25% made
+[host] linked recompiled engine, image at 0x5ed15d9e0000
+[host] engine settings applied
+[online] hosting session 0xa630b5dd8b84acf5
+[host] 56 of Reach's variants are Firefight's or a campaign's, not game types
+[mods] sharing ready in 2.1 s
+[films] each game's film goes to D:\Servers\LZ Night Test/data/lz-night-test/films (the newest 25, 2048 MB)
+[server] RCON on TCP 192.0.2.7:50000
+[stats] reporting to http://192.0.2.7:50000 as AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+[players] no player on this PC: the session's host has none
+[server] "LZ Night Test": 1 game(s), starting with Slayer on Guardian
+[chat] dedicated host on 0xa3b9554b68e55519; settings D:\Servers\LZ Night Test/data/lz-night-test/profile/settings.json
+[online] taking joins
+[host] engine packets go through the engine's transport (N12)
+[host] engine object 0x5ed16dfbc4e0
+[host] rendering at 640 x 360
+[host] graphics initialised
+[host] MultiplayerLaunch { map: 320, kind: 2, teams: false, map_variant: None } configured
+[host] network role Host { session: 11975271372311276789 } over the game's transport
+[host] engine thread started
+[clock] 2026-12-23 12:27:30 UTC+00:00 = 2026-12-23 12:27:30 UTC; no game, frame 0, 0 players; 0 objects deleted, 0 with others attached
+[engine] Halo 3's screens: hidden (the host's frontend)
+[host] state 0 session 0x0 error None
+[online] queues: connections 0 (half-open 0) members 0 events 0 datagrams 0 messages 0 punches 0 reliable 0 B unacknowledged, 0 early
+[engine] request 1: Campaign(SkipVotePercent(33)) done (tick 0)
+[runtime] guest export DirectSoundCreate8 of 0x0, no module of the engine's, refused
+[runtime] guest export DirectSoundCreate of 0x0, no module of the engine's, refused
+[host] state 0 session 0x79e0a486f000 error None
+[online] session state 0 mode 0 peers 0 players 0
+[server] the main loop turns again, after 77 s
+[session] mode 0 -> 1 (no cause noted here: the engine's own step; a look before: machines 0, players 0)
+[chat] {"available":false,"lines":0,"members":0,"pending":0,"proximity":false,"team":false}
+[rcon] 192.0.2.7:50000 signed in (WebSocket)
+[rcon] 192.0.2.7:50000 as Probe: immune list
+[rcon] 192.0.2.7:50000 as Probe: role list
+[rcon] 192.0.2.7:50000 as Probe: state
+[rcon] 192.0.2.7:50000 as Probe: vpn
+[rcon] 192.0.2.7:50000 as Probe: bots
+[rcon] 192.0.2.7:50000 as Probe: commands
+[online] connected to 0xbd1f3276db3c44c3 at 192.0.2.7:50000
+[server] player #1 joined: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef from 192.0.2.7:50000
+[online] peer 0xbd1f3276db3c44c3: rtt 0.2 ms (min 0.2, 0.2 to 0.2 in the window) loss in 0.0% out 0.0% sent 10 pkt 0.6 KiB (engine 0.0) received 10 pkt 0.5 KiB (engine 0.0) resent 0 (0 overtaken) out of order 0 window 12.0 queued 0.0 KiB
+[server] 1 player(s) in the lobby: Slayer on Guardian starts in 3 s
+[server] starting Slayer on Guardian
+[session] mode 1 -> 2 (last noted cause: host command commands, 26 s ago; a look before: machines 2, players 1)
+[server] game 1 begun: Slayer on Guardian with 1 player(s)
+[engine] Halo 3's screens: shown (in a game)
+[maps] map 320's cache file loaded in 1621 ms (10403 tags)
+[engine] helmet fire colors ready: 10 of 10 for 3 biped(s) (2 of them given the flames), 36264 bytes
+[host] this game plays at 60 ticks a second (the game's own)
+[server] game 1 is game c9c75749
+[server] game c9c75749's players by slot: player #1 is slot 0
+[engine] the game runs after 1799 ms of joining, 0 machine(s) still loading
+[host] notification: {"campaign_objectives":[]}
+[clock] 2026-12-23 12:29:41 UTC+00:00 = 2026-12-23 12:29:41 UTC; game c9c75749, tick 2659, frame 4167, 1 players; 0 objects deleted, 0 with others attached
+[rcon] 192.0.2.7:50000 as Probe: mute #1 voice 2m "test reason"
+[rcon] 192.0.2.7:50000 as Probe: unmute #1
+[rcon] 192.0.2.7:50000 as Probe: mute #1 all 2m test shadow
+[rcon] 192.0.2.7:50000 as Probe: say hello from the probe
+[rcon] 192.0.2.7:50000 as Probe: tell #1 "hi there"
+[rcon] 192.0.2.7:50000 as Probe: admin add #1
+[rcon] 192.0.2.7:50000 as Probe: admin remove 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[rcon] 192.0.2.7:50000 as Probe: role add #1 vip
+[rcon] 192.0.2.7:50000 as Probe: role remove #1
+[rcon] 192.0.2.7:50000 as Probe: immune add #1
+[rcon] 192.0.2.7:50000 as Probe: immune remove #1
+[rcon] 192.0.2.7:50000 as Probe: startvote endround
+[rcon] 192.0.2.7:50000 as Probe: cancelvote
+[rcon] 192.0.2.7:50000 as Probe: commands add word1 "/word1 <player>"
+[rcon] 192.0.2.7:50000 as Probe: commands clear
+[rcon] 192.0.2.7:50000 as Probe: state save
+[rcon] 192.0.2.7:50000 as Probe: queue add Valhalla Slayer
+[rcon] 192.0.2.7:50000 as Probe: queue clear
+[rcon] 192.0.2.7:50000 as Probe: reload
+[reload] Nothing changed.
+[rcon] 192.0.2.7:50000 as Probe: kick #1 1m "night kick"
+[online] 0xbd1f3276db3c44c3 disconnected: kicked: night kick
+[server] player #1 (Nate Hill) left: kicked: night kick; was on foot
+[rcon] 192.0.2.7:50000 as Probe: pardon 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[server] every player left: ending the game
+[engine] request 294: Gameplay(EndGame) done (tick 10150)
+[server] game 1: round 1 of 1 ended
+[session] mode 3 -> 5 (last noted cause: the server's game 1 is over (its own end), 7 s ago; a look before: machines 2, players 1)
+[engine] theater: the film closed in 1 ms (no write failed, 973479 bytes with the header, 10574 updates, largest update 90 of 65536 bytes; no update refused)
+[engine] theater: film finished: D:\Servers\LZ Night Test/data/lz-night-test/profile/Native/native-data/autosave/asq_guardia_79F53D63_6B2BBF44.film
+[host] notification: {"film_finished":{"endings":[[10153,1]],"forge":false,"grown":true,"looks":[{"at":0,"player":13627666483512100035}],"mode":"multiplayer","path":"D:\Servers\LZ Night Test/data/lz-night-test/profile/Native/native-data/autosave/asq_guardia_79F53D63_6B2BBF44.film","players":["Nate Hill"],"seconds":176.23333740234375,"server_film":{"body_bytes":908435,"body_offset":65044,"body_sha256":"c9a7d74509e8d988bce1704db68e0c
+[films] D:\Servers\LZ Night Test/data/lz-night-test/films/Slayer on Guardian.film needs 0 mod(s)
+[films] kept D:\Servers\LZ Night Test/data/lz-night-test/films/Slayer on Guardian.film
+[films] D:\Servers\LZ Night Test/data/lz-night-test/films/Slayer on Guardian.film: 1895155 bytes, sha256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[server] back in the lobby: memory 2,017 MiB (+972 this game, +972 since start; the engine's heap 1,295 MiB)
+[server] next game: Slayer on Guardian
+[server] Network upload over the last 5 minutes: 0.0 MB/s to 1 players (1 KB/s each): the game 0.0 MB/s, messages 0.0 MB/s; 0.0 MB/s on the wire
+[server] Messages over the last 5 minutes by kind: scores 0.2 KB/s, playlist and votes 0.1 KB/s, text chat 0.1 KB/s, camera choices 0.1 KB/s, the rest 0.2 KB/s
+[reload] Restarts once it has no players, for: combat_bots.
+[server] restarting for the reloaded configuration (combat_bots) (no players on)
+[host] linked recompiled engine, image at 0x5f4c31370000
+[online] hosting session 0xbddd347cd8b16e19
+[host] engine object 0x5f4c7175abc0
+[server] 4 combat bots, including 0 vehicle pilots
+[engine] request 2: Capacity(DummyPeers(DummyPeers { peers: 1, players_each: 4, swap_seconds: 0, scatter_metres: 3.0 })) done (tick 0)
+[bots] on: dummies true, local false, pilots 0 and 0 remote (Any), spawn None
+[engine] request 3: Networking(Bots(BotsRequest { dummies: true, local: false, pilots: 0, remote_pilots: 0, vehicles: Any, only: None, spawn: None, fleet: Some(FleetRequest { count: 0, flying: 0, driving: 0, tags: [] }), radius: None, crossing: false, spin: No... (rest not shown) done (tick 0)
+[host] state 11 session 0x7ce76086f000 error None
+[server] game 2 is game 69f83e24
+[bots] tick 0: 4 action fetches, 4 dummy actions, 0 local actions; 0 pilots, 0 bodies, 0 vehicles
+[clock] 2026-12-23 12:35:35 UTC+00:00 = 2026-12-23 12:35:35 UTC; game 69f83e24, tick 2976, frame 3175, 4 players; 472 objects deleted, 4 with others attached
+[host] linked recompiled engine, image at 0x5aaa34280000
+[online] hosting session 0x8713d33e456cdbf1
+[host] engine object 0x5aaa52c604a0
+[host] state 11 session 0x76ba3886f000 error None
+[engine] theater: D:\Servers\LZ Night Test/data/lz-night-test/profile/Native/native-data/autosave/asq_guardia_9882463E.temp goes: a film cut short
+[server] game 3 is game 0f0541a3
+[engine] theater: the server's film stops: the disk held the game; the game goes on
+[engine] theater: the film refused update 1568 (tick 1568): its bytes were not written (largest update so far 330 bytes); the film won't finish
+[engine] theater: the film closed in 0 ms (a write failed, 524433 bytes with the header, 1568 updates, largest update 330 of 65536 bytes; update 1568 (tick 1568) refused: its bytes were not written)
+[engine] theater: the film did not finish (Some("D:\Servers\LZ Night Test/data/lz-night-test/profile/Native/native-data/autosave/asq_guardia_91B0124D.temp")): a write failed, 524433 bytes with the header, 1568 updates, largest update 330 of 65536 bytes; update 1568 (tick 1568) refused: its bytes were not written
+[clock] 2026-12-23 12:40:20 UTC+00:00 = 2026-12-23 12:40:20 UTC; game 0f0541a3, tick 2225, frame 2422, 12 players; 1286 objects deleted, 13 with others attached
+[rcon] 192.0.2.7:50000 as Probe: ban 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 1h "night ban"
+[server] refused 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef from 192.0.2.7:50000: You are banned from this server for another 60 minutes. Reason: night ban
+[rcon] 192.0.2.7:50000 as Probe: unban 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[server] Probe (RCON) (no player ID) lifted the ban on 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[rcon] 192.0.2.7:50000 as Probe: quit
+[host] linked recompiled engine, image at 0x5d5d37470000
+[online] hosting session 0x8fb05559663d6ea7
+[server] "LZ Night Test": 6 game(s), voted on for 20 s, starting with Slayer on Valhalla
+[host] engine object 0x5d5d7ca02a40
+[server] playlist lobby voting opened: Night ballot (Slayer on Narrows, Slayer on High Ground, Slayer on Guardian, Slayer on The Pit, Slayer on Construct), 20 s
+[host] state 11 session 0x771b0086f000 error None
+[server] playlist selected: Slayer on Narrows
+[server] getting Slayer on Narrows ready
+[mods] the game goes by this PC's mods as last read: 0 packages, 0 multiplayer maps
+[mods] the session's next game shared: the installed maps
+[server] next game: Slayer on Narrows
+[server] 0 player(s) in the lobby: Slayer on Narrows starts in 3 s
+[server] starting Slayer on Narrows
+[server] game 1 begun: Slayer on Narrows with 12 player(s)
+[server] game 1 is game 673d421c
+[clock] 2026-12-23 12:46:47 UTC+00:00 = 2026-12-23 12:46:47 UTC; game 673d421c, tick 1263, frame 2668, 12 players; 892 objects deleted, 2 with others attached
+[rcon] 192.0.2.7:50000 as Probe: endgame
+[engine] Halo 3's screens: hidden (in a game)
+[server] game over: 12 players in the results
+[stats] game not reported: fewer than two identified players
+[host] notification: {"film_finished":{"cameras":[{"at":5,"camera":2,"slot":6},{"at":5,"camera":2,"slot":8},{"at":5,"camera":2,"slot":2},{"at":5,"camera":2,"slot":11},{"at":5,"camera":2,"slot":5},{"at":5,"camera":2,"slot":9},{"at":5,"camera":2,"slot":10},{"at":5,"camera":2,"slot":0},{"at":5,"camera":2,"slot":3},{"at":5,"camera":2,"slot":4},{"at":5,"camera":2,"slot":1},{"at":5,"camera":2,"slot":7}],"endings":[[3341,1]]
+[films] D:\Servers\LZ Night Test/data/lz-night-test/films/Slayer on Narrows.film needs 0 mod(s)
+[films] kept D:\Servers\LZ Night Test/data/lz-night-test/films/Slayer on Narrows.film
+[films] D:\Servers\LZ Night Test/data/lz-night-test/films/Slayer on Narrows.film: 2097458 bytes, sha256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[server] back in the lobby: memory 2,076 MiB (+1,199 this game, +1,199 since start; the engine's heap 1,295 MiB)
+[server] playlist lobby voting opened: Night ballot (Slayer on The Pit, Slayer on Valhalla, Slayer on Construct, Slayer on High Ground, Slayer on Guardian), 20 s
+[server] playlist selected: Slayer on The Pit
+[server] getting Slayer on The Pit ready
+[server] next game: Slayer on The Pit
+[server] 0 player(s) in the lobby: Slayer on The Pit starts in 3 s
+[server] starting Slayer on The Pit
+[server] the game has not started after 20 s, waiting on no player in particular (the start goes once the session is ready): asking again
+[server] still waiting on no player in particular: load_timeout lets them load, asking once more
+[session] mode 1 -> 2 (last noted cause: host command endgame, 13 s ago; a look before: machines 4, players 12)
+[server] game 2 begun: Slayer on The Pit with 12 player(s)
+[server] game 2 is game 32efd275
+[rcon] 192.0.2.7:50000: closed before signing in
+[clock] 2026-12-23 12:50:02 UTC+00:00 = 2026-12-23 12:50:02 UTC; game 32efd275, tick 1716, frame 12361, 12 players; 928 objects deleted, 0 with others attached
+[server] back in the lobby: memory 2,403 MiB (+327 this game, +1,526 since start; the engine's heap 1,295 MiB)
+[server] game 3 is game 87d7ae44
+[clock] 2026-12-23 12:51:07 UTC+00:00 = 2026-12-23 12:51:07 UTC; game 87d7ae44, tick 24, frame 15886, 12 players; 252 objects deleted, 2 with others attached
+[rcon] 192.0.2.7:50000 as Probe: load Guardian Slayer
+[films] D:\Servers\LZ Night Test/data/lz-night-test/films/Slayer on Narrows (2).film needs 0 mod(s)
+[films] kept D:\Servers\LZ Night Test/data/lz-night-test/films/Slayer on Narrows (2).film
+[server] back in the lobby: memory 2,017 MiB (-386 this game, +1,140 since start; the engine's heap 1,295 MiB)
+[server] getting Slayer on Guardian ready
+[films] D:\Servers\LZ Night Test/data/lz-night-test/films/Slayer on Narrows (2).film: 2162447 bytes, sha256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+[server] game 4 is game 24d1c012
+[clock] 2026-12-23 12:53:13 UTC+00:00 = 2026-12-23 12:53:13 UTC; game 24d1c012, tick 2464, frame 22964, 12 players; 1456 objects deleted, 13 with others attached
+[films] D:\Servers\LZ Night Test/data/lz-night-test/films/Slayer on Guardian (2).film needs 0 mod(s)
+[films] kept D:\Servers\LZ Night Test/data/lz-night-test/films/Slayer on Guardian (2).film
+[server] game 5 is game 713fee52
+[clock] 2026-12-23 12:55:20 UTC+00:00 = 2026-12-23 12:55:20 UTC; game 713fee52, tick 2408, frame 29945, 12 players; 1075 objects deleted, 6 with others attached
+[rcon] 192.0.2.7:50000: idle
+[server] game 6 is game 223a30f1
+[clock] 2026-12-23 13:04:54 UTC+00:00 = 2026-12-23 13:04:54 UTC; game 223a30f1, tick 3003, frame 61599, 12 players; 996 objects deleted, 4 with others attached
+[engine] HUD notice: Nate Hill joined the server
+[server] game 223a30f1's players by slot: player #1 is slot 12

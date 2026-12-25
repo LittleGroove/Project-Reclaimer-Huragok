@@ -1,0 +1,54 @@
+# The licence check (E10, design/oni-rcon/10 §3): every crate Huragok is built from must be under a licence that
+# combines with AGPL-3.0-or-later, its licence since its first publication (README's D33, P44). CI runs it on
+# every push (.github/workflows/ci.yml, the `private` job; audit 2026-12-07, H9); run it before each release too
+# (docs/releasing.md), from the workspace's root:
+#
+#     cargo deny check licenses
+#
+# (cargo-deny: `cargo install --locked cargo-deny`; `cargo deny --offline check licenses` without a network.) It reads
+# Cargo.lock and each crate's own `license` field, or its licence file where it has no field. A crate under a licence
+# not listed below fails the check: look at what the licence asks before adding it here.
+
+[graph]
+# What ships: Windows x64, macOS on Apple Silicon and Linux x64 (docs/releasing.md). A crate only another system
+# builds (Android's, the web's) isn't in any Huragok.
+targets = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
+# The tests' and build scripts' crates too: they don't ship inside the program, but the check is stricter with them.
+exclude-dev = false
+
+[licenses]
+# Each combines with the AGPL 3.0: the permissive licences, and Apache-2.0 (one way: Apache code may go into a GPL or
+# AGPL program, not back). A crate offering a choice (MIT OR Apache-2.0) passes when any one of its choices is here.
+# Only what's in the tree is listed (cargo-deny warns about an allowance nothing uses). Also fine, should a crate
+# bring one: MPL-2.0 (its files stay MPL; its section 3.3 lets them go into a GNU-licensed program), LGPL-2.1-or-later,
+# GPL-3.0-or-later. Never: a licence forbidding commercial use or changes (CC BY-NC, CC BY-ND), SSPL, BUSL, the OpenSSL
+# licence, GPL-2.0-only (alone, with no other choice).
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+# A licence read from a crate's file rather than its `license` field must match a known text this closely.
+confidence-threshold = 0.93
+# One crate each, for what isn't a software licence.
+exceptions = [
+    # egui's own fonts, inside the window (eframe's `default_fonts`): Ubuntu Light under the Ubuntu Font Licence 1.0
+    # (Hack is MIT with Bitstream Vera's font licence, egui's few icons MIT). The crate's field also names the SIL Open
+    # Font License, for Noto Emoji, which only its `monochrome_emoji_fonts` feature (not Huragok's) builds in. Fonts
+    # carried by a program, as Huragok's own three OFL fonts are; NOTICE names them.
+    { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
+]
+
+[licenses.private]
+# Huragok's own crates (publish = false) take the workspace's licence, which is what this check is for.
+ignore = true

@@ -1,0 +1,209 @@
+HURAGOK: NOTICE
+
+
+1. Huragok and its licence
+
+Huragok by the Huragok contributors.
+Copyright (C) 2026 the Huragok contributors.
+
+Huragok is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public
+License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
+version, with the additional terms in section 2 below.
+
+Huragok is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+Its text is in LICENSE, beside Huragok's source, and at https://www.gnu.org/licenses/.
+
+Huragok's original source: https://github.com/LittleGroove/Project-Reclaimer-Huragok/tree/rust. Everyone who uses
+Huragok over a network can ask a running Huragok where its source is: !source in game, /source on Discord.
+
+This licence covers Huragok's own code and files. What sections 4, 5 and 6 name is under its own terms, given there.
+
+
+2. Additional terms (section 7 of the GNU Affero General Public License)
+
+These two terms are added to the licence of all of Huragok's own code and files, as section 7 of the GNU Affero
+General Public License version 3 allows. Whoever conveys Huragok, modified or not, keeps this file with it.
+
+(a) Keeping the credits, under section 7(b). A modified version of Huragok keeps these attributions in its About
+    section, or, where it has none, in whatever it shows as its Appropriate Legal Notices:
+      - "Huragok by the Huragok contributors";
+      - the credit to ONI RCON in section 3, with its two links;
+      - the address of Huragok's original source, in section 1.
+
+(b) Marking a modified version, under section 7(c). A modified version of Huragok says that it is modified, and by
+    whom, in its About section and wherever else it shows the attributions in (a). It is not presented as the
+    original Huragok, nor as made or approved by the Huragok contributors.
+
+
+3. Credits
+
+Many of Huragok's ideas come from ONI RCON by Arche Labs (viik), https://github.com/viik2k/oni-rcon, including
+features first built by ibigs, LLC (RifleJock), https://github.com/ibigsnet/oni-rcon. Huragok was written from
+scratch; it contains none of their code.
+
+Thanks to rcburke92's project-reclaimer-server-manager for the fact that a server needs 050_floodvoi.map to play
+Flood Infection.
+
+
+4. Halo
+
+Huragok is an unofficial, fan-made program: not made, endorsed or supported by Microsoft, Halo Studios, or Project
+Reclaimer's developers. Halo is a trademark of the Microsoft group of companies.
+
+Halo 3: ODST © Microsoft Corporation. Huragok was created under Microsoft's "Game Content Usage Rules" using assets
+from Halo 3: ODST, and it is not endorsed by or affiliated with Microsoft. The rules:
+https://www.xbox.com/en-US/developers/rules
+
+What Huragok uses of the game is words: the Superintendent's lines it says to players, each quoted with where it's
+from (NOTICES in crates/lore/src/lib.rs: from Halo 3: ODST, its manual and its 2008 "Keep it clean" campaign), and the
+names it takes from the game (Huragok, the Superintendent, Vergil, New Mombasa). Those lines are Microsoft's, used
+under Microsoft's rules, not under the licence in section 1; whoever uses them follows those rules too. Huragok
+carries no game files, and no art or sound of Halo's: its pictures are drawn in code from text, and its alert sound
+is its own (section 5).
+
+
+5. Fonts and the alert sound
+
+The window carries these fonts inside the program (crates/gui/assets/fonts/, each with its licence beside it):
+  - Atkinson Hyperlegible, Copyright 2020 Braille Institute of America, Inc., under the SIL Open Font License 1.1
+    (AtkinsonHyperlegible-OFL.txt).
+  - Cascadia Mono, Copyright (c) 2019 - Present, Microsoft Corporation, with Reserved Font Name Cascadia Code, under
+    the SIL Open Font License 1.1 (CascadiaMono-LICENSE.txt).
+  - Doto, Copyright 2024 The Doto Project Authors (https://github.com/oliverlalan/Doto), under the SIL Open Font
+    License 1.1 (Doto-OFL.txt).
+And egui's own, inside its epaint_default_fonts crate (whose fonts/ folder holds their licences): Ubuntu Light under
+the Ubuntu Font Licence 1.0; Hack, Copyright 2018 Source Foundry Authors, under the MIT License, with the Bitstream
+Vera License for the Bitstream Vera Sans Mono it comes from; and egui's few icons, from the emoji icon font, Copyright
+(c) 2014 John Slegers, under the MIT License.
+
+The alert sound, Two lamps (crates/gui/assets/sounds/two-lamps.wav), is Huragok's own: two bell notes made from
+arithmetic alone by tools/alert-sounds/make.py, with no recording, sample or game audio in it. It is offered as CC0
+1.0: to the extent possible under law, the Huragok contributors have waived all copyright and related or neighbouring
+rights to it (two-lamps-CC0.txt beside it; https://creativecommons.org/publicdomain/zero/1.0/).
+
+
+6. The Rust crates Huragok is built from
+
+Huragok's program is compiled from these crates by other people, each under the licence its authors declare (where
+it says OR, the choice is the user's). The program carries their licence texts and copyright notices inside it:
+`huragok licences` prints them all, each text once with the crates it belongs to, and `huragok licences <crate>` one
+crate's. They come with each crate's source too, on https://crates.io. Before each release `cargo deny check
+licenses` (deny.toml) checks that every one combines with the GNU Affero General Public License, and `cargo xtask
+notice --check` that this list and the texts the program carries are what Cargo.lock says.
+
+---- 8< generated by `cargo xtask notice` from Cargo.lock: don't edit by hand ----
+401 crates, for Windows x64, macOS on Apple Silicon and Linux x64.
+
+Apache-2.0 OR MIT: 232 crates
+    accesskit, accesskit_atspi_common, accesskit_consumer, accesskit_macos, accesskit_unix, accesskit_windows, ahash,
+    allocator-api2, arboard, arrayvec, as-raw-xcb-connection, ash, async-broadcast, async-channel, async-executor,
+    async-io, async-lock, async-process, async-recursion, async-signal, async-task, async-trait, atomic-waker, atspi,
+    atspi-common, atspi-proxies, base64, bit-set, bit-vec, bitflags, block-buffer, blocking, cfg-if, chacha20, color,
+    concurrent-queue, const-oid, core-foundation, core-foundation-sys, core-graphics, core-graphics-types,
+    cpufeatures, crc32fast, crossbeam-utils, crypto-common, deranged, digest, document-features, downcast-rs, ecolor,
+    eframe, egui, egui-wgpu, egui-winit, egui_system_font_provider, either, emath, enumflags2, enumflags2_derive,
+    epaint, equivalent, errno, euclid, event-listener, event-listener-strategy, fallible-iterator,
+    fallible-streaming-iterator, fastrand, fdeflate, fearless_simd, fearless_simd_macros, fixedbitset, flate2,
+    font-types, fontique, foreign-types, foreign-types-macros, foreign-types-shared, futures-channel, futures-core,
+    futures-io, futures-lite, futures-macro, futures-sink, futures-task, futures-util, getrandom, glifo,
+    gpu-allocator, guillotiere, half, hashbrown, hashlink, heck, hex, http, httparse, hybrid-array, ident_case, image,
+    indexmap, indoc, itertools, itoa, kasuari, khronos-egl, kurbo, libc, line-clipping, linebender_resource_handle,
+    litrs, lock_api, log, memmap2, naga, naga-types, netstat2, nohash-hasher, ntapi, num-conv, num-traits, once_cell,
+    openssl-probe, ordered-stream, parking, parking_lot, parking_lot_core, parlance, peniko, percent-encoding,
+    petgraph, pin-project-lite, piper, png, poll-promise, polling, pollster, polycool, powerfmt, presser,
+    proc-macro-crate, proc-macro2, profiling, quick-error, quote, rand, rand_core, range-alloc, raw-window-metal,
+    read-fonts, regex, regex-automata, regex-syntax, renderdoc-sys, rustc-hash, rustls-pki-types,
+    rustls-platform-verifier, rustversion, scoped-tls, scopeguard, security-framework, security-framework-sys, serde,
+    serde_core, serde_derive, serde_json, serde_repr, serde_spanned, sha1, sha2, signal-hook, signal-hook-mio,
+    signal-hook-registry, simdutf8, siphasher, skrifa, smallvec, smol_str, socket2, stable_deref_trait,
+    static_assertions, syn, sys-locale, thiserror, thiserror-impl, time, time-core, tokio-rustls, toml, toml_datetime,
+    toml_edit, toml_parser, toml_writer, tungstenite, type-map, typenum, unicode-script, unicode-segmentation,
+    unicode-truncate, unicode-width, uuid, vello_common, vello_cpu, web-time, weezl, wgpu, wgpu-core,
+    wgpu-core-deps-apple, wgpu-core-deps-windows-linux-android, wgpu-hal, wgpu-naga-bridge, wgpu-types, widestring,
+    winapi, windows, windows-collections, windows-core, windows-future, windows-implement, windows-interface,
+    windows-link, windows-numerics, windows-result, windows-strings, windows-sys, windows-targets, windows-threading,
+    windows_x86_64_msvc, wl-clipboard-rs, x11rb, x11rb-protocol, zeroize
+
+MIT: 98 crates
+    block2, bytes, calloop, calloop-wayland-source, castaway, compact_str, convert_case, crossterm, crossterm_winapi,
+    darling, darling_core, darling_macro, data-encoding, derive_more, derive_more-impl, dispatch, dlib, endi, fax,
+    generic-array, harfrust, http-body, http-body-util, hyper, hyper-util, instability, libm, libsqlite3-sys, lru,
+    mio, nom, objc-sys, objc2, objc2-app-kit, objc2-encode, objc2-foundation, ordered-float, os_pipe, phf,
+    phf_generator, phf_macros, phf_shared, quick-xml, ratatui, ratatui-core, ratatui-crossterm, ratatui-widgets,
+    rusqlite, serde-value, simd-adler32, slab, smithay-client-toolkit, smithay-clipboard, strsim, strum, strum_macros,
+    synstructure, sysinfo, tiff, tokio, tokio-macros, tokio-tungstenite, tokio-util, tokio-websockets, tower-service,
+    tracing, tracing-attributes, tracing-core, tree_magic_mini, try-lock, want, wayland-backend, wayland-client,
+    wayland-csd-frame, wayland-cursor, wayland-protocols, wayland-protocols-experimental, wayland-protocols-misc,
+    wayland-protocols-plasma, wayland-protocols-wlr, wayland-scanner, wayland-sys, winnow, x11-dl, xcursor,
+    xkbcommon-dl, yeslogic-fontconfig-sys, zbus, zbus-lockstep, zbus-lockstep-macros, zbus_macros, zbus_names,
+    zbus_xml, zcheapstr, zmij, zvariant, zvariant_derive, zvariant_utils
+
+Apache-2.0 OR MIT OR Zlib: 18 crates
+    bytemuck, bytemuck_derive, cursor-icon, glow, miniz_oxide, objc2-app-kit, objc2-core-foundation,
+    objc2-core-graphics, objc2-core-text, objc2-io-kit, objc2-metal, objc2-open-directory, objc2-quartz-core,
+    raw-window-handle, tinyvec, xkeysym, zune-core, zune-jpeg
+
+MIT OR Unlicense: 8 crates
+    aho-corasick, byteorder-lite, jiff, jiff-core, jiff-tzdb, jiff-tzdb-platform, memchr, winapi-util
+
+Apache-2.0: 7 crates
+    accesskit_winit, codespan-reporting, gethostname, glutin_wgl_sys, spirv, unicode-general-category, winit
+
+ISC: 6 crates
+    libloading, rustls-webpki, twilight-gateway, twilight-gateway-queue, twilight-model, untrusted
+
+BSD-3-Clause: 4 crates
+    sha1_smol, subtle, zstd, zstd-safe
+
+Unicode-3.0: 4 crates
+    yoke, yoke-derive, zerofrom, zerofrom-derive
+
+(MIT OR Apache-2.0) AND Unicode-3.0: 3 crates
+    unicode-ident, unicode-normalization, unicode-properties
+
+Apache-2.0 OR ISC OR MIT: 3 crates
+    hyper-rustls, rustls, rustls-native-certs
+
+0BSD: 2 crates
+    doctest-file, recvmsg
+
+Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT: 2 crates
+    linux-raw-sys, rustix
+
+Apache-2.0 OR BSD-2-Clause OR MIT: 2 crates
+    zerocopy, zerocopy-derive
+
+Apache-2.0 OR BSD-3-Clause: 2 crates
+    moxcms, pxfm
+
+BSL-1.0: 2 crates
+    clipboard-win, error-code
+
+(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0: 1 crate
+    epaint_default_fonts
+
+0BSD OR Apache-2.0: 1 crate
+    interprocess
+
+0BSD OR Apache-2.0 OR MIT: 1 crate
+    adler2
+
+Apache-2.0 AND ISC: 1 crate
+    ring
+
+Apache-2.0 AND MIT: 1 crate
+    dpi
+
+Apache-2.0 OR BSL-1.0: 1 crate
+    ryu
+
+Apache-2.0 OR GPL-2.0-only: 1 crate
+    self_cell
+
+BSD-3-Clause AND BSD-2-Clause: 1 crate
+    zstd-sys
+
+Zlib: 1 crate
+    foldhash
+---- >8 end of the generated list ----

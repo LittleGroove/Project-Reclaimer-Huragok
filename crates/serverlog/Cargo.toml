@@ -1,0 +1,20 @@
+[package]
+name = "serverlog"
+description = "Reads what a Project Reclaimer server writes: server.log and the program's console, line by line into typed events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex = "1.13.1"
+# Project Reclaimer's versions, and the guard every reader of its surfaces uses (D31).
+surfaces = { path = "../surfaces" }
+
+# A file's identity (volume and file index) from an open handle, with no unsafe code of our own: how a rotated log is
+# told from the new one on Windows.
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+
+[lints]
+workspace = true
