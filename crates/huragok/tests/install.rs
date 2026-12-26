@@ -44,6 +44,27 @@ impl World {
         self.program_folder().join(if cfg!(windows) { "huragok.exe" } else { "huragok" })
     }
 
+    /// Where an install puts each thing in this world, as the program's own layout has it on this system (the Mac's
+    /// places are its own: the tests first ran on one on GitHub's builder, 26 December 2026).
+    fn layout(&self) -> install::layout::Layout {
+        let home = self.path("home");
+        let vars = [
+            ("LOCALAPPDATA", home.join("local")),
+            ("APPDATA", home.join("roaming")),
+            ("USERPROFILE", home.clone()),
+            ("HOME", home.clone()),
+            ("XDG_DATA_HOME", home.join("share")),
+            ("XDG_CONFIG_HOME", home.join("config")),
+        ];
+        let env = |name: &str| vars.iter().find(|(key, _)| *key == name).map(|(_, value)| value.display().to_string());
+        install::layout::Layout::of(install::entry::System::this(), &env)
+    }
+
+    /// Where a portable install in `folder` (`--folder`) puts its program: inside an app on macOS.
+    fn portable_program(folder: &Path) -> PathBuf {
+        install::setup::portable_program(folder, install::entry::System::this())
+    }
+
     /// `program` with `args` in this world's environment.
     fn command(&self, program: &Path, args: &[&str]) -> Command {
         let mut command = Command::new(program);
@@ -219,9 +240,10 @@ fn install_puts_the_program_its_folders_and_its_shortcut_where_they_go_and_says_
     // On the user's PATH (D27): the Windows Path of their own, a link in ~/.local/bin elsewhere; said plainly
     assert!(world.on_path(), "{text}");
     assert!(text.contains("on your PATH"), "{text}");
-    // Where it's found: a shortcut in the Start menu (made by Windows' own WScript.Shell), a desktop file on Linux
+    // Where it's found: a shortcut in the Start menu (made by Windows' own WScript.Shell), a desktop file on Linux; on
+    // macOS the app itself (the layout has no menu), and a program put outside an app, as here, has nothing more
     let made = shortcuts(&world);
-    assert_eq!(made.len(), 1, "{made:?}");
+    assert_eq!(made.len(), usize::from(world.layout().menu.is_some()), "{made:?}");
     if cfg!(windows) {
         assert_eq!(made[0].extension().unwrap(), "lnk");
         let read = Command::new("powershell.exe")
@@ -240,11 +262,11 @@ fn install_puts_the_program_its_folders_and_its_shortcut_where_they_go_and_says_
         assert!(apps[0].contains(&format!("DisplayIcon={},0\n", s(&world.program()))), "{}", apps[0]);
         assert!(apps[0].contains(&format!("UninstallString=\"{}\" uninstall --data", s(&world.program()))), "{}", apps[0]);
         assert!(apps[0].contains(&format!("DisplayVersion={}\n", env!("CARGO_PKG_VERSION"))) && apps[0].contains("NoModify=1"), "{}", apps[0]);
-    } else {
-        let text = std::fs::read_to_string(&made[0]).unwrap();
+    } else if let Some(made) = made.first() {
+        let text = std::fs::read_to_string(made).unwrap();
         assert!(text.contains(&format!("Exec=\"{}\" --data", world.program().display())), "{text}");
         // Its icon, the mark, by the desktop file's own name, a PNG per size in the user's own icon theme
-        let name = made[0].file_stem().unwrap().to_string_lossy().into_owned();
+        let name = made.file_stem().unwrap().to_string_lossy().into_owned();
         assert!(text.contains(&format!("\nIcon={name}\n")), "{text}");
         let theme = world.path("home").join("share").join("icons").join("hicolor");
         let expected: Vec<PathBuf> =
@@ -685,9 +707,9 @@ fn portable_runs_from_beside_the_program_and_switches_to_installed_bringing_its_
     assert_eq!(servers_setting(&folder.join("huragok-data")).as_deref(), Some("huragok-servers"), "named inside its own folder, so it goes where the folder goes");
     assert!(text.contains("Portable: open it from"), "{text}");
     assert!(shortcuts(&world).is_empty(), "no Start menu entry");
-    let home = world.path("home");
+    let (home, layout) = (world.path("home"), world.layout());
     let theme = home.join("share").join("icons");
-    for installed in [home.join("local").join("Huragok"), home.join("local").join("huragok-servers"), home.join("share").join("huragok"), theme] {
+    for installed in [layout.data.clone(), layout.servers.clone(), home.join("local").join("Huragok"), home.join("share").join("huragok"), theme] {
         assert!(!installed.exists(), "nothing in the installed places: {}", installed.display());
     }
     // The portable copy finds its data beside it, with no --data
@@ -696,8 +718,7 @@ fn portable_runs_from_beside_the_program_and_switches_to_installed_bringing_its_
     ok(world.run_with(&program, &["setting", "name", "Test Super"]));
     // Switched: installed as a program, its data brought along, nothing left beside it
     let text = ok(world.run_with(&program, &["install", "--program", &s(&world.program_folder()), "--yes"]));
-    let installed = if cfg!(windows) { home.join("local").join("Huragok") } else { home.join("share").join("huragok") };
-    assert!(installed.join("huragok.db").is_file(), "{text}");
+    assert!(layout.data.join("huragok.db").is_file(), "{text}");
     assert!(!folder.join("huragok-data").exists(), "{text}");
     assert_eq!(ok(world.run_with(&world.program(), &["setting", "name"])).trim(), "name = \"Test Super\"", "the same data");
 }
@@ -714,26 +735,23 @@ fn a_portable_folder_is_picked_and_swaps_with_an_install_both_ways_twice_its_ser
     let tools = world.path("system-tools.txt");
     let run = |program: &Path, args: &[&str]| world.command(program, args).env("HURAGOK_TEST_SYSTEM_TOOLS", &tools).output().unwrap();
     let name = if cfg!(windows) { "huragok.exe" } else { "huragok" };
-    let home = world.path("home");
-    let (installed_data, installed_servers) = if cfg!(windows) {
-        (home.join("local").join("Huragok"), home.join("local").join("huragok-servers"))
-    } else {
-        (home.join("share").join("huragok"), home.join("share").join("huragok-servers"))
-    };
-    let installed = if cfg!(windows) { home.join("local").join("Programs").join("Huragok").join(name) } else { home.join(".local").join("bin").join(name) };
-    // A folder picked: the program copied in, its data and servers inside it
+    let (home, layout) = (world.path("home"), world.layout());
+    let (installed_data, installed_servers) = (layout.data.clone(), layout.servers.clone());
+    let installed = if cfg!(windows) { layout.program() } else { home.join(".local").join("bin").join(name) };
+    let program = World::portable_program;
+    // A folder picked: the program copied in (into an app on macOS), its data and servers inside it
     let first = world.path("Portable One");
     let text = ok(run(&huragok_exe(), &["install", "--portable", "--folder", &s(&first), "--yes"]));
-    assert!(first.join(name).is_file() && first.join("huragok-data").join("huragok.db").is_file(), "{text}");
+    assert!(program(&first).is_file() && first.join("huragok-data").join("huragok.db").is_file(), "{text}");
     assert_eq!(servers_setting(&first.join("huragok-data")).as_deref(), Some("huragok-servers"));
     assert!(text.contains(&format!("everything is in {}", service::places::plain(&first).display())), "{text}");
     std::fs::create_dir_all(first.join("huragok-servers").join("Alpha")).unwrap();
     std::fs::write(first.join("huragok-servers").join("Alpha").join("dedicated.toml"), "[[server]]\nname = \"Alpha\"\nport = 46520\n").unwrap();
-    ok(run(&first.join(name), &["setting", "name", "Test Super"]));
+    ok(run(&program(&first), &["setting", "name", "Test Super"]));
     let mut from = first;
     for round in 1..=2 {
         // Portable to installed: the data and its own servers come along
-        let text = ok(run(&from.join(name), &["install", "--yes"]));
+        let text = ok(run(&program(&from), &["install", "--yes"]));
         assert!(installed_data.join("huragok.db").is_file() && !from.join("huragok-data").exists(), "round {round}: {text}");
         assert!(installed_servers.join("Alpha").join("dedicated.toml").is_file() && !from.join("huragok-servers").exists(), "round {round}: {text}");
         let on_path = || std::fs::read_to_string(world.user_path()).unwrap_or_default().split(';').any(|entry| Path::new(entry) == installed.parent().unwrap());
@@ -741,7 +759,7 @@ fn a_portable_folder_is_picked_and_swaps_with_an_install_both_ways_twice_its_ser
         if cfg!(windows) {
             assert!(std::fs::read_to_string(&tools).unwrap_or_default().contains("CreateShortcut"), "round {round}: its shortcut made: {text}");
         } else {
-            assert_eq!(shortcuts(&world).len(), 1, "round {round}: {text}");
+            assert_eq!(shortcuts(&world).len(), usize::from(layout.menu.is_some()), "round {round}: {text}");
         }
         // Installed to portable, in a folder of its own: the data, the servers, and the installed copy goes
         let next = world.path(&format!("Portable {}", round + 1));
@@ -754,17 +772,17 @@ fn a_portable_folder_is_picked_and_swaps_with_an_install_both_ways_twice_its_ser
             assert!(!on_path(), "round {round}: off the PATH: {text}");
         }
         wait_for("the installed program to go", || !installed.exists());
-        assert_eq!(ok(run(&next.join(name), &["setting", "name"])).trim(), "name = \"Test Super\"", "round {round}: the same data");
+        assert_eq!(ok(run(&program(&next), &["setting", "name"])).trim(), "name = \"Test Super\"", "round {round}: the same data");
         from = next;
     }
     // A server running from the portable folder's servers: never moved; they stay, said, and the data comes along
-    let program = world.path("stand-in").join(if cfg!(windows) { "project-reclaimer.exe" } else { "project-reclaimer" });
-    let alpha = from.join("huragok-servers").join("Alpha").join(program.file_name().unwrap());
+    let stand_in = world.path("stand-in").join(if cfg!(windows) { "project-reclaimer.exe" } else { "project-reclaimer" });
+    let alpha = from.join("huragok-servers").join("Alpha").join(stand_in.file_name().unwrap());
     std::fs::copy(env!("CARGO_BIN_EXE_huragok-stand-in"), &alpha).unwrap();
     // Started as soon as it's written: waited out while another test's child holds it busy on Linux (ETXTBSY)
     let mut running = process::spawn_when_free(Command::new(&alpha).arg("worker").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())).unwrap();
     wait_for("the stand-in to run", || install::setup::running_in(&from.join("huragok-servers")).len() == 1);
-    let text = said(&run(&from.join(name), &["install", "--yes"]));
+    let text = said(&run(&program(&from), &["install", "--yes"]));
     let _ = running.kill();
     let _ = running.wait();
     assert!(text.contains("The servers stay in") && text.contains("as they're running"), "{text}");
@@ -828,14 +846,15 @@ fn a_portable_folder_carried_elsewhere_finds_its_data_and_its_servers_there() {
     let world = World::new("carried-portable");
     let tools = world.path("system-tools.txt");
     let run = |program: &Path, args: &[&str]| world.command(program, args).env("HURAGOK_TEST_SYSTEM_TOOLS", &tools).output().unwrap();
-    let name = if cfg!(windows) { "huragok.exe" } else { "huragok" };
+    // Its program inside its folder (inside an app on macOS)
+    let program_in = World::portable_program;
     let first = world.path("Portable");
     ok(run(&huragok_exe(), &["install", "--portable", "--folder", &s(&first), "--yes"]));
     let alpha = first.join("huragok-servers").join("Alpha");
     std::fs::create_dir_all(alpha.join("data")).unwrap();
     std::fs::write(alpha.join("dedicated.toml"), "[[server]]\nname = \"Alpha\"\nport = 46190\n").unwrap();
     std::fs::write(alpha.join("data").join("stats-key.json"), r#"{"public_key": "zq-carried-test-key"}"#).unwrap();
-    ok(run(&first.join(name), &["setting", "name", "Test Super"]));
+    ok(run(&program_in(&first), &["setting", "name", "Test Super"]));
     // Its service, from where it was made: Alpha known, its row's id kept
     struct Stops(Vec<PathBuf>, PathBuf);
     impl Drop for Stops {
@@ -846,9 +865,9 @@ fn a_portable_folder_carried_elsewhere_finds_its_data_and_its_servers_there() {
         }
     }
     let carried = world.path("Elsewhere").join("Carried here");
-    let _stops = Stops(vec![first.join(name), carried.join(name)], tools.clone());
+    let _stops = Stops(vec![program_in(&first), program_in(&carried)], tools.clone());
     let serve = |folder: &Path| {
-        let program = folder.join(name);
+        let program = program_in(folder);
         let mut service = world.command(&program, &["service"]).env("HURAGOK_TEST_SYSTEM_TOOLS", &tools).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         wait_for("the service to answer", || run(&program, &["status"]).status.success());
         wait_for("Alpha to be known", || said(&run(&program, &["status"])).contains("Alpha"));
@@ -877,7 +896,7 @@ fn a_portable_folder_carried_elsewhere_finds_its_data_and_its_servers_there() {
     assert_eq!(id_now, id, "the same server, its history kept: {status}");
     assert_eq!(plain(Path::new(&now)), plain(&carried.join("huragok-servers").join("Alpha")), "its row follows it");
     assert_eq!(claim, Some(plain(&carried.join("huragok-data"))), "the claim taken back for where it is now");
-    assert_eq!(ok(run(&carried.join(name), &["setting", "name"])).trim(), "name = \"Test Super\"", "the same data");
+    assert_eq!(ok(run(&program_in(&carried), &["setting", "name"])).trim(), "name = \"Test Super\"", "the same data");
 }
 
 #[test]

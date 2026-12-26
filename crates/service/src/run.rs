@@ -5,8 +5,8 @@
 //! after a crash (A3): there's no start loop here.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use interprocess::local_socket::tokio::Listener;
@@ -28,6 +28,8 @@ const REQUEST_WAIT: Duration = Duration::from_secs(10);
 /// Longer than this from the stop to the data folder let go is said in the startup log, with each step's time; a step
 /// of the close running longer than this is said as it runs (`closing`).
 const CLOSE_SLOW: Duration = Duration::from_secs(3);
+/// The longest a close waits, the data folder already let go, for the answers it gave to be written ([`answered`]).
+const ANSWERS_WAIT: Duration = Duration::from_secs(3);
 
 /// How the service is run.
 #[derive(Clone, Debug)]
@@ -187,7 +189,8 @@ pub fn run(options: Options) -> Result<(), Failure> {
         .map_err(|error| fatal(&data, format!("couldn't open the local connection {}: {error}", data.connection())))?;
     let backend = process::Backend::new().map_err(|error| fatal(&data, format!("couldn't find its own program: {error}")))?;
     let (tx, rx) = std::sync::mpsc::channel();
-    let serving = runtime.spawn(serve(listener, tx.clone()));
+    let answering = Arc::new(());
+    let serving = runtime.spawn(serve(listener, tx.clone(), Arc::downgrade(&answering)));
     runtime.spawn(signals(tx.clone()));
     let out = Out { echo: options.echo };
     let data_for_keeper = data.clone();
@@ -229,6 +232,7 @@ pub fn run(options: Options) -> Result<(), Failure> {
     if ended.total > CLOSE_SLOW {
         data_for_keeper.note_startup(&format!("HRGK slow to close: {:.1} s from the stop to the data folder let go: {ended}", ended.total.as_secs_f64()));
     }
+    runtime.block_on(answered(&answering, ANSWERS_WAIT));
     runtime.shutdown_timeout(Duration::from_secs(5));
     if let Some(handover) = handover {
         // Closed for an update (D25): the new version started fresh and watched until it has proven itself, or put
@@ -275,19 +279,32 @@ pub fn stopped_by_host(stopped: Option<i64>, stopped_in: Option<Boot>, now: Opti
 }
 
 /// Answers the local connection: each connection one request.
-async fn serve(listener: Listener, tx: Sender<Msg>) {
+async fn serve(listener: Listener, tx: Sender<Msg>, answering: Weak<()>) {
     loop {
         match listener.accept().await {
             Ok(stream) => {
-                let tx = tx.clone();
-                tokio::spawn(async move { connection(BufReader::new(stream), tx).await });
+                let (tx, answering) = (tx.clone(), answering.clone());
+                tokio::spawn(async move { connection(BufReader::new(stream), tx, answering).await });
             }
             Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
         }
     }
 }
 
-async fn connection(mut stream: BufReader<interprocess::local_socket::tokio::Stream>, tx: Sender<Msg>) {
+/// Waits, at most `longest`, for every request handed to the fleet to have its answer written: each connection holds
+/// `answering` from just before handing its request over until then ([`connection`]). The fleet is gone by now, so one
+/// it never answered ends at once. Without the wait, the runtime's shutdown dropped an answer given just before a close
+/// (an update's "Installed Huragok …") before it was written, and the command read nothing: "it closed the connection"
+/// (`huragok update` on GitHub's Windows builder, 26 December 2026). A pipe's flush on Windows waits for the command
+/// to read it, so there it's read, too.
+async fn answered(answering: &Arc<()>, longest: Duration) {
+    let until = tokio::time::Instant::now() + longest;
+    while Arc::strong_count(answering) > 1 && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn connection(mut stream: BufReader<interprocess::local_socket::tokio::Stream>, tx: Sender<Msg>, answering: Weak<()>) {
     let request = match tokio::time::timeout(REQUEST_WAIT, ipc::read_request(&mut stream)).await {
         Ok(Ok(request)) => request,
         Ok(Err(why)) => {
@@ -300,6 +317,8 @@ async fn connection(mut stream: BufReader<interprocess::local_socket::tokio::Str
         watch(stream, tx, console, after).await;
         return;
     }
+    // Held from before the request is handed over until its answer is written, so a close waits for it ([`answered`])
+    let _answering = answering.upgrade();
     let (reply, answer) = tokio::sync::oneshot::channel();
     let msg = match request {
         Request::Stop => Msg::Close { reply: Some(reply) },
@@ -441,5 +460,32 @@ mod tests {
         assert_eq!((store.stopped_by_host(), store.stopped_by_host_boot()), (None, None));
         drop(store);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A close waits for an answer still being written, and no longer than its limit for one that never is.
+    #[test]
+    fn a_close_waits_for_the_answers_being_written_and_no_longer_than_its_limit() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let answering = Arc::new(());
+            let started = tokio::time::Instant::now();
+            answered(&answering, Duration::from_secs(5)).await;
+            assert!(started.elapsed() < Duration::from_millis(500), "nothing being answered: no wait");
+            let writing = Arc::downgrade(&answering).upgrade();
+            let written = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                drop(writing);
+            });
+            let started = tokio::time::Instant::now();
+            answered(&answering, Duration::from_secs(5)).await;
+            let waited = started.elapsed();
+            assert!(waited >= Duration::from_millis(300) && waited < Duration::from_secs(4), "until it was written: {waited:?}");
+            written.await.unwrap();
+            let _never = Arc::downgrade(&answering).upgrade();
+            let started = tokio::time::Instant::now();
+            answered(&answering, Duration::from_millis(400)).await;
+            let waited = started.elapsed();
+            assert!(waited >= Duration::from_millis(400) && waited < Duration::from_secs(4), "an answer never written: the limit: {waited:?}");
+        });
     }
 }

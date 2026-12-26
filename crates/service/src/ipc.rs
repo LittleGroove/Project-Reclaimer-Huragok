@@ -1016,11 +1016,13 @@ fn not_mine(stream: &Stream) -> Option<String> {
 }
 
 /// Listens on the data folder's connection. The caller holds the data folder's lock, so a socket file left by a
-/// Huragok that ended without cleaning up is its own to replace.
+/// Huragok that ended without cleaning up is its own to replace. On Linux and macOS the socket is its user's alone
+/// (0600), in a folder only they can enter ([`crate::places::make_socket_folder`]).
 pub fn listen(data: &DataFolder) -> io::Result<Listener> {
     crate::places::make_socket_folder()?;
     let options = ListenerOptions::new().name(name_of(data)?).try_overwrite(true);
-    #[cfg(unix)]
+    // The mode given before the socket is made, where interprocess can (`fchmod` before `bind`)
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
     let options = {
         use interprocess::os::unix::local_socket::ListenerOptionsExt;
         options.mode(0o600)
@@ -1035,7 +1037,16 @@ pub fn listen(data: &DataFolder) -> io::Result<Listener> {
         }
         None => options,
     };
-    options.create_tokio()
+    let listener = options.create_tokio()?;
+    // Elsewhere (macOS) interprocess refuses a mode ("fchmod on sockets is not supported on this platform"), and Huragok
+    // couldn't start at all (GitHub's macOS builder, 26 December 2026): set on the socket once it's there. Nobody else
+    // could reach it in between, its folder being its user's alone
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android", target_os = "freebsd"))))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(data.connection(), std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(listener)
 }
 
 /// The named pipe's permissions (D18): the user it runs as, by their security identifier, and the system; nobody
@@ -1285,6 +1296,22 @@ mod tests {
             if cfg!(windows) {
                 assert!(listen(&data).is_err(), "the pipe is there already: never a second, whoever made the first");
             }
+        });
+    }
+
+    /// On Linux and macOS the socket is its user's alone: set as it's made on Linux, and on macOS, where interprocess
+    /// refuses a socket's mode, once it's there (GitHub's macOS builder, 26 December 2026: Huragok couldn't start).
+    #[cfg(unix)]
+    #[test]
+    fn the_socket_is_its_users_alone_on_linux_and_macos() {
+        use std::os::unix::fs::PermissionsExt;
+        let here = std::env::temp_dir().join(format!("huragok-ipc-mode-{}", std::process::id()));
+        let data = DataFolder::new(&here);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let _listener = listen(&data).expect("listens");
+            let mode = std::fs::metadata(data.connection()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "the socket's mode: {mode:o}");
         });
     }
 

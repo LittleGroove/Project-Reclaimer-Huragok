@@ -758,21 +758,37 @@ fn going_back_a_server_this_huragok_started_becomes_the_python_huragoks_own() {
 
 #[test]
 fn only_this_folders_item_is_turned_off_and_a_retired_or_taken_folder_is_refused() {
-    let setup = Setup::new("others");
-    let mut world = Fake::new(&setup.root);
-    // Another folder's item, at the old name
-    let folder = world.places.folders[0].clone();
-    std::fs::create_dir_all(&folder).unwrap();
-    let other_name = world.places.names[1];
-    let other = folder.join(other_name);
-    let script = if world.places.system == System::Windows { "start.cmd" } else { "start.sh" };
-    std::fs::write(&other, format!("WorkingDirectory={}\n\"{}/{script}\"\n", setup.root.join("elsewhere").display(), setup.root.join("elsewhere").display())).unwrap();
-    let before_other = std::fs::read(&other).unwrap();
-    let item = setup.add_item(&world);
-    takeover::take_over(&setup.data(), Some(&setup.python()), &mut world).unwrap();
-    assert!(!item.exists());
-    assert_eq!(std::fs::read(&other).unwrap(), before_other, "another folder's item is left as it is");
-    assert!(world.said.iter().any(|line| line.contains("another folder's Python Huragok")));
+    // This system's places, and the Mac's on every system: there Python's item has one name, so another folder's item
+    // and this folder's can't both be there (GitHub's macOS builder, 26 December 2026: the test took a second name)
+    let systems = if System::this() == System::MacOs { vec![System::MacOs] } else { vec![System::this(), System::MacOs] };
+    for system in systems {
+        let setup = Setup::new(&format!("others-{}", system.name()));
+        let mut world = Fake::new(&setup.root);
+        let env_root = setup.root.clone();
+        let env = move |name: &str| -> Option<String> {
+            match name {
+                "APPDATA" => Some(env_root.join("roaming").display().to_string()),
+                "HOME" => Some(env_root.join("home").display().to_string()),
+                _ => None,
+            }
+        };
+        world.places = Places::of(system, &env, Some(501));
+        // Another folder's item, at Python's oldest name (the Mac's only one)
+        let folder = world.places.folders[0].clone();
+        std::fs::create_dir_all(&folder).unwrap();
+        let other = folder.join(world.places.names.last().unwrap());
+        let script = if system == System::Windows { "start.cmd" } else { "start.sh" };
+        std::fs::write(&other, format!("WorkingDirectory={}\n\"{}/{script}\"\n", setup.root.join("elsewhere").display(), setup.root.join("elsewhere").display())).unwrap();
+        let before_other = std::fs::read(&other).unwrap();
+        // This folder's, at the newest name, where that's another
+        let item = (world.places.names.len() > 1).then(|| setup.add_item(&world));
+        takeover::take_over(&setup.data(), Some(&setup.python()), &mut world).unwrap();
+        if let Some(item) = &item {
+            assert!(!item.exists(), "{system:?}");
+        }
+        assert_eq!(std::fs::read(&other).unwrap(), before_other, "another folder's item is left as it is ({system:?})");
+        assert!(world.said.iter().any(|line| line.contains("another folder's Python Huragok")), "{system:?}: {:#?}", world.said);
+    }
 
     // Retired with export --final: refused, nothing changed
     let setup = Setup::new("final");

@@ -117,10 +117,13 @@ pub const ALLOWED: &[Allowed] = &[
         why: "GitHub's no-reply addresses, and the example domains set aside for documentation (RFC 2606): they name nobody",
     },
     Allowed {
-        pattern: r"HK(?:CU|LM|CR|CC|U):(?:\\\\|\\|/)",
-        why: "PowerShell's registry drives (`HKCU:\\Software\\…`), in the script that writes the Settings › Apps entry: a \
-              place in the registry, no disk's. In a program the strings run together, so `HKCU:\\` read as drive U's \
-              path (a release build was refused for it, 2026-12-23)",
+        pattern: r"HK(?:CU|LM|CR|CC|U):(?:\\\\|\\|/)|[A-Za-z]:/rustc/[0-9a-f]{40}/",
+        why: "what only looks like a drive's path. PowerShell's registry drives (`HKCU:\\Software\\…`), in the script that \
+              writes the Settings › Apps entry: a place in the registry, no disk's. And Rust's standard library, which \
+              names its own files `/rustc/<the compiler's commit>/library/…`, the same in every program that compiler \
+              builds. In a program the strings run together, so `HKCU:\\` read as drive U's path (a release build was \
+              refused for it, 2026-12-23), and a word's last letter and colon before Rust's (`player:`) as a drive \
+              (GitHub's Windows release build, 26 December 2026)",
     },
     Allowed {
         pattern: r"(?:CRYPTOGAMS|derived from ARMv4 version) by <appro@openssl\.org>",
@@ -698,6 +701,10 @@ mod tests {
         // PowerShell's registry drive, in the script for the Settings › Apps entry, is no disk's path
         assert_eq!(Scanner::public().binary(b"\0bin$k = 'HKCU:\\Software\\Microsoft\\Windows\\Uninstall\\' + $x\0"), []);
         assert_eq!(Scanner::public().binary(planted("\0hkcuQ§:\\Work\\x\0").as_bytes()).len(), 1, "only the registry's own drives");
+        // Rust's own library, run on from a word ending in a colon: no drive (GitHub's Windows builder, 26 December 2026)
+        let library = b"\0valueplayer:/rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std\\src\\sync\\mpmc\\waker.rs\0";
+        assert_eq!(Scanner::public().binary(library), [], "the compiler's own path");
+        assert_eq!(Scanner::public().binary(planted("\0playerQ§:/rustc/my-folder/x\0").as_bytes()).len(), 1, "a folder called rustc on a drive still is");
         // Machine code spells email-like words; a real address's domain is in lower case
         assert_eq!(Scanner::public().binary(planted("\0r=I.@ H..t4@8k§gu.Hc.H\0").as_bytes()), []);
         assert_eq!(Scanner::public().binary(planted("\0write to pat@ex§ample-mail.net\0").as_bytes()).len(), 1);
