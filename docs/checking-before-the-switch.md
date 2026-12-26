@@ -31,23 +31,48 @@ of the Python Huragok or its servers changes, and nothing is installed. It takes
 
 ## On a Mac
 
-1. **Make a new folder for the check,** for example `huragok-check` in your home folder. Not inside the Python
-   Huragok's folder.
-2. **Unzip the download into it,** so it holds `Huragok.app`.
-3. **Open Terminal in that folder** (`cd ~/huragok-check`) and run these, one at a time:
+Everything is typed in **Terminal** (press **Cmd + Space**, type `Terminal`, press **Return**). Copy one line, paste it
+into Terminal (**Cmd + V**), press **Return**, and wait for the `%` prompt to come back before the next. Keep the same
+Terminal window open from the first line to the last.
+
+1. **Get this Huragok into a new folder for the check,** `huragok-check` in your home folder (not inside the Python
+   Huragok's folder). The first line is the version you were sent: if it isn't `0.8.0`, change it there.
+
+   ```
+   v=0.8.0
+   mkdir -p ~/huragok-check && cd ~/huragok-check
+   curl -fLO "https://github.com/LittleGroove/Project-Reclaimer-Huragok/releases/download/rust-v$v/huragok-$v-macos-arm64.zip"
+   ditto -x -k "huragok-$v-macos-arm64.zip" .
+   ```
+
+   The folder now holds `Huragok.app`. `curl` downloads it as it is, so macOS runs it without asking.
+
+   **Downloaded in a browser instead?** Run the first two lines, move the `.zip` into `huragok-check` (in Finder,
+   **Go** → **Home**), run the `ditto` line, then this one. A browser marks what it downloads, and macOS won't run the
+   app until the mark is taken off ([Getting it](guide.md#getting-it) says why). If Safari unzipped it by itself, move
+   `Huragok.app` into `huragok-check` instead of the `.zip`, and skip the `ditto` line.
 
    ```
    xattr -dr com.apple.quarantine Huragok.app
-   mkdir check-servers
+   ```
+
+2. **Run the check,** one line at a time:
+
+   ```
+   cd ~/huragok-check
+   mkdir -p check-servers
    ./Huragok.app/Contents/MacOS/huragok --data "$PWD/check-data" --servers "$PWD/check-servers" selftest
    ./Huragok.app/Contents/MacOS/huragok --data "$PWD/check-data" takeover --check
    ./Huragok.app/Contents/MacOS/huragok --data "$PWD/check-data" report -o "$PWD/huragok-check-report.txt"
    ./Huragok.app/Contents/MacOS/huragok --data "$PWD/check-data" stop
    ```
 
-   The first line lets macOS run the app you downloaded ([Getting it](guide.md#getting-it) says why it asks).
-4. **Send `huragok-check-report.txt`** from that folder to whoever is helping.
-5. **Delete the folder** when they say so. Nothing else was made anywhere.
+3. **Send `huragok-check-report.txt`** from that folder to whoever is helping (`open ~/huragok-check` shows the folder
+   in Finder).
+4. **Delete the folder** when they say so (`rm -rf ~/huragok-check`). Nothing else was made anywhere.
+
+Every line above is run as written on GitHub's own Mac each time this Huragok changes, with a Python Huragok running
+beside it, the download as `curl` leaves it and as a browser leaves it (`.github/workflows/mac-rehearsal.yml`).
 
 ## What each step does
 

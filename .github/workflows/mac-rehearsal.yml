@@ -1,0 +1,222 @@
+name: Mac rehearsal
+
+# The Mac's switch from the Python Huragok to this one, rehearsed on GitHub's Mac before a Mac host makes it, every step
+# as the host will take it (decided 26 December 2026): this commit's .app and .zip built as ci.yml's `package` job
+# builds them; the Python Huragok a Mac host has now running beside them (its release in ~/huragok, set up by its own
+# start.sh, started by its own LaunchAgent, running two servers, with ranks, a ban and a mute in its records); the
+# check kit's Mac lines (docs/checking-before-the-switch.md) exactly as written; the switch as docs/guide.md says it
+# ("Moving over from the Python version"), then the undo, then the switch again; and last the takeover's own cases
+# against real Python Huragoks (crates/huragok/tests/from_python.rs, ignored in a plain test), as the local harness runs
+# them.
+#
+# Everything is done for real on the runner, a machine thrown away after the run: the real install in ~/Applications,
+# the real launchd (the Python Huragok's LaunchAgent loaded and unloaded, the Rust Huragok's LaunchAgent and
+# LaunchDaemon), sudo (a runner's asks no password; Huragok asks it in the terminal, as in Terminal). The servers are the
+# stand-in (crates/process/src/stand_in.rs) on 127.0.0.1's ports 46411 and 46412; every player and the bot's token are
+# made up. The work is .github/scripts/mac-rehearsal.sh, one part a step; each part stops at its first failing check
+# with one line, "FAIL <check>: expected ...; found ...", then the logs that say why. The run's summary page lists every
+# check passed or failed; each step's outputs, reports and logs are uploaded whatever happened.
+#
+# Not called by release.yml: a release mustn't wait on a second Mac job (whether it should gate releases is PROPOSED).
+#
+# GitHub's Mac runners are short some days: a job "not acquired by Runner of type hosted even after multiple attempts"
+# never ran, and nothing failed. Re-run it: the run's page, "Re-run failed jobs" (or `gh run rerun <run id> --failed`).
+
+on:
+  push:
+    branches: [rust]
+  # GitHub offers "Run workflow" only for a workflow on the default branch: until then, re-run one of its runs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push's rehearsal is the one that counts: the one before it is called off
+concurrency:
+  group: mac-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # As ci.yml's (raised together)
+  RUST_TOOLCHAIN: "1.100.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUST_BACKTRACE: 1
+  # macOS: the oldest the app says it runs on, as ci.yml's package job builds it
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+  # The Python Huragok a Mac host runs now: its release's tag is v<this> (the branch `python`'s commit)
+  REHEARSAL_PYTHON_VERSION: "0.7.2"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rehearsal:
+    name: the Mac's switch, rehearsed (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 180
+    env:
+      REHEARSAL_MODE: real
+      REHEARSAL_OUT: ${{ github.workspace }}/rehearsal
+      REHEARSAL_DIST: ${{ github.workspace }}/dist
+      REHEARSAL_STAND_IN: ${{ github.workspace }}/target/debug/huragok-stand-in
+      REHEARSAL_PYTHON_SRC: ${{ github.workspace }}/python-src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The Python Huragok's source, its release's tag (v${{ env.REHEARSAL_PYTHON_VERSION }})
+        uses: actions/checkout@v4
+        with:
+          ref: v${{ env.REHEARSAL_PYTHON_VERSION }}
+          path: python-src
+          persist-credentials: false
+      # What the rehearsal leans on, said first (it fails later, saying why, if one isn't there)
+      - name: The machine (macOS, its disk, sudo, launchd's session)
+        run: |
+          sw_vers
+          uname -a
+          df -h "$HOME"
+          if sudo -n true; then echo "sudo: no password asked"; else echo "sudo: asks for a password (starting at boot can't be rehearsed)"; fi
+          if launchctl print "gui/$(id -u)" > /dev/null 2>&1; then echo "launchd: gui/$(id -u) is there"; else echo "launchd: no gui/$(id -u) domain (no one signed in: a LaunchAgent can't load)"; fi
+          echo "launchd's session here: $(launchctl managername 2>&1)"
+          for tool in perl zsh ditto xattr plutil jq; do printf '%s: %s\n' "$tool" "$(command -v "$tool" || echo 'not there')"; done
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: mac-rehearsal
+      # The Python a Mac host runs the Python Huragok with (start.sh takes python3.13 first); also this rehearsal's own
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: The release app and its zip, built as CI's package job builds them
+        timeout-minutes: 75
+        run: |
+          cargo run --release --locked --package xtask -- build --locked
+          version=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "huragok") | .version')
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          cargo run --release --locked --package xtask -- package --binary target/package/release/huragok --out dist
+          ls -l dist
+          test -f "dist/huragok-$version-macos-arm64.zip"
+      - name: The stand-in server and the takeover's test program, built
+        timeout-minutes: 60
+        run: |
+          cargo test -p huragok --test from_python --locked --no-run
+          test -x target/debug/huragok-stand-in
+
+      - id: python
+        name: The Python Huragok as a Mac host has it, running two servers (its release, its start.sh, its LaunchAgent)
+        timeout-minutes: 20
+        run: bash .github/scripts/mac-rehearsal.sh python
+      - id: check
+        name: The check kit's Mac lines, as docs/checking-before-the-switch.md writes them, beside it
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        timeout-minutes: 20
+        run: bash .github/scripts/mac-rehearsal.sh check-kit
+      - id: takeover
+        name: The switch as the guide says it (install, takeover --check, takeover), then at login and the next sign-in
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        timeout-minutes: 25
+        run: bash .github/scripts/mac-rehearsal.sh takeover
+      - id: undo
+        name: Going back (takeover --undo), the Python Huragok under its own LaunchAgent again, the same servers
+        if: ${{ !cancelled() && steps.takeover.outcome == 'success' }}
+        timeout-minutes: 15
+        run: bash .github/scripts/mac-rehearsal.sh undo
+      - id: again
+        name: The switch again, then at boot (sudo in the terminal) and the next boot
+        if: ${{ !cancelled() && steps.undo.outcome == 'success' }}
+        timeout-minutes: 25
+        run: bash .github/scripts/mac-rehearsal.sh again
+      - name: Everything the rehearsal started, stopped
+        if: ${{ always() }}
+        timeout-minutes: 10
+        run: bash .github/scripts/mac-rehearsal.sh put-away
+      # One at a time, with the Python Huragok's own venv and source, as the takeover's local harness runs them. A case
+      # that finds no Python says SKIPPED and checks nothing: that fails here
+      - name: The takeover's own cases against real Python Huragoks (from_python.rs, ignored in a plain test)
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        timeout-minutes: 60
+        run: |
+          kept="$REHEARSAL_OUT/from-python"
+          mkdir -p "$kept"
+          code=0
+          HURAGOK_TAKEOVER_PYTHON="$HOME/huragok/engine/.venv/bin/python" HURAGOK_TAKEOVER_SUPERVISOR="$REHEARSAL_PYTHON_SRC" \
+            cargo test -p huragok --test from_python --locked -- --ignored --test-threads=1 --nocapture \
+            > "$kept/output.txt" 2>&1 || code=$?
+          grep -E "^test |test result|SKIPPED" "$kept/output.txt" || true
+          grep -A 14 "panicked at" "$kept/output.txt" || true
+          if grep -q SKIPPED "$kept/output.txt"; then echo "::error::from_python checked nothing: no Python Huragok was found"; code=1; fi
+          if [ "$code" = 0 ]; then echo "PASS [from-python] every case" >> "$REHEARSAL_OUT/summary.txt"; else echo "FAIL [from-python] (exit $code): the uploaded output says which case and why" >> "$REHEARSAL_OUT/summary.txt"; fi
+          exit "$code"
+
+      - name: Every check, passed or failed, on the run's summary page
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### The Mac's switch, rehearsed"
+            echo '```'
+            cat "$REHEARSAL_OUT/summary.txt" 2> /dev/null || echo "(no part ran)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$REHEARSAL_OUT/summary.txt" 2> /dev/null || true
+      # Each step's outputs, reports and logs (the runner's own made-up world, nothing secret), whatever happened; a
+      # re-run's are named for its attempt
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: mac-rehearsal-${{ github.run_attempt }}-1-python
+          path: rehearsal/python
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: mac-rehearsal-${{ github.run_attempt }}-2-check-kit
+          path: rehearsal/check-kit
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: mac-rehearsal-${{ github.run_attempt }}-3-takeover
+          path: rehearsal/takeover
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: mac-rehearsal-${{ github.run_attempt }}-4-undo
+          path: rehearsal/undo
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: mac-rehearsal-${{ github.run_attempt }}-5-again
+          path: rehearsal/again
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: mac-rehearsal-${{ github.run_attempt }}-6-put-away
+          path: |
+            rehearsal/put-away
+            rehearsal/summary.txt
+            rehearsal/state
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: mac-rehearsal-${{ github.run_attempt }}-7-from-python
+          path: rehearsal/from-python
+          if-no-files-found: ignore
+          retention-days: 14

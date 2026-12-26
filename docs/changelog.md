@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.1
+Not released yet.
+
+**The check before the switch, on a Mac: lines to paste, nothing to unzip by hand.** Its Mac part
+([checking-before-the-switch.md](checking-before-the-switch.md)) downloads this Huragok with `curl` into the check's own
+folder and unpacks it there, so macOS runs it without asking; the `xattr` line is only for a copy a browser downloaded.
+Every line of it is run as written on GitHub's own Mac each time this Huragok changes, beside a running Python
+Huragok, and so is the switch itself, its undo, and the switch again.
+
+**The switch from a terminal, as the guide now says it:** `huragok install --autostart off`, then `huragok takeover`,
+then `huragok autostart boot` (or `login`), as the window does it. Asked for at the install, starting by itself was
+refused on a Mac and on Linux while the Python Huragok's start-at-login item still held its place.
+
 ## 0.8.0
 Released 26 December 2026.
 

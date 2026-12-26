@@ -339,9 +339,23 @@ default branch, `main`, so to run CI again by hand, re-run one of its runs.
 `release.yml` runs CI as it is, then scans the three files once more as they're downloaded from CI's run, before
 anything is attached to the release.
 
+**The Mac rehearsal** (`.github/workflows/mac-rehearsal.yml`, on every push to `rust`, never called by `release.yml`)
+rehearses a Mac host's switch on GitHub's Mac, for real on the runner: this commit's app built as the `package` job
+builds it; the Python Huragok a Mac host has (its `v0.7.2` release in `~/huragok`, set up by its own `start.sh`, its
+LaunchAgent written by its own code and loaded by launchd, two servers, ranks, a ban and a mute); the check kit's Mac
+lines ([checking-before-the-switch.md](checking-before-the-switch.md)) exactly as written, downloaded as `curl` and as
+a browser leave it; the switch as the guide says it (`install --autostart off`, `takeover --check`, `takeover`), then
+at login and a sign-in as launchd makes it; `takeover --undo`; the switch again, then at boot (`sudo` in the terminal)
+and a boot as launchd makes it; and last the takeover's own cases against real Python Huragoks
+(`crates/huragok/tests/from_python.rs`, ignored in a plain `cargo test`; one that finds no Python fails there). The work is `.github/scripts/mac-rehearsal.sh`, a part a step; each part stops at its
+first failing check with one line, `FAIL <check>: expected ...; found ...`, and the run's summary page lists every
+check. Each step's outputs, reports and logs are kept as the run's artifacts for 14 days, whatever happened.
+`REHEARSAL_MODE=sandbox` runs the same script on Linux (WSL) to check it, with `HOME` a folder of its own and the
+system's tools written down. A Mac job GitHub never picked up ("not acquired by Runner") failed nothing: re-run it.
+
 Settings that matter:
-- **The toolchain is pinned**: `RUST_TOOLCHAIN` in both workflows (1.100.0, this PC's). A newer clippy can fail
-  `-D warnings`, so it's raised on purpose, in both files at once.
+- **The toolchain is pinned**: `RUST_TOOLCHAIN` in `ci.yml` and `mac-rehearsal.yml` (1.100.0, this PC's). A newer
+  clippy can fail `-D warnings`, so it's raised on purpose, in both files at once.
 - **Line endings:** Windows runners turn LF into CRLF on checkout by default. The workflows turn that off first, so
   CI builds the files this PC builds.
 - **Slow runners:** GitHub's runners are much slower than this PC, and macOS runners are sometimes short. A test

@@ -2081,9 +2081,20 @@ itself.
 
 **1. Install the Rust Huragok** on the same computer ([The first start](#the-first-start)). Its first start finds the
 Python Huragok and offers its servers folder as the servers folder: keep it (this Huragok never runs beside the Python
-Huragok on its servers), and say yes to the takeover it offers next; its steps, below, show in its window. From a
-terminal instead, keep the default servers folder when `huragok install` asks: don't point it at the Python Huragok's
-servers, which the Python Huragok still runs. The takeover uses that folder where it is.
+Huragok on its servers), and say yes to the takeover it offers next; its steps, below, show in its window, and starting
+by itself is set once it's done. From a terminal instead:
+
+```
+huragok install --autostart off
+```
+
+and keep the default servers folder when it asks: don't point it at the Python Huragok's servers, which the Python
+Huragok still runs (the takeover uses that folder where it is). Starting by itself comes after the takeover (step 4),
+as the window does it: until then the Python Huragok's own start at login is on, and on a Mac or Linux it holds the very
+place this Huragok's would take, so setting it now is refused. On a Mac, run the install from the app you downloaded
+(`./Huragok.app/Contents/MacOS/huragok install --autostart off`), and until `~/.local/bin` is on your PATH (the install
+says the line that puts it there) type `~/Applications/Huragok.app/Contents/MacOS/huragok` where the lines below say
+`huragok`.
 
 **2. See what it would do,** changing nothing:
 
@@ -2131,6 +2142,14 @@ It asks "Take over from it now?". Step by step, each said as it goes:
 7. **The running servers are picked up,** each by its process and start time, and checked.
 8. **The Python Huragok's start-at-login item is turned off,** kept exactly as it was so it can go back.
 9. **Done.** The Python folder is left as it was, apart from its marker.
+
+**4. Start it by itself,** from a terminal (the window has done it already): the Python Huragok's start at login is off
+now, so this Huragok's can take its place ([Starting by itself](#starting-by-itself)).
+
+```
+huragok autostart boot      (a Mac or Linux: recommended; on a Mac it asks for your password once)
+huragok autostart login     (Windows; or at login on a Mac or Linux)
+```
 
 **If it stops half way** (a crash, a power cut): run `huragok takeover` again to finish it, or `huragok takeover
 --undo` to undo it. Until one of those, neither Huragok starts by itself. A step that fails puts everything back by
