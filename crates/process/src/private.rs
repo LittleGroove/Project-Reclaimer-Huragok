@@ -101,7 +101,6 @@ struct Folder {
 
 impl Folder {
     /// Its path written out again (Windows' backslashes).
-    #[cfg_attr(not(windows), allow(dead_code))]
     fn text(&self, system: System) -> String {
         let separator = if system == System::Windows { "\\" } else { "/" };
         let parts: Vec<String> = self.parts.iter().map(|part| part.iter().collect()).collect();
@@ -173,25 +172,27 @@ impl Identity {
         self
     }
 
-    /// With the long form of each profile folder there is (`C:\Users\Zq Tester`), when it was handed over in its short
-    /// 8.3 form (GitHub's Windows runner names its `TEMP` so, 25 December 2026, and a path Huragok shows is its long
-    /// form), then the short form Windows gives each (`C:\Users\ZQTEST~1`), as the temporary folder is often named.
-    /// Elsewhere, or with neither, as it was.
-    pub fn with_short_and_long_forms(self) -> Identity {
+    /// With each other form of each profile folder there is. On Windows its long form (`C:\Users\Zq Tester`), when it
+    /// was handed over in its short 8.3 form (GitHub's Windows runner names its `TEMP` so, 25 December 2026, and a path
+    /// Huragok shows is its long form), then the short form Windows gives each (`C:\Users\ZQTEST~1`), as the temporary
+    /// folder is often named. On Linux and macOS its form with every link resolved, as Huragok names the folders it
+    /// shows (macOS's temporary folder is a link, `/var` to `/private/var`: GitHub's macOS builder, 26 December 2026).
+    /// With none, as it was.
+    pub fn with_every_form(self) -> Identity {
+        let other = |identity: Identity, form: fn(&std::path::Path) -> Option<std::path::PathBuf>| {
+            let paths: Vec<String> = identity.profiles.iter().map(|folder| folder.text(identity.system)).collect();
+            paths.iter().fold(identity, |identity, path| match form(std::path::Path::new(path)) {
+                Some(other) => identity.also_profile(&other.to_string_lossy()),
+                None => identity,
+            })
+        };
         #[cfg(windows)]
         {
-            let other = |identity: Identity, form: fn(&std::path::Path) -> Option<std::path::PathBuf>| {
-                let paths: Vec<String> = identity.profiles.iter().map(|folder| folder.text(identity.system)).collect();
-                paths.iter().fold(identity, |identity, path| match form(std::path::Path::new(path)) {
-                    Some(other) => identity.also_profile(&other.to_string_lossy()),
-                    None => identity,
-                })
-            };
             other(other(self, crate::windows::long_path), crate::windows::short_path)
         }
         #[cfg(not(windows))]
         {
-            self
+            other(self, |path| std::fs::canonicalize(path).ok())
         }
     }
 
@@ -211,7 +212,7 @@ impl Identity {
             let user = var("USERNAME").or_else(|| profile.as_deref().and_then(|profile| owner_of_home(profile, System::Windows)));
             let computer = var("COMPUTERNAME").or_else(host);
             Identity::new(System::Windows, profile.as_deref(), user.as_deref(), var("USERDOMAIN").as_deref(), computer.as_deref())
-                .with_short_and_long_forms()
+                .with_every_form()
         }
         #[cfg(not(windows))]
         {
@@ -219,7 +220,7 @@ impl Identity {
             let user = var("USER").or_else(|| var("LOGNAME")).or_else(|| profile.as_deref().and_then(|profile| owner_of_home(profile, System::Unix)));
             // A name with its domain (`box.example.lan`) is known by its first part
             let computer = var("HOSTNAME").or_else(host).map(|name| name.split('.').next().unwrap_or_default().to_owned());
-            Identity::new(System::Unix, profile.as_deref(), user.as_deref(), None, computer.as_deref())
+            Identity::new(System::Unix, profile.as_deref(), user.as_deref(), None, computer.as_deref()).with_every_form()
         }
     }
 
@@ -653,13 +654,13 @@ mod tests {
     fn a_long_profile_folders_short_form_goes_too_and_its_long_form_when_given_the_short() {
         let profile = std::env::temp_dir().join(format!("Zq Long Profile Name {}", std::process::id()));
         std::fs::create_dir_all(&profile).unwrap();
-        let identity = Identity::new(System::Windows, Some(&profile.to_string_lossy()), None, None, None).with_short_and_long_forms();
+        let identity = Identity::new(System::Windows, Some(&profile.to_string_lossy()), None, None, None).with_every_form();
         let short = crate::windows::short_path(&profile);
         // Its long form as Windows' own `canonicalize` writes it, every name long (the temporary folder's too)
         let long = std::fs::canonicalize(&profile).unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
         // Handed over in its short form (GitHub's runner's `TEMP`, 25 December 2026): its long form goes too, as the
         // paths Huragok shows are written
-        let from_short = short.as_ref().map(|short| Identity::new(System::Windows, Some(&short.to_string_lossy()), None, None, None).with_short_and_long_forms());
+        let from_short = short.as_ref().map(|short| Identity::new(System::Windows, Some(&short.to_string_lossy()), None, None, None).with_every_form());
         let _ = std::fs::remove_dir(&profile);
         let (Some(short), Some(from_short)) = (short, from_short) else {
             use std::io::Write;
@@ -672,6 +673,25 @@ mod tests {
             assert_eq!(identity.hide(&format!(r"{}\x.txt", short.display())), r"%USERPROFILE%\x.txt");
             assert_eq!(identity.hide(&format!(r"{long}\x.txt")), r"%USERPROFILE%\x.txt");
         }
+    }
+
+    /// A profile folder reached through a link (macOS's temporary folder, `/var` to `/private/var`) is hidden in its
+    /// form with the link resolved too, as Huragok names the folders it shows (GitHub's macOS builder, 26 December 2026:
+    /// the report's data folder kept its home folder's path).
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_folder_reached_through_a_link_goes_in_its_resolved_form_too() {
+        let root = std::env::temp_dir().join(format!("huragok-private-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("real").join("zq-home")).unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+        let given = root.join("link").join("zq-home");
+        let resolved = std::fs::canonicalize(&given).unwrap();
+        let identity = Identity::new(System::Unix, Some(&given.to_string_lossy()), None, None, None).with_every_form();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_ne!(resolved, given, "a link on the way");
+        assert_eq!(identity.hide(&format!("{}/Huragok data", given.display())), "$HOME/Huragok data", "as it was given");
+        assert_eq!(identity.hide(&format!("{}/Huragok data", resolved.display())), "$HOME/Huragok data", "resolved");
     }
 
     /// This computer's own identity hides its own profile folder (read from the environment, as the service reads it).
