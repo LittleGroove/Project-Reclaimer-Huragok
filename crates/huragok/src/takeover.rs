@@ -485,7 +485,8 @@ pub(crate) fn takeover_command(args: &Args, data: &DataFolder) -> u8 {
         } else if !agreed(args, "A takeover from the Python Huragok stopped half way. Finish it?") {
             return FAILED;
         }
-        return ended(takeover::take_over_answered(data, None, &mut world, answers));
+        let code = ended(takeover::take_over_answered(data, None, &mut world, answers));
+        return said_if_nothing_starts_it(data, &mut world, code);
     }
     let folder = match folder_of(args) {
         Ok(folder) => folder,
@@ -524,7 +525,33 @@ pub(crate) fn takeover_command(args: &Args, data: &DataFolder) -> u8 {
         Some(question) if choice == Some(takeover::Choice::Merge) => discord_too(args, question),
         _ => false,
     };
-    ended(takeover::take_over_answered(data, Some(&folder), &mut world, takeover::Answers { choice, discord_anyway }))
+    let code = ended(takeover::take_over_answered(data, Some(&folder), &mut world, takeover::Answers { choice, discord_anyway }));
+    said_if_nothing_starts_it(data, &mut world, code)
+}
+
+/// After a takeover from a terminal that went through: the Python Huragok's start at login was turned off as part of
+/// it, and nothing turned this one's on, so after the next restart nothing looked after the servers, and nothing said
+/// so (the Mac rehearsal's finding, 26 December 2026). Said, with what sets it, when it starts by itself `off`.
+fn said_if_nothing_starts_it(data: &DataFolder, world: &mut Real, code: u8) -> u8 {
+    if code == DONE && world.rust_autostart(data, None).is_ok_and(|now| now == Start::Off.word()) {
+        println!("{}", nothing_starts_it(install::entry::System::this()));
+    }
+    code
+}
+
+/// What's said when nothing starts this Huragok by itself after a takeover: the command for each start `system` offers,
+/// the recommended first.
+pub(crate) fn nothing_starts_it(system: install::entry::System) -> String {
+    let ways: Vec<String> = Start::choices(system)
+        .iter()
+        .filter(|start| **start != Start::Off)
+        .map(|start| format!("`huragok autostart {}` {}", start.word(), start.means(system)))
+        .collect();
+    format!(
+        "Nothing starts Huragok by itself now: the Python Huragok's start at login was turned off as it was taken over, so \
+         after a restart nothing looks after the servers until Huragok is started. {}",
+        ways.join("; or ")
+    )
 }
 
 /// What `huragok takeover --check` says on this computer, for the report (`huragok report`): every Python Huragok found
@@ -564,4 +591,24 @@ fn undo_target(data: &DataFolder) -> Option<PathBuf> {
     let text: String = store.conn().query_row("SELECT value FROM meta WHERE key = 'takeover'", [], |row| row.get(0)).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
     json.get("python").and_then(|p| p.as_str()).map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use install::entry::System;
+
+    /// The Mac rehearsal's finding of 26 December 2026: after a takeover from a terminal nothing started Huragok by
+    /// itself, and nothing said so. What's said names each start the system offers, the recommended first.
+    #[test]
+    fn after_a_takeover_with_nothing_to_start_it_the_commands_that_do_are_said() {
+        for system in [System::MacOs, System::Linux] {
+            let said = nothing_starts_it(system);
+            assert!(said.starts_with("Nothing starts Huragok by itself now: the Python Huragok's start at login was turned off"), "{said}");
+            let (boot, login) = (said.find("`huragok autostart boot`").unwrap(), said.find("`huragok autostart login`").unwrap());
+            assert!(boot < login, "at boot first, as recommended: {said}");
+        }
+        let windows = nothing_starts_it(System::Windows);
+        assert!(windows.contains("`huragok autostart login` when you sign in (recommended)") && !windows.contains("autostart boot"), "{windows}");
+    }
 }

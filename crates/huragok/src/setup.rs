@@ -445,7 +445,11 @@ pub(crate) fn install_command(args: &Args, start: &Path) -> u8 {
             let answer = ask("Where the servers are (each server a folder in it)", &now.to_string_lossy());
             plan.servers_to = Some(PathBuf::from(answer));
         }
-        if plan.autostart.is_none() {
+        // Beside the Python Huragok's start-at-login item (the same names on macOS and Linux), starting by itself waits
+        // for the takeover: nothing asked now that couldn't be done, the install says what to run after it
+        if plan.autostart.is_none() && plan.autostart(&env).python_in_the_way().is_some() {
+            plan.autostart = Some(Start::recommended(plan.layout.system));
+        } else if plan.autostart.is_none() {
             ask_autostart(&mut plan);
         }
     }

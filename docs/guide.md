@@ -102,7 +102,9 @@ same page holds the Python version's releases (tagged `v0.7.x`, its newest shown
 - **macOS:** unzip it. On **macOS 15 or later**, open `Huragok.app` once (macOS blocks it), then go to **System
   Settings** → **Privacy & Security**, click **Open Anyway** under Security, and confirm. On **macOS 14 or
   earlier**, right-click `Huragok.app` and choose **Open**, then **Open** again. Or, in Terminal:
-  `xattr -dr com.apple.quarantine ~/Downloads/Huragok.app`
+  `xattr -dr com.apple.quarantine ~/Downloads/Huragok.app`. Open it where you unzipped it and choose **Install** (next
+  section): Huragok puts its app in your own Applications folder, `~/Applications`, and runs from there. A copy you drag
+  into the Mac's `/Applications` yourself runs, but isn't the installed one, and can't update itself.
 - **Linux:** unpack it with `tar -xzf huragok-<version>-linux-x64.tar.gz`, then run `./huragok`.
 
 ---
@@ -132,6 +134,12 @@ database holds your bot's token.
 
 Put somewhere other than where you opened it (the installed place, or the portable folder you picked), the copy put
 there opens and the one you opened closes, so Huragok always runs from where it was put.
+
+**On a Mac, the whole app is copied, as it was signed,** into `~/Applications` (or the portable folder): its program,
+its `Info.plist`, its icon and its signature's seal, which covers every file of the app. The quarantine your browser
+put on the download isn't copied, so macOS doesn't ask again about the copy Huragok runs from, and a start at boot,
+with nobody there to answer, isn't stopped by it. Opened from the read-only copy macOS makes of an app opened where it
+was downloaded (see above), installing works all the same: the app is copied out of it.
 
 Where an installed Huragok puts things:
 
@@ -314,11 +322,13 @@ name of its own, so each portable folder starts by itself apart from the others.
 
 **On a Mac, said where you choose it:** macOS keeps a program started at boot out of Desktop, Documents, Downloads,
 iCloud Drive and other drives until it has **Full Disk Access**. If the servers or Huragok's folder are in one of those,
-give `Huragok.app` Full Disk Access (System Settings → Privacy & Security → Full Disk Access), or keep them elsewhere. A
-servers folder Huragok can't read is a warning it says, never taken for "no servers". And with **FileVault** on (a new
-Mac's default), nothing starts after an unplanned restart (a power cut, a crash) until someone types the password at
-the Mac, which also signs them in: at boot then does no more than at login. A restart you plan can skip that:
-`sudo fdesetup authrestart`.
+give `Huragok.app` Full Disk Access (System Settings → Privacy & Security → Full Disk Access), or keep them elsewhere.
+Huragok's app is signed without a developer identity (it isn't paid for), and macOS ties such an app's Full Disk Access
+to that exact build: after an update, give it again (take `Huragok.app` off the list and add it back). Kept out of those
+folders, the servers never need it. A servers folder Huragok can't read is a warning it says, never taken for "no
+servers". And with **FileVault** on (a new Mac's default), nothing starts after an unplanned restart (a power cut, a
+crash) until someone types the password at the Mac, which also signs them in: at boot then does no more than at login.
+A restart you plan can skip that: `sudo fdesetup authrestart`.
 
 **Some rules that always hold:**
 
@@ -333,6 +343,10 @@ the Mac, which also signs them in: at boot then does no more than at login. A re
   Linux, where the names clash, Huragok refuses to set its own until the Python one is off. Huragok knows its own
   entry by what's written in it, so it never takes the Python one for its own, never starts Huragok through it, and
   `huragok autostart off` or `huragok uninstall` never removes it. The same goes for any other file in that place.
+  `huragok install` there holds starting by itself until the takeover, which turns the Python one off (keeping it to
+  put back): it installs and says to run `huragok autostart boot` (or `login`) after `huragok takeover`. Never turn
+  the Python one off by hand in its window: `huragok takeover --undo` can only put back what the takeover turned off.
+  After `huragok takeover`, if nothing starts Huragok by itself, it says so, with the command that does.
 
 ---
 
@@ -2041,8 +2055,12 @@ once, by hand ([Moving over from the Python version](#moving-over-from-the-pytho
   Discord. That version isn't tried again by itself: **Install**, or `huragok update`, tries it again, and a newer
   release is still offered. **Stop Huragok** (or `huragok stop`) in those minutes is a stop, not a failure: the new
   version stays installed, and nothing starts again until you start Huragok.
-- **One previous version is kept** (`huragok.exe.old`, or `huragok.old`). Clean up offers it only once the new
-  version has run well for a couple of minutes.
+- **One previous version is kept** (`huragok.exe.old`, or `huragok.old`; on a Mac the whole app, `Huragok.app.old`
+  beside `Huragok.app`). Clean up offers it only once the new version has run well for a couple of minutes.
+- **On a Mac the new version's app goes in whole,** every file as it was signed, so its seal holds: written beside the
+  app first, then swapped with it in one step, so the app is never missing. Putting the previous version back puts its
+  whole app back. A portable copy made before 23 December 2026 (its data inside its app) is updated a file at a time, as
+  before, so its data never moves.
 - **Installed or portable only.** A copy run from where it was downloaded can't update itself, and says so.
 - **A window left open across an update** keeps working while the new version reads as it did. One that can't read
   the new version says **This window is older than Huragok: open it again.** (the console the same): close it and
@@ -2091,7 +2109,7 @@ huragok install --autostart off
 and keep the default servers folder when it asks: don't point it at the Python Huragok's servers, which the Python
 Huragok still runs (the takeover uses that folder where it is). Starting by itself comes after the takeover (step 4),
 as the window does it: until then the Python Huragok's own start at login is on, and on a Mac or Linux it holds the very
-place this Huragok's would take, so setting it now is refused. On a Mac, run the install from the app you downloaded
+place this Huragok's would take, so a start asked for now is held until the takeover (the install says so). On a Mac, run the install from the app you downloaded
 (`./Huragok.app/Contents/MacOS/huragok install --autostart off`), and until `~/.local/bin` is on your PATH (the install
 says the line that puts it there) type `~/Applications/Huragok.app/Contents/MacOS/huragok` where the lines below say
 `huragok`.
@@ -2266,7 +2284,11 @@ folder:** if the database that names it can't be read, `--remove-data` keeps the
 servers may be inside it. The installed program is shared: uninstalling a second data folder's Huragok
 (`huragok uninstall --data D:\Test`) leaves it while the default one uses it, and uninstalling the default one leaves it
 while another install's shortcut may run it (on Windows and Linux; a Mac has no shortcut to tell by). Each is said.
-On Windows, **Uninstall** in Settings › Apps runs the same `huragok uninstall`.
+On Windows, **Uninstall** in Settings › Apps runs the same `huragok uninstall`. On a Mac it takes the whole app away
+(its seal too) and the previous version kept beside it (`Huragok.app.old`), and its launch agent or launch daemon is
+let go by launchd as its file goes (the daemon asks for an administrator, as setting it up did). **If starting by
+itself can't be taken off** (that password turned down, say), nothing else is taken away, the data included, as the
+entry would start a program that's gone: it says so, and `huragok uninstall` run again in Terminal finishes it.
 
 ---
 

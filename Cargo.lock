@@ -5182,6 +5182,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "jiff",
+ "rustix 1.1.6",
  "rustls",
  "serde_json",
  "sha2",

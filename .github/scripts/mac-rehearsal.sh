@@ -780,15 +780,28 @@ taken_over() {
     [ -f "$pyhome/records/moved.json" ] || fail "$what: its marker" "records/moved.json" "none"
     grep -q '"by": *"rust"' "$pyhome/records/moved.json" || fail "$what: its marker" "\"by\": \"rust\"" "$(cat "$pyhome/records/moved.json")"
     pass "$what: its folder marked (records/moved.json, by rust), so nothing starts it there again"
-    [ ! -e "$python_item" ] || fail "$what: its start-at-login item off" "no $python_item" "it's there"
+    # The Rust Huragok's own item has the same name (install::entry::LABEL), so a takeover that starts this Huragok by
+    # itself again (as it did before an undo) writes its own there: the place may hold an item, never the Python one's
+    # (which runs start.sh)
+    local own_item=""
+    if [ -e "$python_item" ]; then
+        if grep -qF "start.sh" "$python_item"; then
+            fail "$what: its start-at-login item off" "no item running the Python Huragok's start.sh at $python_item" "$(head -c 400 "$python_item")"
+        fi
+        grep -qF "$rust_program" "$python_item" ||
+            fail "$what: the item at $python_item" "the Rust Huragok's own (running $rust_program), or none" "$(head -c 400 "$python_item")"
+        own_item=" (the Rust Huragok's own item is there in its place, running $rust_program)"
+    fi
     if [ "$system" = Darwin ] && [ "$mode" = real ]; then
         if launchctl print "gui/$uid/$label" > "$dir/launchd-after.txt" 2>&1; then
-            fail "$what: its LaunchAgent unloaded" "launchd no longer has gui/$uid/$label" "$(head -n 12 "$dir/launchd-after.txt" | tr '\n' ' ')"
-        fi
-        if launchctl list | grep -qF "$label"; then
+            if grep -qF "start.sh" "$dir/launchd-after.txt"; then
+                fail "$what: its LaunchAgent unloaded" "launchd no longer runs the Python Huragok's start.sh as gui/$uid/$label" "$(head -n 12 "$dir/launchd-after.txt" | tr '\n' ' ')"
+            fi
+            own_item="$own_item (launchd has the Rust Huragok's own under that label)"
+        elif launchctl list | grep -qF "$label"; then
             fail "$what: its LaunchAgent gone from launchctl list" "no $label" "$(launchctl list | grep -F "$label")"
         fi
-        pass "$what: its LaunchAgent unloaded and its file gone: not in launchctl list"
+        pass "$what: the Python Huragok's LaunchAgent unloaded and its file gone$own_item"
     else
         grep -qF "systemctl --user disable huragok.service" "$HURAGOK_TEST_SYSTEM_TOOLS" ||
             fail "$what: its unit disabled" "systemctl --user disable huragok.service (written down)" "$(cat "$HURAGOK_TEST_SYSTEM_TOOLS" 2>&1)"

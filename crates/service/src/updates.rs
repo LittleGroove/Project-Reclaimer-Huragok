@@ -289,6 +289,12 @@ pub fn download(rt: &tokio::runtime::Handle, version: &str, release: &Release, a
 /// `Ok` with words to say when the program is in but its app's `Info.plist` couldn't follow: the update goes on (it's
 /// handed over and watched as any other), as saying it failed left the new program in place, unwatched, to run at the
 /// next start with nothing to put it back (audit 2026-12-07, F11).
+///
+/// **The Mac's app goes in whole** (`swap::put_app`, the Mac audit of 26 December 2026): every file of the new
+/// version's app as it was signed, the app before kept beside it whole (`Huragok.app.old`). Put in a file at a time,
+/// the new program sat under the old app's seal with `huragok.old` beside it inside the app, and the seal never held
+/// after an update. A portable copy from before 23 December 2026 (its data inside its app) is still updated a file at a
+/// time.
 pub fn put_in(program: &Path, unpacked: &Unpacked, seen: Option<&Seen>) -> Result<Option<String>, String> {
     if let Some(seen) = seen
         && Seen::of(program).as_ref() != Some(seen)
@@ -298,6 +304,19 @@ pub fn put_in(program: &Path, unpacked: &Unpacked, seen: Option<&Seen>) -> Resul
              put another there since); nothing was changed. Start Huragok again to run the one there",
             program.display()
         ));
+    }
+    if let Some(app) = unpacked.app.as_deref()
+        && swap::whole_app(program).is_some()
+    {
+        let had = swap::kept(program).is_some();
+        return match swap::put_app(app, program) {
+            Ok(swap::Put::Copied(_)) => Ok(None),
+            Ok(swap::Put::Same | swap::Put::Here) => Err("the new version's app is the one already in place; nothing was changed".into()),
+            Err(error) => {
+                let why = format!("couldn't put the new version's app in place ({error})");
+                Err(if had && swap::kept(program).is_none() { format!("{why}; the previous version kept beside it is gone") } else { format!("{why}; nothing was changed") })
+            }
+        };
     }
     let kept = swap::old(program);
     let had_old = kept.is_file();

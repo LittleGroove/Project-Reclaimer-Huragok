@@ -80,7 +80,10 @@ beside it, the download as `curl` leaves it and as a browser leaves it (`.github
   runs as, starting by itself (it only looks), the firewall (it only looks), listening, and the local connection,
   for which it starts this Huragok in the background. Everything it makes is in `check-data` and `check-servers`,
   the folders named on the line: the servers folder there is empty, so no server is started, stopped or read. It
-  never runs as a second Huragok on the Python Huragok's servers: started on those, it refuses and says why.
+  never runs as a second Huragok on the Python Huragok's servers: started on those, it refuses and says why. On a Mac,
+  its line about the program also says whether macOS runs the app from a read-only copy of its own, whether it still
+  carries the quarantine of your browser's download, and whether its signature's seal holds (macOS's own `codesign`
+  checks it): with the quarantine taken off by the first line above, it should say only that the seal holds.
 - **`takeover --check`** finds the Python Huragok that's running here and says what taking over from it would do,
   step by step, and whether anything stands in the way (an older Python Huragok with no exporter for this one, for
   example). It only reads: the Python Huragok's version, settings, records and start-at-login item, and which of its

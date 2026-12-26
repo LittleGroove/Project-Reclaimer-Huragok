@@ -352,28 +352,58 @@ pub fn install(
     {
         return Err(format!("{why}. Nothing was made"));
     }
-    // The program
+    // Starting by itself beside the Python Huragok's start-at-login item, which has this entry's names on macOS and
+    // Linux: held until the takeover (which turns that item off, keeping it to put back), as the window's first start
+    // holds it, and said with what to run then. Set here, it was refused after the program was put in and the data
+    // folder made, saying to turn the item off by hand, which `takeover --undo` can't put back (the Mac rehearsal's
+    // finding, 26 December 2026)
+    let held = plan.autostart.filter(|start| *start != Start::Off).and_then(|start| plan.autostart(env).python_in_the_way().map(|item| (start, item)));
+    // The program. On a Mac, the app it runs from, whole (the Mac audit of 26 December 2026): every file as it was
+    // signed, so the seal holds, and none of the quarantine a browser's download left on it (copied out alone, the
+    // program kept that, in an app made around it with no seal)
     let shown = plan.program.display();
-    match program::put(this, &plan.program) {
+    let mut whole = program::whole_app_from(this, &plan.program);
+    let put = match &whole {
+        Some(app) => match program::put_app_from(app, &plan.program) {
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                said.push(format!("The app {} isn't copied whole ({error}): its program is put in alone", app.display()));
+                whole = None;
+                program::put(this, &plan.program)
+            }
+            put => put,
+        },
+        None => program::put(this, &plan.program),
+    };
+    match put {
         Ok(Put::Here) if plan.portable => said.push(format!("Huragok runs from {shown} (portable: this is it)")),
         Ok(Put::Here) => said.push(format!("Huragok is installed at {shown} (this is it)")),
         Ok(Put::Same) => said.push(format!("Huragok is installed at {shown} (this same build)")),
         Ok(Put::Copied(false)) => said.push(format!("Put Huragok at {shown}")),
         Ok(Put::Copied(true)) => said.push(format!(
             "Put this build at {shown}; the one before is kept beside it ({}). A Huragok running goes on with the one it started with until it's started again",
-            program::old(&plan.program).display()
+            program::kept(&plan.program).unwrap_or_else(|| program::old(&plan.program)).display()
         )),
         Err(error) => return Err(format!("couldn't put Huragok at {shown}: {error}")),
     }
-    match program::make_bundle(&plan.program, env!("CARGO_PKG_VERSION")) {
-        Ok(Some(bundle)) => said.push(format!(
-            "The app: {} ({}; or run `xattr -dr com.apple.quarantine {}`)",
-            bundle.display(),
-            program::OPEN_UNSIGNED,
-            bundle.display()
-        )),
-        Ok(None) => {}
-        Err(error) => said.push(format!("couldn't make the app around the program: {error}")),
+    match whole {
+        Some(_) => {
+            if let Some(bundle) = program::bundle_of(&plan.program) {
+                said.push(format!(
+                    "The app: {} (copied whole, as it was signed; without the quarantine a browser's download puts on it, so macOS doesn't ask about this copy again)",
+                    bundle.display()
+                ));
+            }
+        }
+        None => match program::make_bundle(&plan.program, env!("CARGO_PKG_VERSION")) {
+            Ok(Some(bundle)) => said.push(format!(
+                "The app: {} ({}; or run `xattr -dr com.apple.quarantine {}`)",
+                bundle.display(),
+                program::OPEN_UNSIGNED,
+                bundle.display()
+            )),
+            Ok(None) => {}
+            Err(error) => said.push(format!("couldn't make the app around the program: {error}")),
+        },
     }
     // On the user's PATH, so `huragok` works in any terminal (D27): installed only, never a portable copy
     if !plan.portable {
@@ -420,7 +450,7 @@ pub fn install(
         said.extend(servers_along(plan, &data, from, servers)?);
         let after = servers_folder(&data, &plan.layout);
         said.push(format!("Servers folder: {} (each server is a folder in it)", after.display()));
-        return finish(plan, runner, env, confirm, instead, running, said);
+        return finish(plan, runner, env, confirm, instead, running, held.as_ref(), said);
     }
     match &plan.servers_to {
         Some(to) if had.as_ref().is_none_or(|had| !places::same_place(&places::plain(had), &places::plain(to))) => {
@@ -446,7 +476,7 @@ pub fn install(
         _ => {}
     }
     said.push(format!("Servers folder: {} (each server is a folder in it)", servers_folder(&data, &plan.layout).display()));
-    finish(plan, runner, env, confirm, instead, running, said)
+    finish(plan, runner, env, confirm, instead, running, held.as_ref(), said)
 }
 
 /// Where a switch's servers go (a fix of 2026-12-23: switching folders never moved them): `from` is where the
@@ -507,6 +537,7 @@ fn servers_along(plan: &Plan, data: &DataFolder, from: &Path, servers: &Path) ->
 }
 
 /// The rest of an install, once the data and servers folders are set: the shortcut and starting by itself.
+#[allow(clippy::too_many_arguments)] // the install's plan, its questions, and how it stands so far
 fn finish(
     plan: &Plan,
     runner: &mut dyn Runner,
@@ -514,6 +545,7 @@ fn finish(
     confirm: &mut dyn FnMut(&str) -> bool,
     instead: &mut dyn FnMut(&BootRefused) -> bool,
     running: bool,
+    held: Option<&(Start, PathBuf)>,
     mut said: Vec<String>,
 ) -> Result<Vec<String>, String> {
     // Where it's found
@@ -533,7 +565,11 @@ fn finish(
         }
         said.extend(lines);
     }
-    // Starting by itself
+    // Starting by itself (held until the takeover beside the Python Huragok's item)
+    if let Some((start, item)) = held {
+        said.push(crate::autostart::waits_for_takeover(item, *start));
+        return Ok(said);
+    }
     match plan.autostart {
         Some(start) => {
             let start = match autostart.set_or_login(start, runner, confirm, instead) {
@@ -584,8 +620,11 @@ fn finish(
 /// install's: it's kept, and said, while another may run it (the audit of 7 December 2026, F9, both ways: a `--data`
 /// install's uninstall while the default install's Huragok runs it, and the default's while another install's shortcut
 /// may run it).
-/// Takes the installed copy away: each step said, and whether any couldn't be done.
-fn take_away(plan: &Plan, this: &Path, runner: &mut dyn Runner, env: &dyn Fn(&str) -> Option<String>, confirm: &mut dyn FnMut(&str) -> bool) -> (Vec<String>, bool) {
+/// Takes the installed copy away: each step said, whether any couldn't be done, and whether it stopped before taking
+/// anything away because starting by itself is still set up: an entry left would start a program that isn't there at
+/// every boot (F9's rule), and a Mac's LaunchDaemon left so is started again by launchd every 10 seconds, for good (the
+/// Mac audit of 26 December 2026: its administrator's password turned down, or no terminal and no window to ask in).
+fn take_away(plan: &Plan, this: &Path, runner: &mut dyn Runner, env: &dyn Fn(&str) -> Option<String>, confirm: &mut dyn FnMut(&str) -> bool) -> (Vec<String>, bool, bool) {
     let mut said = Vec::new();
     let mut failed = false;
     let mut autostart = plan.autostart(env);
@@ -595,6 +634,13 @@ fn take_away(plan: &Plan, this: &Path, runner: &mut dyn Runner, env: &dyn Fn(&st
             Err(why) => {
                 failed = true;
                 said.push(format!("Couldn't take off starting by itself: {why}"));
+                if autostart.state(runner) != Start::Off {
+                    said.push(format!(
+                        "Nothing else was taken away, so its entry still starts a program that's there: run `huragok uninstall` again{}",
+                        if plan.layout.system == crate::entry::System::MacOs { " in Terminal, where sudo asks for an administrator's password" } else { "" }
+                    ));
+                    return (said, failed, true);
+                }
             }
         }
     }
@@ -669,7 +715,7 @@ fn take_away(plan: &Plan, this: &Path, runner: &mut dyn Runner, env: &dyn Fn(&st
             }
         }
     }
-    (said, failed)
+    (said, failed, false)
 }
 
 /// After the installed copy's data went into a portable folder (`huragok install --portable` from it): the installed
@@ -711,7 +757,13 @@ pub fn uninstall(
     // servers folder inside the data folder was deleted with it (the audit of 7 December 2026, F2)
     let setting = servers_setting_as_it_is(&data);
     let servers = places::plain(&setting.clone().ok().flatten().unwrap_or_else(|| plan.layout.servers.clone()));
-    let (mut said, mut failed) = take_away(plan, this, runner, env, confirm);
+    let (mut said, mut failed, stopped) = take_away(plan, this, runner, env, confirm);
+    if stopped {
+        if data.root().exists() {
+            said.push(format!("Kept the data folder {} too: nothing is taken away while starting by itself still runs Huragok", data.root().display()));
+        }
+        return Uninstalled { said, failed };
+    }
     match &setting {
         Err(why) if remove_data && data.root().exists() => {
             failed = true;

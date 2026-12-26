@@ -26,6 +26,11 @@ http = "1.5.0"
 bytes = "1.12.2"
 tokio = { version = "1.54.1", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
 
+[target.'cfg(unix)'.dependencies]
+# The Mac's app swapped whole in one step (`renameatx_np`'s RENAME_SWAP; Linux's RENAME_EXCHANGE in the tests), so its
+# path never names nothing, even for a moment. Already in the program through `process` and `service`.
+rustix = { version = "1.1.6", features = ["fs"] }
+
 [features]
 # A fake GitHub (its releases API and their assets, over plain http on this computer), for tests here and in the
 # crates that run the updater. Never shipped.

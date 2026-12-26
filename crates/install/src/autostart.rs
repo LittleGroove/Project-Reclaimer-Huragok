@@ -396,8 +396,9 @@ pub const LOGIN_INSTEAD: &str = "Start Huragok when you sign in instead?";
 /// until someone types the password. Only on macOS.
 pub const MAC_AT_BOOT: &str = "On a Mac, at boot: (1) macOS keeps a program started at boot out of Desktop, Documents, \
      Downloads, iCloud Drive and other drives until it has Full Disk Access: if the servers or Huragok's folder are in one \
-     of those, give Huragok.app Full Disk Access (System Settings, Privacy & Security, Full Disk Access), or keep them \
-     elsewhere. (2) With FileVault on (a new Mac's default), nothing starts after an unplanned restart (a power cut, a \
+     of those, give Huragok.app Full Disk Access (System Settings, Privacy & Security, Full Disk Access), again after each \
+     update (macOS ties it to the exact build of an app signed as Huragok is), or keep them elsewhere. (2) With FileVault \
+     on (a new Mac's default), nothing starts after an unplanned restart (a power cut, a \
      crash) until someone types the password at the Mac, which also signs them in: at boot then does no more than at \
      login. A restart you plan can skip it: sudo fdesetup authrestart.";
 
@@ -429,6 +430,18 @@ pub fn earlier_boot_task(task: &str) -> String {
         "{task} is a task at boot an earlier copy of Huragok made: on Windows Huragok starts by itself at login only now \
          (decided 24 December 2026). `huragok autostart login` takes it off and starts Huragok when you sign in (or \
          `huragok autostart off`); taking it off needs an administrator, so Windows asks"
+    )
+}
+
+/// Said where starting by itself `start` waits for the takeover from the Python Huragok, whose start-at-login item at
+/// `item` holds this entry's place ([`Autostart::python_in_the_way`]): what to run once it's taken over.
+pub fn waits_for_takeover(item: &Path, start: Start) -> String {
+    format!(
+        "Starting by itself ({}) waits for the takeover: the Python Huragok's start-at-login item at {} has this entry's \
+         name, and the takeover turns it off, keeping it to put back. After `huragok takeover`, run `huragok autostart {}`",
+        start.said(),
+        item.display(),
+        start.word()
     )
 }
 
@@ -667,6 +680,34 @@ impl Autostart {
         }
     }
 
+    /// macOS: what launchd says of this entry's job, for the self-test (the Mac audit of 26 December 2026: what only a
+    /// Mac can show, written where the report carries it): whether launchd has it loaded, its state and process, how it
+    /// last ended, and the program it runs when that isn't the entry's (launchd keeps a job as it was loaded, the entry's
+    /// file written since read at its next load). `None` elsewhere, and when it doesn't start by itself.
+    pub fn launchd(&self, runner: &mut dyn Runner) -> Option<String> {
+        if self.layout.system != System::MacOs {
+            return None;
+        }
+        let label = &self.names.label;
+        let (target, not_loaded) = match self.state(runner) {
+            Start::Off => return None,
+            Start::Boot => (
+                format!("system/{label}"),
+                "it loads when the Mac next starts (`huragok autostart boot` loads it now, asking for an administrator)",
+            ),
+            Start::Login => (
+                format!("gui/{}/{label}", uid()),
+                "nobody is signed in at the Mac (an entry at login runs only in a signed-in session), or it was written since the last sign-in",
+            ),
+        };
+        let ran = run(runner, &Call::new("launchctl", &["print", &target]));
+        Some(if ran.ok {
+            format!("launchd ({target}): {}", launchd_said(&ran.said, &self.entry.program))
+        } else {
+            format!("launchd hasn't loaded {target} (`launchctl print`: {}): {not_loaded}", tail(&ran.said))
+        })
+    }
+
     /// The entry's text for `start` (on Windows always the task at login: there's no other).
     pub fn text(&self, start: Start) -> String {
         match self.layout.system {
@@ -849,18 +890,32 @@ impl Autostart {
         let Ok(text) = std::fs::read_to_string(item) else { return Ok(()) };
         match self.layout.system {
             System::Windows => said.push(format!(
-                "The Python version also starts at login, from {}: turn it off in its window (W) once this Huragok takes over, or both start",
+                "The Python version also starts at login, from {}: `huragok takeover` turns it off as this Huragok takes over (keeping it to put back), or both start",
                 item.display()
             )),
             _ if text.contains("start.sh") => {
                 return Err(format!(
-                    "the Python version's start-at-login item is at {} (it runs start.sh): turn it off in its window (W) first; Huragok never replaces it",
+                    "the Python version's start-at-login item is at {} (it runs start.sh), with this entry's name: starting by itself is set after the takeover, which turns it off keeping it to put back (`huragok takeover`, then this again); Huragok never replaces it",
                     item.display()
                 ));
             }
             _ => {}
         }
         Ok(())
+    }
+
+    /// The Python Huragok's start-at-login item, when it holds this entry's place: on macOS and Linux the default data
+    /// folder's LaunchAgent and unit have its names, so starting by itself is set only after the takeover, which turns
+    /// the item off keeping it to put back (`huragok takeover --undo` puts it back; one turned off by hand in its window
+    /// can't be). Where it is; `None` on Windows (its item has another name: only said), for another data folder's
+    /// entry, or when there's none.
+    pub fn python_in_the_way(&self) -> Option<PathBuf> {
+        if !self.default || self.layout.system == System::Windows {
+            return None;
+        }
+        let item = self.layout.python_startup.as_ref()?;
+        let text = std::fs::read_to_string(item).ok()?;
+        entry::is_python_item(&text).then(|| item.clone())
     }
 
     /// Something else in the place `start` writes this entry (the Python version's item, a file of the host's): never
@@ -1199,7 +1254,23 @@ impl Autostart {
                     return Err("there's no LaunchAgent of Huragok's own".into());
                 };
                 let domain = format!("gui/{}", uid());
-                if run(runner, &Call::new("launchctl", &["kickstart", &format!("{domain}/{}", self.names.label)])).ok {
+                let target = format!("{domain}/{}", self.names.label);
+                // launchd keeps a job as it was loaded: one loaded from another file under this label (the Python
+                // version's item, whose unloading the takeover couldn't do, or this entry before its program changed)
+                // is let go first, so the start runs this entry's program and never the Python Huragok (the Mac audit
+                // of 26 December 2026; the pre-release audit's release-blocker 2 at launchd's end)
+                let print = run(runner, &Call::new("launchctl", &["print", &target]));
+                let other = print.ok.then(|| launchd_value(&print.said, "program")).flatten().filter(|runs| *runs != self.entry.program);
+                if other.is_some() {
+                    let _ = run(runner, &Call::new("launchctl", &["bootout", &target]));
+                    // Gone once its process has ended (a moment); loaded again too soon, launchd would refuse it
+                    for _ in 0..50 {
+                        if !run(runner, &Call::new("launchctl", &["print", &target])).ok {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                } else if run(runner, &Call::new("launchctl", &["kickstart", &target])).ok {
                     return Ok(());
                 }
                 Call::new("launchctl", &["bootstrap", &domain, &agent.to_string_lossy()])
@@ -1208,6 +1279,39 @@ impl Autostart {
         let ran = run(runner, &call);
         if ran.ok { Ok(()) } else { Err(format!("`{}` didn't work: {}", call.line(), tail(&ran.said))) }
     }
+}
+
+/// What `launchctl print`'s answer for a job says, in a line: its state and process, how many times launchd ran it,
+/// how it last ended, and the program it runs when that isn't `program`, the entry's. Its answer is for people, not
+/// programs (its words may change between macOS versions): only the job's own `key = value` lines are read (one tab
+/// in), and anything not found is left out.
+pub fn launchd_said(print: &str, program: &str) -> String {
+    let value = |key: &str| launchd_value(print, key);
+    let mut said = vec![value("state").unwrap_or_else(|| "loaded".into())];
+    if let Some(pid) = value("pid") {
+        said.push(format!("process {pid}"));
+    }
+    if let Some(runs) = value("runs") {
+        said.push(format!("started {runs} time{} since it was loaded", if runs == "1" { "" } else { "s" }));
+    }
+    if let Some(code) = value("last exit code") {
+        said.push(format!("last exit code {code}"));
+    }
+    if let Some(signal) = value("last terminating signal") {
+        said.push(format!("last ended by {signal}"));
+    }
+    if let Some(runs) = value("program").filter(|runs| runs != program) {
+        said.push(format!("it runs {runs} as it was loaded, while its file names {program}: the file is read at its next load"));
+    }
+    said.join(", ")
+}
+
+/// One of a job's own `key = value` lines in `launchctl print`'s answer (one tab in: never one of a block inside it).
+fn launchd_value(print: &str, key: &str) -> Option<String> {
+    print.lines().filter(|line| line.starts_with('\t') && !line.starts_with("\t\t")).find_map(|line| {
+        let (name, value) = line.trim().split_once(" = ")?;
+        (name == key).then(|| value.trim().to_string())
+    })
 }
 
 fn display(path: Option<PathBuf>) -> String {

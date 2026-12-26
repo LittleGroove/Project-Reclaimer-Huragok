@@ -95,12 +95,13 @@ pub fn package(spec: &Spec) -> Result<Made, String> {
     std::fs::create_dir_all(spec.out).map_err(|error| format!("couldn't make {}: {error}", spec.out.display()))?;
     let mut notes = Vec::new();
     let packed = match spec.system {
-        System::Windows => Packed { file: spec.program.to_vec(), program: spec.program.to_vec(), plist: None },
+        System::Windows => Packed { file: spec.program.to_vec(), program: spec.program.to_vec(), plist: None, app: None },
         System::Linux => Packed {
             file: archive::tar_gz(asset::LINUX_PROGRAM, spec.program, 0o755, spec.time)
                 .map_err(|error| format!("couldn't write the .tar.gz: {error}"))?,
             program: spec.program.to_vec(),
             plist: None,
+            app: None,
         },
         System::MacOs => {
             let stage = spec.out.join(format!(".stage-{}", std::process::id()));
@@ -120,6 +121,8 @@ struct Packed {
     file: Vec<u8>,
     program: Vec<u8>,
     plist: Option<Vec<u8>>,
+    /// The Mac's app, every file of it as signed: the updater puts it in whole (`updates::swap::put_app`).
+    app: Option<Vec<updates::swap::AppFile>>,
 }
 
 /// The app laid out in `stage`, signed when asked, zipped.
@@ -135,7 +138,9 @@ fn mac(spec: &Spec, stage: &Path, notes: &mut Vec<String>) -> Result<Packed, Str
     let program = std::fs::read(app.join(app::PROGRAM)).map_err(failed)?;
     let plist = std::fs::read(app.join(app::PLIST)).map_err(failed)?;
     let file = archive::zip(&app::entries(&app).map_err(failed)?, spec.time)?;
-    Ok(Packed { file, program, plist: Some(plist) })
+    // As the updater and installing read an app: every file of it, its seal's included
+    let whole = updates::swap::read_app(&app).map_err(failed)?;
+    Ok(Packed { file, program, plist: Some(plist), app: Some(whole) })
 }
 
 /// `program` is one for `system`'s file: that system's and its CPU's, and on Windows carrying `version` for Explorer
@@ -179,6 +184,12 @@ fn read_back(name: &str, packed: &Packed, spec: &Spec, reads_as: System) -> Resu
     }
     if unpacked.info_plist != packed.plist {
         return Err(format!("the Info.plist the updater takes out of {name} isn't the app's"));
+    }
+    // The app whole, as the updater puts it in: every file as it was signed (a file missing or changed breaks its
+    // seal on the Mac it's put on). Modes aside: a Windows build of xtask reads none
+    let places = |app: &Option<Vec<updates::swap::AppFile>>| app.as_ref().map(|files| files.iter().map(|file| (file.path.clone(), file.bytes.clone())).collect::<Vec<_>>());
+    if places(&unpacked.app) != places(&packed.app) {
+        return Err(format!("the app the updater takes out of {name} isn't the app, every file of it as it was signed"));
     }
     Ok(())
 }

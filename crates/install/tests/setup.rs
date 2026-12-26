@@ -269,6 +269,126 @@ fn a_portable_folder_holds_the_program_its_data_and_its_servers_and_a_macs_app_n
     assert_eq!(install::setup::portable_refused(&app), None);
 }
 
+/// A downloaded app's files: its program, `Info.plist`, icon and signature's seal, `version` in each.
+fn downloaded_app(app: &Path, version: &str) {
+    for (path, text) in [
+        ("Info.plist", format!("<plist>{version}</plist>")),
+        ("MacOS/huragok", format!("the program, {version}")),
+        ("Resources/Huragok.icns", format!("the mark, {version}")),
+        ("_CodeSignature/CodeResources", format!("the seal of {version}")),
+    ] {
+        let file = app.join("Contents").join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+}
+
+/// The Mac audit of 26 December 2026: installing copied the program alone out of the app (with the quarantine a
+/// browser's download leaves on it) into an app made around it, with no seal; uninstalling then left the seal of an
+/// app copied whole, a broken `Huragok.app` in Applications. The app goes in whole, the one before kept whole beside
+/// it, and uninstalling takes both away. The Mac's places on every system.
+#[test]
+fn on_a_mac_the_app_is_installed_whole_and_uninstalled_whole() {
+    use updates::swap::read_app;
+    let root = root("mac-app-whole");
+    let env = env_of(&root.join("home"));
+    let layout = Layout::of(System::MacOs, &env);
+    let installed = root.join("home").join("Applications").join("Huragok.app");
+    assert_eq!(layout.program(), installed.join("Contents").join("MacOS").join("huragok"));
+    let first = root.join("Downloads").join("Huragok.app");
+    downloaded_app(&first, "1");
+    std::fs::write(first.join("Contents").join("MacOS").join("huragok.old"), b"what an older update left").unwrap();
+    let this = first.join("Contents").join("MacOS").join("huragok");
+    let said = install::setup::install(&plan(&layout, false), &this, &mut Nothing, &env, &mut |_| false, &mut |_| false).unwrap();
+    assert!(said.iter().any(|line| line.contains("copied whole, as it was signed")), "{said:#?}");
+    assert_eq!(read_app(&installed).unwrap(), read_app(&first).unwrap(), "every file of the app as it was, nothing else");
+    assert!(installed.join("Contents").join("_CodeSignature").join("CodeResources").is_file());
+    assert!(!installed.join("Contents").join("MacOS").join("huragok.old").exists());
+    // A newer download installed over it: the one before kept whole beside it
+    let second = root.join("Downloads 2").join("Huragok.app");
+    downloaded_app(&second, "2");
+    let said = install::setup::install(&plan(&layout, false), &second.join("Contents").join("MacOS").join("huragok"), &mut Nothing, &env, &mut |_| false, &mut |_| false).unwrap();
+    let old_app = root.join("home").join("Applications").join("Huragok.app.old");
+    assert!(said.iter().any(|line| line.contains(&format!("the one before is kept beside it ({})", old_app.display()))), "{said:#?}");
+    assert_eq!(read_app(&installed).unwrap(), read_app(&second).unwrap());
+    assert_eq!(read_app(&old_app).unwrap(), read_app(&first).unwrap());
+    // Run from the installed app: it's there already
+    let said = install::setup::install(&plan(&layout, false), &layout.program(), &mut Nothing, &env, &mut |_| false, &mut |_| false).unwrap();
+    assert!(said.iter().any(|line| line.contains("(this is it)")), "{said:#?}");
+    // Uninstalled: the app, its seal and the one kept beside it, all gone; the downloads untouched
+    let done = uninstall(&plan(&layout, false), &first.join("Contents").join("MacOS").join("huragok"), &mut Nothing, &env, false, &mut |_| false);
+    assert!(!installed.exists() && !old_app.exists(), "{:#?}", done.said);
+    assert!(first.join("Contents").join("_CodeSignature").join("CodeResources").is_file() && second.join("Contents").join("MacOS").join("huragok").is_file());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The Mac audit of 26 December 2026: an uninstall whose LaunchDaemon couldn't be taken off (the administrator's
+/// password turned down, or no terminal and no window to ask in) went on to take the program away, leaving a daemon
+/// launchd starts again every 10 seconds, for good, on a program that isn't there (F9's rule: an entry never starts a
+/// program that's gone). It stops instead, saying how to finish, and takes nothing else away, the data included.
+#[test]
+fn an_uninstall_whose_start_at_boot_cant_be_taken_off_takes_nothing_else_away() {
+    let root = root("mac-daemon-left");
+    let env = env_of(&root.join("home"));
+    let mut layout = Layout::of(System::MacOs, &env);
+    layout.daemons = Some(root.join("LaunchDaemons"));
+    let downloaded = root.join("Downloads").join("Huragok.app");
+    downloaded_app(&downloaded, "1");
+    let this = downloaded.join("Contents").join("MacOS").join("huragok");
+    install::setup::install(&plan(&layout, false), &this, &mut Nothing, &env, &mut |_| false, &mut |_| false).unwrap();
+    let autostart = plan(&layout, false).autostart(&env);
+    let daemon = autostart.daemon_file().unwrap();
+    std::fs::create_dir_all(daemon.parent().unwrap()).unwrap();
+    std::fs::write(&daemon, autostart.text(install::Start::Boot)).unwrap();
+    assert_eq!(autostart.state(&mut Nothing), install::Start::Boot);
+    // Every tool refused: macOS's administrator prompt doesn't go through
+    let done = uninstall(&plan(&layout, false), &this, &mut Nothing, &env, true, &mut |_| false);
+    assert!(done.failed, "{:#?}", done.said);
+    assert!(done.said.iter().any(|line| line.starts_with("Couldn't take off starting by itself")), "{:#?}", done.said);
+    assert!(done.said.iter().any(|line| line.starts_with("Nothing else was taken away") && line.contains("in Terminal, where sudo asks")), "{:#?}", done.said);
+    assert!(daemon.is_file() && layout.program().is_file(), "the daemon still runs a program that's there: {:#?}", done.said);
+    assert!(layout.data.is_dir(), "the data kept too, though its removal was asked: {:#?}", done.said);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The Mac rehearsal's finding of 26 December 2026: `huragok install --autostart login|boot` beside the Python
+/// Huragok's start-at-login item (the same names as this install's entry on macOS and Linux) was refused after the
+/// program was put in and the data folder made, saying to turn the item off by hand, which `takeover --undo` can't put
+/// back (on Linux it exited 1; on a Mac at boot, then at login instead, were refused and the install stood). Starting
+/// by itself is held until the takeover, as the window's first start holds it: the install goes through, the Python
+/// item is untouched, nothing is set or started, and what to run after the takeover is said.
+#[test]
+fn an_install_beside_the_python_versions_item_holds_starting_by_itself_until_the_takeover() {
+    for system in [System::Linux, System::MacOs] {
+        for start in [install::Start::Boot, install::Start::Login] {
+            let root = root(&format!("held-{}-{}", system.name(), start.word()));
+            // As a host's own session has it: who the entry would run as
+            let home = env_of(&root.join("home"));
+            let env = move |name: &str| if name == "USER" { Some("u".to_string()) } else { home(name) };
+            let mut layout = Layout::of(system, &env);
+            layout.daemons = Some(root.join("LaunchDaemons"));
+            layout.lingering = Some(root.join("linger"));
+            let item = layout.python_startup.clone().unwrap();
+            let python = "[Unit]\nDescription=Huragok\n\n[Service]\nExecStart=\"/home/u/huragok/start.sh\" start --no-menu\n<string>/Users/u/huragok/start.sh</string>\n";
+            std::fs::create_dir_all(item.parent().unwrap()).unwrap();
+            std::fs::write(&item, python).unwrap();
+            let downloaded = root.join("Downloads").join(layout.program().file_name().unwrap());
+            std::fs::create_dir_all(downloaded.parent().unwrap()).unwrap();
+            std::fs::write(&downloaded, b"the program").unwrap();
+            let asked = Plan { autostart: Some(start), ..plan(&layout, false) };
+            let said = install::setup::install(&asked, &downloaded, &mut Nothing, &env, &mut |_| false, &mut |_| panic!("nothing offered")).unwrap();
+            let held = said.last().unwrap();
+            assert!(held.starts_with(&format!("Starting by itself ({}) waits for the takeover", start.said())), "{system:?}: {said:#?}");
+            assert!(held.ends_with(&format!("After `huragok takeover`, run `huragok autostart {}`", start.word())), "{said:#?}");
+            assert!(layout.program().is_file() && layout.data.join("huragok.db").is_file(), "the install went through: {said:#?}");
+            assert_eq!(std::fs::read_to_string(&item).unwrap(), python, "the Python Huragok's item untouched");
+            assert_eq!(asked.autostart(&env).state(&mut Nothing), install::Start::Off, "nothing set");
+            assert!(!root.join("LaunchDaemons").exists(), "no LaunchDaemon either");
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+}
+
 /// A Mac's portable copy from before 23 December 2026 kept its data inside its app: it keeps working (found, its entry
 /// runs its program), and a copy laid out the new way wins.
 #[test]

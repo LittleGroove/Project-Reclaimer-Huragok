@@ -1,26 +1,31 @@
 //! The program out of a release's file (D25), checked before anything changes: the bare `huragok.exe` as it is; the
-//! Mac's `Huragok.app` from its `.zip` (the program, `Contents/MacOS/huragok`, and its `Info.plist`); Linux's
-//! `huragok` from its `.tar.gz`. Each must be a program for its system (Windows' `MZ`, a Mach-O, an ELF), or it's
-//! refused as not what it says.
+//! Mac's `Huragok.app` from its `.zip` (the program, `Contents/MacOS/huragok`, and its `Info.plist`, and every file of
+//! the app, which the updater puts in whole: `swap::put_app`); Linux's `huragok` from its `.tar.gz`. Each must be a
+//! program for its system (Windows' `MZ`, a Mach-O, an ELF), or it's refused as not what it says.
 //!
 //! Only the files named are read out, into memory, never written where the archive says: a name in an archive never
-//! becomes a path here. A zip's stored and deflated files and a tar's plain, GNU long-name and pax entries are read;
-//! anything else in an archive is passed over.
+//! becomes a path here. The Mac's app's files keep their places inside the app, each a plain name under `Contents/`
+//! (`swap::plain_inside`), or the download is refused; a link in it is refused too. A zip's stored and deflated files
+//! and a tar's plain, GNU long-name and pax entries are read; anything else in an archive is passed over.
 
 use std::io::Read;
 
+use crate::swap::{self, AppFile};
 use crate::target::System;
 
 /// The most a program may unpack to (a zip bomb stops here).
 pub const MOST_UNPACKED: u64 = 300_000_000;
 
 /// What a release's file holds for this system.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unpacked {
     /// The program.
     pub program: Vec<u8>,
     /// The Mac's app's `Info.plist`, when the zip has one.
     pub info_plist: Option<Vec<u8>>,
+    /// The Mac's app, every file of it (the program and its `Info.plist` among them), to be put in whole
+    /// (`swap::put_app`); `None` for a file that isn't an app.
+    pub app: Option<Vec<AppFile>>,
 }
 
 /// The program in `bytes`, a file called `name` from a release, for `system`.
@@ -29,9 +34,9 @@ pub fn unpack(name: &str, bytes: &[u8], system: System) -> Result<Unpacked, Stri
     let unpacked = if lower.ends_with(".zip") {
         from_zip(bytes)?
     } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
-        Unpacked { program: from_tar_gz(bytes)?, info_plist: None }
+        Unpacked { program: from_tar_gz(bytes)?, ..Unpacked::default() }
     } else {
-        Unpacked { program: bytes.to_vec(), info_plist: None }
+        Unpacked { program: bytes.to_vec(), ..Unpacked::default() }
     };
     if !runs_on(&unpacked.program, system) {
         return Err(format!("{name} isn't a program for {}; nothing was changed", system.name()));
@@ -66,7 +71,15 @@ struct Entry {
     packed: u64,
     size: u64,
     local: usize,
+    /// Its Unix mode, file type included, when the zip was made on Unix (`ditto`, `cargo xtask package`); `None` for
+    /// a zip made elsewhere.
+    unix: Option<u32>,
 }
+
+/// A Unix mode's file type: a link.
+const LINK: u32 = 0o120_000;
+/// A Unix mode's file type bits.
+const KIND: u32 = 0o170_000;
 
 fn zip_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
     let broken = || "the download isn't a zip file; nothing was changed".to_string();
@@ -83,6 +96,7 @@ fn zip_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
         if u32_at(bytes, at) != Some(0x0201_4b50) {
             return Err(broken());
         }
+        let made_on = u16_at(bytes, at + 4).ok_or_else(broken)? >> 8;
         let method = u16_at(bytes, at + 10).ok_or_else(broken)?;
         let crc = u32_at(bytes, at + 16).ok_or_else(broken)?;
         let packed = u64::from(u32_at(bytes, at + 20).ok_or_else(broken)?);
@@ -90,9 +104,12 @@ fn zip_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
         let name_len = u16_at(bytes, at + 28).ok_or_else(broken)?;
         let extra_len = u16_at(bytes, at + 30).ok_or_else(broken)?;
         let comment_len = u16_at(bytes, at + 32).ok_or_else(broken)?;
+        let external = u32_at(bytes, at + 38).ok_or_else(broken)?;
         let local = u32_at(bytes, at + 42).ok_or_else(broken)? as usize;
         let name = bytes.get(at + 46..at + 46 + name_len).ok_or_else(broken)?;
-        entries.push(Entry { name: String::from_utf8_lossy(name).replace('\\', "/"), method, crc, packed, size, local });
+        // Unix (3) keeps the mode in the external attributes' upper half
+        let unix = (made_on == 3).then_some(external >> 16).filter(|mode| *mode != 0);
+        entries.push(Entry { name: String::from_utf8_lossy(name).replace('\\', "/"), method, crc, packed, size, local, unix });
         at += 46 + name_len + extra_len + comment_len;
     }
     Ok(entries)
@@ -142,7 +159,36 @@ fn from_zip(bytes: &[u8]) -> Result<Unpacked, String> {
         .find(|entry| in_app(entry, "Contents/MacOS/huragok"))
         .ok_or_else(|| "the download has no Huragok.app/Contents/MacOS/huragok in it; nothing was changed".to_string())?;
     let plist = entries.iter().find(|entry| in_app(entry, "Contents/Info.plist"));
-    Ok(Unpacked { program: zip_read(bytes, program)?, info_plist: plist.map(|entry| zip_read(bytes, entry)).transpose()? })
+    // The app whole: every file under the program's app, in its place inside it
+    let top = program.name.trim_start_matches('/').strip_suffix("Contents/MacOS/huragok").unwrap_or_default().to_string();
+    let mut app = Vec::new();
+    let mut total = 0u64;
+    for entry in &entries {
+        let Some(inside) = entry.name.trim_start_matches('/').strip_prefix(top.as_str()) else { continue };
+        if entry.unix.is_some_and(|mode| mode & KIND == LINK) {
+            return Err(format!("the download's app holds a link ({inside}); nothing was changed"));
+        }
+        if inside.is_empty() || inside.ends_with('/') {
+            continue; // a folder: made as its files are written
+        }
+        if !swap::plain_inside(inside) {
+            return Err(format!("the download's app holds {inside:?}, a name Huragok doesn't write; nothing was changed"));
+        }
+        total += entry.size;
+        if total > MOST_UNPACKED {
+            return Err("the download's app unpacks to more than Huragok ever is; nothing was changed".to_string());
+        }
+        // The program and what's beside it run, whatever the zip says; the rest as the zip says, or read-only to all but
+        // its owner
+        let mode = if inside.starts_with("Contents/MacOS/") {
+            0o755
+        } else {
+            entry.unix.map(|mode| mode & 0o777).filter(|mode| *mode != 0).unwrap_or_else(|| swap::usual_mode(inside))
+        };
+        app.push(AppFile { path: inside.to_string(), bytes: zip_read(bytes, entry)?, mode });
+    }
+    app.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(Unpacked { program: zip_read(bytes, program)?, info_plist: plist.map(|entry| zip_read(bytes, entry)).transpose()?, app: Some(app) })
 }
 
 fn octal(field: &[u8]) -> Option<u64> {
@@ -216,11 +262,18 @@ pub mod make {
         crc.sum()
     }
 
-    /// A zip of `files` (name, contents), each deflated.
+    /// A zip of `files` (name, contents), each deflated, made as on Windows (no Unix modes).
     pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let files: Vec<(&str, &[u8], Option<u32>)> = files.iter().map(|(name, data)| (*name, *data, None)).collect();
+        zip_with_modes(&files)
+    }
+
+    /// A zip of `files` (name, contents, Unix mode with its file type, as `ditto` and `cargo xtask package` write it),
+    /// each deflated.
+    pub fn zip_with_modes(files: &[(&str, &[u8], Option<u32>)]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut central = Vec::new();
-        for (name, data) in files {
+        for (name, data, mode) in files {
             let mut packed = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
             packed.write_all(data).unwrap();
             let packed = packed.finish().unwrap();
@@ -228,7 +281,8 @@ pub mod make {
             let head = |out: &mut Vec<u8>, central: bool| {
                 if central {
                     out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-                    out.extend_from_slice(&20u16.to_le_bytes()); // made by
+                    // made by: on Unix (3) when it keeps a mode, else on MS-DOS (0)
+                    out.extend_from_slice(&(if mode.is_some() { 0x0314u16 } else { 20u16 }).to_le_bytes());
                 } else {
                     out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
                 }
@@ -243,7 +297,7 @@ pub mod make {
                 out.extend_from_slice(&0u16.to_le_bytes()); // extra
                 if central {
                     out.extend_from_slice(&[0; 6]); // comment, disk, internal attributes
-                    out.extend_from_slice(&0u32.to_le_bytes()); // external attributes
+                    out.extend_from_slice(&(mode.unwrap_or(0) << 16).to_le_bytes()); // external attributes
                     out.extend_from_slice(&local.to_le_bytes());
                 }
                 out.extend_from_slice(name.as_bytes());
@@ -312,7 +366,7 @@ mod tests {
     #[test]
     fn the_bare_exe_is_taken_as_it_is_once_its_a_windows_program() {
         let exe = make::program(System::Windows, "0.8.0");
-        assert_eq!(unpack("huragok.exe", &exe, System::Windows).unwrap(), Unpacked { program: exe.clone(), info_plist: None });
+        assert_eq!(unpack("huragok.exe", &exe, System::Windows).unwrap(), Unpacked { program: exe.clone(), info_plist: None, app: None });
         let refused = unpack("huragok.exe", b"<html>a page, not a program</html>", System::Windows).unwrap_err();
         assert_eq!(refused, "huragok.exe isn't a program for Windows; nothing was changed");
         assert!(unpack("huragok.exe", &make::program(System::Linux, "x"), System::Windows).is_err());
@@ -334,6 +388,59 @@ mod tests {
         let python = make::zip(&[("engine/huragok/__init__.py", b"__version__ = \"0.7.3\"")]);
         assert!(unpack("huragok-0.7.3.zip", &python, System::MacOs).unwrap_err().contains("no Huragok.app/Contents/MacOS/huragok"));
         assert!(unpack("x.zip", b"not a zip at all", System::MacOs).unwrap_err().contains("isn't a zip"));
+    }
+
+    /// The Mac audit of 26 December 2026: the updater took only the program and the `Info.plist` out of the app, and
+    /// put them under the old app's seal, which then held a program it never signed. Every file of the app comes out,
+    /// in its place inside it, for the app to go in whole.
+    #[test]
+    fn the_macs_app_comes_out_of_its_zip_whole_each_file_in_its_place() {
+        let program = make::program(System::MacOs, "0.8.1");
+        let (file, folder) = (Some(0o100_644), Some(0o040_755));
+        let zip = make::zip_with_modes(&[
+            ("Huragok.app/", b"", folder),
+            ("Huragok.app/Contents/", b"", folder),
+            ("Huragok.app/Contents/Info.plist", b"<plist>0.8.1</plist>", file),
+            ("Huragok.app/Contents/MacOS/huragok", &program, file), // the zip says 644: the program runs all the same
+            ("Huragok.app/Contents/Resources/Huragok.icns", b"icns", Some(0o100_600)),
+            ("Huragok.app/Contents/_CodeSignature/CodeResources", b"<plist>seal</plist>", file),
+            ("README.txt", b"read me", file),
+            ("__MACOSX/Huragok.app/Contents/._Info.plist", b"Finder's", file),
+        ]);
+        let unpacked = unpack("huragok-0.8.1-macos-arm64.zip", &zip, System::MacOs).unwrap();
+        assert_eq!(unpacked.program, program);
+        let app: Vec<(&str, &[u8], u32)> = unpacked.app.as_ref().unwrap().iter().map(|file| (file.path.as_str(), file.bytes.as_slice(), file.mode)).collect();
+        assert_eq!(
+            app,
+            [
+                ("Contents/Info.plist", &b"<plist>0.8.1</plist>"[..], 0o644),
+                ("Contents/MacOS/huragok", &program[..], 0o755),
+                ("Contents/Resources/Huragok.icns", &b"icns"[..], 0o600),
+                ("Contents/_CodeSignature/CodeResources", &b"<plist>seal</plist>"[..], 0o644),
+            ]
+        );
+        // Made on Windows (no modes): the usual ones; in a folder of its own: the same app
+        let plain = make::zip(&[("Huragok-0.8.1/Huragok.app/Contents/MacOS/huragok", &program), ("Huragok-0.8.1/Huragok.app/Contents/Info.plist", b"p")]);
+        let app = unpack("x.zip", &plain, System::MacOs).unwrap().app.unwrap();
+        assert_eq!(app.iter().map(|file| (file.path.as_str(), file.mode)).collect::<Vec<_>>(), [("Contents/Info.plist", 0o644), ("Contents/MacOS/huragok", 0o755)]);
+        assert_eq!(unpack("huragok.exe", &make::program(System::Windows, "x"), System::Windows).unwrap().app, None, "only the Mac's zip is an app");
+    }
+
+    /// A name in the download never becomes a path outside the app, and a link in it is never made.
+    #[test]
+    fn an_app_with_a_link_or_a_name_that_would_leave_it_is_refused() {
+        let program = make::program(System::MacOs, "0.8.1");
+        let with = |name: &str, mode: Option<u32>| make::zip_with_modes(&[("Huragok.app/Contents/MacOS/huragok", &program, None), (name, b"x", mode)]);
+        for (name, mode) in [
+            ("Huragok.app/Contents/../../../escaped", None),
+            ("Huragok.app/Contents/MacOS/../../../../escaped", None),
+            ("Huragok.app/Contents//twice", None),
+            ("Huragok.app/Icon\r", None),
+            ("Huragok.app/Contents/Frameworks/Lib.dylib", Some(0o120_755)),
+        ] {
+            let refused = unpack("x.zip", &with(name, mode), System::MacOs).unwrap_err();
+            assert!(refused.ends_with("nothing was changed") && (refused.contains("a link") || refused.contains("doesn't write")), "{name:?}: {refused}");
+        }
     }
 
     #[test]

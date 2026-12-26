@@ -2,7 +2,8 @@
 //! ever deleted by itself**, and only what the host picks goes. What's offered:
 //!
 //! - **The previous version of the program** kept beside it (`huragok.exe.old`, E6: one previous version, to go back
-//!   to), and a new version's copy an install left half done (`.new`).
+//!   to), and a new version's copy an install left half done (`.new`). On the Mac the app is put in whole, so the one
+//!   before is a whole app beside it (`Huragok.app.old`), offered and taken away whole.
 //! - **The console spool** (`consoles/server-<id>.log`) of a server that isn't running now: its output is in the
 //!   database already (05), and the spool is emptied as the server next starts anyway. A running server's is never
 //!   offered: the server is writing it.
@@ -491,6 +492,12 @@ pub fn look(looking: &Looking<'_>) -> Vec<Item> {
             if path.is_file() {
                 items.push(Item { key: key.into(), what: what.into(), bytes: size(&path), path: path.display().to_string(), ..Item::default() });
             }
+            // The Mac's app, put in whole: the one before kept whole beside it (`Huragok.app.old`), and so on
+            let app = updates::swap::app_of(&updates::swap::real(program)).map(|app| beside(&app, ending)).filter(|app| app.is_dir());
+            if let Some(app) = app {
+                let key = key.replace("-program", "-app");
+                items.push(Item { key, what: what.replace("version of Huragok", "version of Huragok's app"), bytes: entry_size(&app), path: app.display().to_string(), ..Item::default() });
+            }
         }
     }
     // The console spool: a server not running now (its output is in the database), or one that's gone
@@ -606,7 +613,7 @@ pub fn held(looking: &Looking<'_>) -> Vec<String> {
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
     if looking.unproven {
-        if let Some(old) = looking.program.map(|program| beside(program, ".old")).filter(|old| old.is_file()) {
+        if let Some(old) = looking.program.and_then(updates::swap::kept) {
             held.push(format!("the previous version of Huragok ({}), kept to go back to {RUN_WELL}", old.display()));
         }
         let copies = files.iter().filter(|name| is_update_copy(name)).count();
@@ -733,7 +740,10 @@ pub fn remove(looking: &Looking<'_>, picked: &[String]) -> Vec<Removed> {
             }
             continue;
         }
-        match std::fs::remove_file(&item.path) {
+        // A folder only as the Mac's app kept whole beside the program (`Huragok.app.old`); never one through a link
+        let path = Path::new(&item.path);
+        let gone = if item.key.ends_with("-app") && path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+        match gone {
             Ok(()) => out.push(Removed { item: item.clone(), ok: true, why: String::new(), to: String::new() }),
             Err(error) => out.push(Removed { item: item.clone(), ok: false, why: error.to_string(), to: String::new() }),
         }
@@ -850,6 +860,36 @@ mod tests {
         assert!(offered.contains(&"file:huragok.db.before-takeover-2026-12-02-120000".to_owned()) && offered.contains(&"file:huragok.db.after-0.8.0".to_owned()), "{offered:?}");
         assert!(!remove(&unproven, &["file:huragok.db.before-0.8.0".into()])[0].ok);
         assert!(root.join("huragok.db.before-0.8.0").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The Mac audit of 26 December 2026: the Mac's app goes in whole, the one before kept whole beside it
+    /// (`Huragok.app.old`, a folder). Offered once this version has proven itself, held until then, and taken away whole.
+    #[test]
+    fn the_macs_app_kept_whole_beside_it_is_offered_held_and_taken_away_whole() {
+        let root = folder("app");
+        let data = DataFolder::new(&root);
+        let program = root.join("Applications").join("Huragok.app").join("Contents").join("MacOS").join("huragok");
+        let old_app = root.join("Applications").join("Huragok.app.old");
+        for (path, bytes) in [(program.clone(), 10), (old_app.join("Contents").join("MacOS").join("huragok"), 4000), (old_app.join("Contents").join("Info.plist"), 50)] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, vec![b'x'; bytes]).unwrap();
+        }
+        let (running, servers) = (HashSet::new(), Vec::new());
+        let looking = Looking { data: &data, program: Some(&program), servers: &servers, running: &running, took_over: None, now: 0, unproven: true, webhooks: (0, 0), zone: TimeZone::UTC };
+        assert!(!look(&looking).iter().any(|i| i.key == "old-app"), "held until this version has proven itself");
+        assert_eq!(
+            held(&looking)[0],
+            format!("the previous version of Huragok ({}), kept to go back to until this version has run well for a couple of minutes", old_app.display())
+        );
+        assert!(!remove(&looking, &["old-app".into()])[0].ok && old_app.is_dir());
+        let proven = Looking { unproven: false, zone: TimeZone::UTC, ..looking };
+        let items = look(&proven);
+        let item = items.iter().find(|i| i.key == "old-app").expect("offered once proven");
+        assert_eq!((item.bytes, item.path.as_str()), (4050, old_app.display().to_string().as_str()));
+        assert_eq!(item.what, "the previous version of Huragok's app, kept to go back to");
+        assert!(remove(&proven, &["old-app".into()])[0].ok);
+        assert!(!old_app.exists() && program.is_file(), "the app kept beside it goes whole, the app itself stays");
         let _ = std::fs::remove_dir_all(&root);
     }
 

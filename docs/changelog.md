@@ -3,15 +3,51 @@
 ## 0.8.1
 Not released yet.
 
+### On a Mac
 **The check before the switch, on a Mac: lines to paste, nothing to unzip by hand.** Its Mac part
 ([checking-before-the-switch.md](checking-before-the-switch.md)) downloads this Huragok with `curl` into the check's own
 folder and unpacks it there, so macOS runs it without asking; the `xattr` line is only for a copy a browser downloaded.
 Every line of it is run as written on GitHub's own Mac each time this Huragok changes, beside a running Python
 Huragok, and so is the switch itself, its undo, and the switch again.
 
-**The switch from a terminal, as the guide now says it:** `huragok install --autostart off`, then `huragok takeover`,
-then `huragok autostart boot` (or `login`), as the window does it. Asked for at the install, starting by itself was
-refused on a Mac and on Linux while the Python Huragok's start-at-login item still held its place.
+**The app is installed whole, as it was signed.** Installing copied the program alone out of `Huragok.app` into an app
+it made around it, without the app's signature, and with the quarantine your browser put on the download, so macOS
+could ask about the installed copy again, or refuse it at boot with nobody there to answer. Now the whole app is
+copied, every file as it was signed, and without the quarantine; opened from the read-only copy macOS makes of an app
+opened where it was downloaded, it's copied out of that.
+
+**An update puts the new version's whole app in.** It put the new program and its `Info.plist` under the old app's
+signature, with the version before kept inside the app, so the app's signature never held after an update. Now the new
+app goes in whole, swapped with the old one in one step, and the version before is kept whole beside it,
+`Huragok.app.old`; putting it back puts that whole app back. Clean up offers it once the new version has run well.
+
+**Uninstalling takes the whole app away,** its signature and `Huragok.app.old` too. It left the signature behind, and
+with it a broken `Huragok.app` in Applications.
+
+**An uninstall that can't take off starting by itself takes nothing else away.** Turning down the administrator's
+password the launch daemon's removal asks for went on to take the program away, leaving a daemon that kept trying
+to start a program that wasn't there. Now the program and the data stay, and it says to run
+`huragok uninstall` again in Terminal.
+
+**Started at login, only this Huragok's own entry is started.** launchd keeps an entry as it was loaded: one loaded
+under Huragok's name from the Python Huragok's item (whose unloading the takeover couldn't do), or from this entry
+before its program moved, was what started, the Python Huragok among them. That job is let go first now.
+
+**Installing beside the Python Huragok holds starting by itself until the takeover** (on Linux too). `huragok install
+--autostart boot` or `login` there was refused after the program was in and the data folder made, saying to turn the
+Python Huragok's start at login off by hand, which `huragok takeover --undo` couldn't put back. Now the install goes
+through and says to run `huragok autostart boot` (or `login`) after `huragok takeover`; asked in a terminal, it doesn't
+ask what it can't do yet. **And `huragok takeover` says when nothing starts Huragok by itself** afterwards, with the
+command that does: the Python Huragok's start at login was turned off as it was taken over, and nothing said that after
+a restart nothing would look after the servers.
+
+**The self-test says what only a Mac can show:** whether macOS runs the app from a read-only copy, whether it still
+carries a download's quarantine, whether its signature holds, and what launchd has of starting by itself (loaded or
+not, running or not, how it last ended). The report carries it.
+
+**Full Disk Access after an update.** The guide now says it: macOS ties the Full Disk Access of an app signed as
+Huragok's is (without a developer identity) to that exact build, so it's given again after an update. Servers kept out
+of Desktop, Documents, Downloads, iCloud Drive and other drives never need it.
 
 ## 0.8.0
 Released 26 December 2026.

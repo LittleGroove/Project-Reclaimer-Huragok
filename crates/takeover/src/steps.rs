@@ -1750,6 +1750,8 @@ fn kept_in_place(data: &DataFolder, home: &Path, servers: Option<&Path>) -> impl
     let program = install::layout::program_name(install::entry::System::this());
     for ending in ["", ".old", ".new", ".failed"] {
         kept.push(format!("{program}{ending}"));
+        // The Mac's app is put in whole, the one before kept whole beside it (decided 26 December 2026)
+        kept.push(format!("Huragok.app{ending}"));
     }
     kept.extend(["Huragok.app".to_string(), "huragok-servers".to_string(), service::places::PORTABLE_DATA.to_string()]);
     // What the servers use there (the Python version's game files beside SERVERS, a ban list shared at its top): moved,
@@ -2086,5 +2088,20 @@ mod tests {
         assert_eq!(archive_name(&home, at, &west), home.join("python-archive-2026-12-24"));
         assert_eq!(archive_name(&home, at, &jiff::tz::TimeZone::UTC), home.join("python-archive-2026-12-25"));
         assert_eq!(day(at, &jiff::tz::TimeZone::fixed(jiff::tz::offset(9))), "2026-12-25");
+    }
+
+    /// The Mac audit of 26 December 2026: the Mac's app is put in whole, the one before kept whole beside it
+    /// (`Huragok.app.old`). A takeover in place archives the Python Huragok's files and leaves this Huragok's own,
+    /// the app kept beside it included.
+    #[test]
+    fn a_takeover_in_place_leaves_the_macs_app_and_the_one_kept_beside_it() {
+        let home = std::env::temp_dir().join(format!("huragok-kept-in-place-{}", std::process::id()));
+        let keep = kept_in_place(&DataFolder::new(&home.join(service::places::PORTABLE_DATA)), &home, None);
+        for name in ["Huragok.app", "Huragok.app.old", "Huragok.app.new", "Huragok.app.failed", service::places::PORTABLE_DATA, "huragok-servers"] {
+            assert!(keep(name), "{name}");
+        }
+        for name in ["start.sh", "engine", "settings.toml", "Huragok.app.zip"] {
+            assert!(!keep(name), "{name}");
+        }
     }
 }

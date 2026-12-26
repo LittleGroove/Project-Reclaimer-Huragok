@@ -237,7 +237,12 @@ pub(crate) fn selftest_command(args: &Args, start: &Path, data: &DataFolder) -> 
             format!("neither installed nor portable (the installed place is {})", layout.program().display())
         };
         let build = install::autostart::windows_build().map(|build| format!(", build {build}")).unwrap_or_default();
-        let detail = format!("{} ({how}); {} {}{build}", this.display(), std::env::consts::OS, std::env::consts::ARCH);
+        let mut detail = format!("{} ({how}); {} {}{build}", this.display(), std::env::consts::OS, std::env::consts::ARCH);
+        // A Mac's app: run from macOS's read-only copy or not, quarantined or not, its seal holding or not (the Mac
+        // audit of 26 December 2026: what only a Mac can show, for its host's report)
+        for note in install::program::app_notes(&this, layout.system, &mut Os) {
+            detail.push_str(&format!("; {note}"));
+        }
         (if installed || portable { Outcome::Ok } else { Outcome::Warn }, detail, ())
     });
     // The data folder
@@ -351,6 +356,11 @@ pub(crate) fn selftest_command(args: &Args, start: &Path, data: &DataFolder) -> 
             // Linux, at boot set up where lingering couldn't be turned on (or was turned off since): at login, said
             other if waits.is_some() => format!("{} ({}), running as {}: {}", other.said(), entry.entry.name, entry.entry.user, waits.as_deref().unwrap_or_default()),
             other => format!("{} ({}), running as {}", other.said(), entry.entry.name, entry.entry.user),
+        };
+        // macOS: what launchd has of the entry's job (the Mac audit of 26 December 2026)
+        let detail = match entry.launchd(&mut os) {
+            Some(launchd) => format!("{detail}; {launchd}"),
+            None => detail,
         };
         (if (now == Start::Off && !portable) || waits.is_some() { Outcome::Warn } else { Outcome::Ok }, detail, now)
     });

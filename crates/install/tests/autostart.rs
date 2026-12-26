@@ -39,6 +39,10 @@ struct Tools {
     terminal: bool,
     /// The scripts root was given (macOS), in order.
     scripts: Vec<String>,
+    /// What a call whose line starts with this says, going through (`launchctl print`'s answer).
+    answers: Vec<(String, String)>,
+    /// launchd's jobs booted out: `launchctl print` finds them no more.
+    gone: Vec<String>,
 }
 
 impl Tools {
@@ -56,6 +60,8 @@ impl Tools {
             lsa_refuses: None,
             terminal: true,
             scripts: Vec::new(),
+            answers: Vec::new(),
+            gone: Vec::new(),
         }
     }
 
@@ -78,6 +84,17 @@ impl Runner for Tools {
             && let Some((_, said)) = self.refuse.iter().find(|(start, _)| line.starts_with(start.as_str()))
         {
             return Ok(Ran { ok: false, said: said.clone() });
+        }
+        if let Some(target) = line.strip_prefix("launchctl bootout ") {
+            self.gone.push(target.to_string());
+        }
+        if let Some(target) = line.strip_prefix("launchctl print ")
+            && self.gone.iter().any(|gone| gone == target)
+        {
+            return Ok(Ran { ok: false, said: format!("Could not find service \"{target}\"") });
+        }
+        if let Some((_, said)) = self.answers.iter().find(|(start, _)| line.starts_with(start.as_str())) {
+            return Ok(Ran { ok: true, said: said.clone() });
         }
         // macOS: root's script, by sudo in a terminal or behind macOS's own administrator prompt; turned down, it
         // never runs (`uac` is the answer to either)
@@ -547,7 +564,7 @@ fn windows_says_the_python_versions_startup_item_is_there_and_leaves_it() {
     std::fs::write(&item, "@echo off\r\nstart \"Huragok\" start.cmd\r\n").unwrap();
     let mut tools = Tools::new();
     let said = autostart(&layout, true).set(Start::Login, &mut tools, &mut never).unwrap();
-    assert!(said.iter().any(|line| line.contains("The Python version also starts at login")), "{said:?}");
+    assert!(said.iter().any(|line| line.contains("The Python version also starts at login") && line.contains("`huragok takeover` turns it off")), "{said:?}");
     assert!(item.exists(), "never removed: it's the Python install's");
     // A test install's entry is its own: the Python version's item isn't its business
     let said = autostart(&layout, false).set(Start::Login, &mut tools, &mut never).unwrap();
@@ -675,6 +692,9 @@ fn linux_and_macos_never_replace_the_python_versions_item() {
         let mut tools = Tools::new();
         let why = autostart(&layout, true).set(Start::Login, &mut tools, &mut never).unwrap_err();
         assert!(why.contains("the Python version's start-at-login item") && why.contains("never replaces it"), "{why}");
+        // The takeover turns it off, keeping it to put back; one turned off by hand in its window can't be put back
+        // (the Mac rehearsal's finding, 26 December 2026)
+        assert!(why.contains("`huragok takeover`") && !why.contains("(W)"), "{why}");
         assert!(std::fs::read_to_string(&item).unwrap().contains("start.sh"), "left as it was");
         assert!(tools.calls.iter().all(|call| call.program == "schtasks"), "nothing run");
         let _ = std::fs::remove_dir_all(&root);
@@ -786,6 +806,81 @@ fn macos_at_login_is_a_launch_agent_and_at_boot_a_launch_daemon_by_sudo() {
     }
     assert!(daemon.exists() && !agent.exists(), "the daemon in, the agent out");
     assert_eq!(entry.state(&mut tools), Start::Boot);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The Mac audit of 26 December 2026: what launchd has of the entry's job (loaded or not, running and as which
+/// process, how it last ended, a job loaded as it was before its file changed) is said on the self-test's line about
+/// starting by itself, so a Mac host's report shows it. Only `launchctl print` is run: nothing changes.
+#[test]
+fn macos_says_what_launchd_has_of_its_entry() {
+    let root = root("macos-launchd-print");
+    let linux = layout(System::Linux, &root);
+    let layout = layout(System::MacOs, &root);
+    let mut entry = autostart(&layout, true);
+    let mut tools = Tools::new();
+    assert_eq!(entry.launchd(&mut tools), None, "off: nothing to ask");
+    assert!(tools.calls.is_empty());
+    entry.set(Start::Login, &mut tools, &mut never).unwrap();
+    tools.calls.clear();
+    let target = format!("{}/io.github.littlegroove.huragok", gui());
+    let asked = format!("launchctl print {target}");
+    tools.refuse.push((asked.clone(), format!("Could not find service \"io.github.littlegroove.huragok\" in domain for user gui: {}", gui())));
+    let said = entry.launchd(&mut tools).unwrap();
+    assert!(said.starts_with(&format!("launchd hasn't loaded {target} (`launchctl print`: Could not find service")), "{said}");
+    assert!(said.ends_with("nobody is signed in at the Mac (an entry at login runs only in a signed-in session), or it was written since the last sign-in"), "{said}");
+    assert_eq!(tools.lines(), std::slice::from_ref(&asked), "only asked");
+    tools.refuse.clear();
+    let program = layout.program().display().to_string();
+    let print = |state: &str, program: &str, rest: &str| {
+        format!(
+            "{target} = {{\n\tactive count = 1\n\tpath = /x/io.github.littlegroove.huragok.plist\n\ttype = LaunchAgent\n\tstate = {state}\n\n\tprogram = {program}\n\targuments = {{\n\t\t{program}\n\t\tservice\n\t}}\n\n{rest}\tspawn type = interactive (4)\n\tproperties = keepalive | runatload\n\tendpoints = {{\n\t\tstate = 0\n\t}}\n}}\n"
+        )
+    };
+    tools.answers.push((asked.clone(), print("running", &program, "\tpid = 4242\n\truns = 1\n\tlast exit code = (never exited)\n")));
+    assert_eq!(entry.launchd(&mut tools).unwrap(), format!("launchd ({target}): running, process 4242, started 1 time since it was loaded, last exit code (never exited)"));
+    // Ended by a signal, and loaded as its file was before (another program then): both said
+    let before = "/Users/x/Downloads/Huragok.app/Contents/MacOS/huragok";
+    tools.answers = vec![(asked.clone(), print("not running", before, "\truns = 3\n\tlast exit code = 0\n\tlast terminating signal = Killed: 9\n"))];
+    let said = entry.launchd(&mut tools).unwrap();
+    assert_eq!(
+        said,
+        format!(
+            "launchd ({target}): not running, started 3 times since it was loaded, last exit code 0, last ended by Killed: 9, it runs {before} as it was \
+             loaded, while its file names {program}: the file is read at its next load"
+        )
+    );
+    // Not a Mac: nothing asked
+    assert_eq!(autostart(&linux, true).launchd(&mut tools), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The Mac audit of 26 December 2026 (the pre-release audit's release-blocker 2, at launchd's end): launchd keeps a job
+/// as it was loaded. One loaded under the entry's label from another file (the Python version's item, whose unloading
+/// the takeover couldn't do, or this entry before its program changed) is let go before Huragok is started through the
+/// entry, so the start runs this entry's program, never the Python Huragok.
+#[test]
+fn macos_starts_through_its_own_entry_never_a_job_launchd_loaded_from_another_file() {
+    let root = root("macos-stale-job");
+    let layout = layout(System::MacOs, &root);
+    let mut entry = autostart(&layout, true);
+    let mut tools = Tools::new();
+    entry.set(Start::Login, &mut tools, &mut never).unwrap();
+    let target = format!("{}/io.github.littlegroove.huragok", gui());
+    let print = |program: &str| format!("{target} = {{\n\tstate = not running\n\tprogram = {program}\n\targuments = {{\n\t\t{program}\n\t}}\n}}\n");
+    let asked = format!("launchctl print {target}");
+    // Loaded from this entry: started again as it is
+    tools.calls.clear();
+    tools.answers.push((asked.clone(), print(&layout.program().display().to_string())));
+    entry.start_now(&mut tools).unwrap();
+    assert_eq!(tools.lines(), [asked.clone(), format!("launchctl kickstart {target}")]);
+    // Loaded from the Python version's item: let go first, then this entry loaded (which starts it)
+    tools.calls.clear();
+    tools.answers = vec![(asked.clone(), print("/bin/sh"))];
+    entry.start_now(&mut tools).unwrap();
+    let lines: Vec<String> = tools.lines().iter().map(|line| line.replace('"', "")).collect();
+    let agent = entry.agent_file().unwrap();
+    assert_eq!(lines, [asked.clone(), format!("launchctl bootout {target}"), asked.clone(), format!("launchctl bootstrap {} {}", gui(), agent.display())]);
     let _ = std::fs::remove_dir_all(&root);
 }
 

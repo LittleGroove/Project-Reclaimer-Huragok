@@ -486,7 +486,8 @@ fn an_info_plist_that_cant_follow_the_program_is_a_warning_and_the_update_goes_o
     std::fs::write(&program, OLD_PROGRAM).unwrap();
     std::fs::write(contents.join("Info.plist"), b"the version before's").unwrap();
     std::fs::create_dir_all(contents.join("Info.plist.new")).unwrap(); // where it's written first: a folder, so it can't be
-    let unpacked = updates::unpack::Unpacked { program: b"the new version".to_vec(), info_plist: Some(b"the new version's".to_vec()) };
+    // A release's file with no app in it (as one from before 26 December 2026 is read): a file at a time
+    let unpacked = updates::unpack::Unpacked { program: b"the new version".to_vec(), info_plist: Some(b"the new version's".to_vec()), app: None };
     let put = service::updates::put_in(&program, &unpacked, None);
     let in_place = std::fs::read(&program).unwrap();
     let kept = std::fs::read(updates::swap::old(&program)).unwrap();
@@ -494,6 +495,54 @@ fn an_info_plist_that_cant_follow_the_program_is_a_warning_and_the_update_goes_o
     let warning = put.expect("the program is in: no failure").expect("a warning");
     assert!(warning.contains("Info.plist couldn't be written"), "{warning}");
     assert_eq!((in_place.as_slice(), kept.as_slice()), (b"the new version".as_slice(), OLD_PROGRAM));
+}
+
+/// The Mac audit of 26 December 2026: an update put the new program and its `Info.plist` under the old app's seal and
+/// kept `huragok.old` inside the app, so the app's seal never held after an update. The new version's app goes in
+/// whole, the one before kept whole beside it, and a put-back brings that one back whole. A portable copy from before
+/// 23 December 2026, its data inside its app, is updated a file at a time still, its data never moved.
+#[test]
+fn on_a_mac_the_new_versions_app_goes_in_whole_and_the_one_before_is_kept_whole_beside_it() {
+    use updates::swap::{AppFile, read_app};
+    let root = std::env::temp_dir().join("huragok-service-rules").join(format!("update-app-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app_of = |version: &str| -> Vec<AppFile> {
+        let file = |path: &str, bytes: String| AppFile { path: path.into(), bytes: bytes.into_bytes(), mode: updates::swap::usual_mode(path) };
+        vec![
+            file("Contents/Info.plist", format!("<plist>{version}</plist>")),
+            file("Contents/MacOS/huragok", format!("program {version}")),
+            file("Contents/Resources/Huragok.icns", "the mark".into()),
+            file("Contents/_CodeSignature/CodeResources", format!("the seal of {version}")),
+        ]
+    };
+    let app = root.join("Applications").join("Huragok.app");
+    let program = app.join("Contents").join("MacOS").join("huragok");
+    updates::swap::put_app(&app_of("1"), &program).unwrap();
+    let new = updates::unpack::Unpacked { program: b"program 2".to_vec(), info_plist: Some(b"<plist>2</plist>".to_vec()), app: Some(app_of("2")) };
+    let seen = service::updates::Seen::of(&program);
+    assert_eq!(service::updates::put_in(&program, &new, seen.as_ref()), Ok(None));
+    let (now, before) = (read_app(&app).unwrap(), read_app(&root.join("Applications").join("Huragok.app.old")).unwrap());
+    assert!(!program.with_file_name("huragok.old").exists(), "nothing kept inside the app");
+    assert_eq!(updates::swap::kept(&program), Some(root.join("Applications").join("Huragok.app.old")));
+    let again = service::updates::put_in(&program, &new, None);
+    updates::swap::put_back(&program).unwrap();
+    let back = read_app(&app).unwrap();
+    // An old portable copy, its data inside its app beside the program: a file at a time, its data where it was
+    let old_portable = root.join("old-portable").join("Huragok.app");
+    let inside = old_portable.join("Contents").join("MacOS").join("huragok");
+    std::fs::create_dir_all(inside.with_file_name("huragok-data")).unwrap();
+    std::fs::write(inside.with_file_name("huragok-data").join("huragok.db"), b"its database").unwrap();
+    std::fs::write(&inside, OLD_PROGRAM).unwrap();
+    let put = service::updates::put_in(&inside, &new, None);
+    let (program_now, data) = (std::fs::read(&inside).unwrap(), std::fs::read(inside.with_file_name("huragok-data").join("huragok.db")).unwrap());
+    let aside = root.join("old-portable").join("Huragok.app.old").exists();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!((now, before), (app_of("2"), app_of("1")));
+    assert!(again.unwrap_err().contains("the one already in place"), "the same app again: nothing to do");
+    assert_eq!(back, app_of("1"), "put back whole");
+    assert_eq!(put, Ok(None));
+    assert_eq!((program_now.as_slice(), data.as_slice()), (b"program 2".as_slice(), b"its database".as_slice()));
+    assert!(!aside, "its app (and its data) never moved aside");
 }
 
 #[test]

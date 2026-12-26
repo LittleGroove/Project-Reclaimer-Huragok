@@ -25,7 +25,18 @@ use crate::autostart::{Call, Runner};
 use crate::entry::{self, System};
 use crate::layout::{Layout, program_name};
 
-pub use updates::swap::{Put, old, put};
+pub use updates::swap::{Put, kept, old, put, put_app_from};
+
+/// The app to put in whole for `program` from `this` (the program running), when there's one: on a Mac, this runs from
+/// an app (one with its `Info.plist`: a download, or the read-only copy macOS runs it from) and the program goes into an
+/// app that's put in whole (`updates::swap::whole_app`). Put in whole, its signature's seal holds, and nothing comes
+/// with it that its files' bytes don't hold (a browser download's quarantine): the Mac audit of 26 December 2026
+/// found the program alone copied out of the app, with the download's quarantine, into an app made around it with no
+/// seal at all.
+pub fn whole_app_from(this: &Path, program: &Path) -> Option<PathBuf> {
+    let app = updates::swap::app_of(&updates::swap::real(this))?;
+    (app.join("Contents").join("Info.plist").is_file() && updates::swap::whole_app(program).is_some()).then_some(app)
+}
 
 /// The `.old` and `.new` beside the program.
 fn beside(program: &Path, ending: &str) -> PathBuf {
@@ -170,9 +181,14 @@ fn put_icons(layout: &Layout, names: &entry::Names) -> Result<(), String> {
 /// in the user's own icon theme when this install's desktop file is there. Only a file whose bytes differ is written;
 /// never the machine's icons, and nothing on Windows (the exe carries its own). The caller passes an installed program
 /// only, never a portable copy. What was written.
+///
+/// A sealed app (its signature's `_CodeSignature/CodeResources` there: one put in whole, as a release's is) is never
+/// written into: it came with its own version's icon, and a file written into it breaks its seal.
 pub fn refresh_icons(layout: &Layout, names: &entry::Names, program: &Path) -> Result<Vec<PathBuf>, String> {
     let mut wanted: Vec<(PathBuf, &'static [u8])> = Vec::new();
-    if let (Some(bundle), Some(bytes)) = (bundle_of(program), APP_ICON) {
+    if let (Some(bundle), Some(bytes)) = (bundle_of(program), APP_ICON)
+        && !sealed(&bundle)
+    {
         wanted.push((icon_of(&bundle), bytes));
     }
     if shortcut_file(layout, names).is_some_and(|file| file.is_file()) {
@@ -306,11 +322,64 @@ pub fn make_shortcut(layout: &Layout, names: &entry::Names, program: &Path, data
 
 /// The app bundle a macOS program is inside (`…/Huragok.app` for `…/Huragok.app/Contents/MacOS/huragok`), if it is.
 pub fn bundle_of(program: &Path) -> Option<PathBuf> {
-    let macos = program.parent()?;
-    let contents = macos.parent()?;
-    let bundle = contents.parent()?;
-    let named = |path: &Path, name: &str| path.file_name().is_some_and(|own| own == name);
-    (named(macos, "MacOS") && named(contents, "Contents") && bundle.extension().is_some_and(|ending| ending == "app")).then(|| bundle.to_path_buf())
+    updates::swap::app_of(program)
+}
+
+/// What a Mac's app says of itself, for the self-test's line about the program (the Mac audit of 26 December 2026:
+/// what only a Mac can show, written where the report carries it): whether macOS runs it from a read-only copy of its
+/// own (App Translocation, as it does an app opened where it was downloaded, still quarantined) and of which app,
+/// whether it carries a browser download's quarantine, and whether its seal holds (`codesign --verify --strict`, a
+/// Mac's own). Nothing for a program that isn't a Mac app's.
+pub fn app_notes(program: &Path, system: System, runner: &mut dyn Runner) -> Vec<String> {
+    let Some(app) = bundle_of(program).filter(|_| system == System::MacOs) else { return Vec::new() };
+    let mut notes = Vec::new();
+    if program.to_string_lossy().contains("/AppTranslocation/") {
+        let of = translocated_from(program).map(|from| format!(" of {}", from.display())).unwrap_or_default();
+        notes.push(format!("macOS runs it from a read-only copy{of} (App Translocation: an app opened where it was downloaded, still quarantined)"));
+    }
+    if quarantined(&app) || quarantined(program) {
+        notes.push("it carries the quarantine of a browser's download".to_string());
+    }
+    let app_text = app.to_string_lossy().into_owned();
+    notes.push(match runner.run(&Call::new("/usr/bin/codesign", &["--verify", "--strict", &app_text])) {
+        Ok(ran) if ran.ok => "its seal holds (codesign --verify)".to_string(),
+        Ok(ran) => format!("its seal doesn't hold (codesign --verify: {})", crate::autostart::tail(&ran.said)),
+        Err(error) => format!("codesign couldn't be run ({error})"),
+    });
+    notes
+}
+
+/// The app macOS's read-only copy is of (App Translocation mounts the app where it was downloaded at a random place:
+/// the mount says what it was made from).
+#[cfg(target_os = "macos")]
+fn translocated_from(program: &Path) -> Option<PathBuf> {
+    let mounted = rustix::fs::statfs(program).ok()?;
+    let from: Vec<u8> = mounted.f_mntfromname.iter().take_while(|byte| **byte != 0).map(|byte| *byte as u8).collect();
+    Some(PathBuf::from(String::from_utf8(from).ok()?)).filter(|from| from.is_absolute())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn translocated_from(_program: &Path) -> Option<PathBuf> {
+    None
+}
+
+/// Whether a file carries macOS's quarantine (a browser's download, and everything unpacked from one).
+#[cfg(target_os = "macos")]
+fn quarantined(path: &Path) -> bool {
+    rustix::fs::getxattr_query(path, "com.apple.quarantine").is_ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn quarantined(_path: &Path) -> bool {
+    false
+}
+
+/// The seal an app's signature puts on its files (`codesign`'s), inside the app.
+pub const SEAL: [&str; 3] = ["Contents", "_CodeSignature", "CodeResources"];
+
+/// Whether an app carries its signature's seal ([`SEAL`]): one put in whole, as a release's is.
+pub fn sealed(bundle: &Path) -> bool {
+    SEAL.iter().fold(bundle.to_path_buf(), |path, part| path.join(part)).is_file()
 }
 
 /// How an unsigned app is let through the first time (D3), as every message and doc says it: right-click and Open up to
@@ -388,15 +457,29 @@ pub fn make_bundle(program: &Path, version: &str) -> std::io::Result<Option<Path
     Ok(Some(bundle))
 }
 
-/// Takes a macOS app away once its program is gone: its `Info.plist` and its icon, then each folder left empty.
+/// Takes a macOS app away once its program is gone: what an app of Huragok's holds (its `Info.plist`, its icon, its
+/// signature's seal, and the copies an update a file at a time kept beside them), then each folder left empty; and the
+/// app an update kept whole beside it (`Huragok.app.old`, `.new`, `.failed`). Anything else in the app stays, and its
+/// folders with it: a portable copy from before 23 December 2026 kept its data inside it, beside the program. Before
+/// the Mac audit of 26 December 2026 the seal was left, and with it a broken `Huragok.app` in Applications.
 pub fn remove_bundle(program: &Path) {
     let Some(bundle) = bundle_of(program) else { return };
-    let _ = std::fs::remove_file(bundle.join("Contents").join("Info.plist"));
-    let _ = std::fs::remove_file(icon_of(&bundle));
     let contents = bundle.join("Contents");
-    for folder in [contents.join("Resources"), contents.join("MacOS"), contents, bundle.clone()] {
+    let seal = SEAL.iter().fold(bundle.clone(), |path, part| path.join(part));
+    for file in [contents.join("Info.plist"), contents.join("Info.plist.old"), contents.join("Info.plist.new"), icon_of(&bundle), seal] {
+        let _ = std::fs::remove_file(file);
+    }
+    for folder in [contents.join("_CodeSignature"), contents.join("Resources"), contents.join("MacOS"), contents, bundle.clone()] {
         if crate::folders::empty(&folder) {
             let _ = std::fs::remove_dir(&folder);
+        }
+    }
+    for ending in [".old", ".new", ".failed"] {
+        let kept = updates::swap::beside(&bundle, ending);
+        let whole = kept.symlink_metadata().is_ok_and(|meta| meta.is_dir());
+        // Never one holding a portable copy's data (an app is only ever kept whole without it)
+        if whole && !kept.join("Contents").join("MacOS").join(service::places::PORTABLE_DATA).exists() {
+            let _ = std::fs::remove_dir_all(&kept);
         }
     }
 }
@@ -515,9 +598,76 @@ mod tests {
         assert!(app.join("Contents").join("Info.plist").is_file());
         assert_eq!(icon_of(&app), app.join("Contents").join("Resources").join("Huragok.icns"));
         assert_eq!(std::fs::read(icon_of(&app)).unwrap(), mark::ICNS);
+        // Its seal, and the app an update kept whole beside it (the Mac audit of 26 December 2026: the seal was left,
+        // and with it a broken Huragok.app); never an app beside it holding a portable copy's data
+        let seal = SEAL.iter().fold(app.clone(), |path, part| path.join(part));
+        let old_app = root.join("Applications").join("Huragok.app.old");
+        let with_data = root.join("Applications").join("Huragok.app.failed").join("Contents").join("MacOS").join("huragok-data");
+        for file in [seal.clone(), old_app.join("Contents").join("MacOS").join("huragok"), with_data.join("huragok.db")] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, b"x").unwrap();
+        }
         assert_eq!(remove(&program, None).unwrap(), Removed::Gone);
         remove_bundle(&program);
-        assert!(!app.exists(), "the whole app goes, its icon too");
+        assert!(!app.exists(), "the whole app goes, its icon and its seal too");
+        assert!(!old_app.exists(), "and the one kept beside it");
+        assert!(with_data.join("huragok.db").is_file(), "never data");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `codesign` as a stand-in: its answer, and every line it was asked.
+    struct Codesign {
+        holds: bool,
+        asked: Vec<String>,
+    }
+
+    impl Runner for Codesign {
+        fn run(&mut self, call: &crate::autostart::Call) -> io::Result<crate::autostart::Ran> {
+            self.asked.push(call.line());
+            let said = if self.holds { "" } else { "/Users/x/Applications/Huragok.app: a sealed resource is missing or invalid\nfile added: /Users/x/Applications/Huragok.app/Contents/MacOS/huragok.old" };
+            Ok(crate::autostart::Ran { ok: self.holds, said: said.into() })
+        }
+    }
+
+    /// The Mac audit of 26 December 2026: what only a Mac can show about its app (macOS running it from a read-only
+    /// copy, the download's quarantine, whether its seal holds) is said on the self-test's line about the program, so
+    /// a Mac host's report shows it.
+    #[test]
+    fn a_macs_app_says_where_macos_runs_it_from_and_whether_its_seal_holds() {
+        let program = Path::new("/Users/x/Applications/Huragok.app/Contents/MacOS/huragok");
+        let mut holds = Codesign { holds: true, asked: Vec::new() };
+        assert_eq!(app_notes(program, System::MacOs, &mut holds), ["its seal holds (codesign --verify)"]);
+        assert_eq!(holds.asked, ["/usr/bin/codesign --verify --strict /Users/x/Applications/Huragok.app"]);
+        let notes = app_notes(program, System::MacOs, &mut Codesign { holds: false, asked: Vec::new() });
+        assert!(notes[0].starts_with("its seal doesn't hold (codesign --verify: ") && notes[0].contains("file added"), "{notes:?}");
+        let moved = Path::new("/private/var/folders/x/T/AppTranslocation/ABCD/d/Huragok.app/Contents/MacOS/huragok");
+        let notes = app_notes(moved, System::MacOs, &mut Codesign { holds: true, asked: Vec::new() });
+        assert!(notes[0].starts_with("macOS runs it from a read-only copy") && notes[0].contains("(App Translocation: "), "{notes:?}");
+        // Not a Mac app's program, or not on a Mac: nothing said, nothing run
+        let mut none = Codesign { holds: true, asked: Vec::new() };
+        assert!(app_notes(Path::new("/home/u/.local/bin/huragok"), System::MacOs, &mut none).is_empty());
+        assert!(app_notes(program, System::Linux, &mut none).is_empty() && none.asked.is_empty());
+    }
+
+    /// On a Mac (GitHub's): the real `codesign` on a real app, signed ad hoc as a release's is, and its quarantine.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn on_a_mac_the_apps_seal_and_quarantine_are_said_as_they_are() {
+        let root = root("app-notes");
+        let app = root.join("Huragok.app");
+        let program = app.join("Contents").join("MacOS").join("huragok");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        std::fs::write(app.join("Contents").join("Info.plist"), info_plist("1.0.0")).unwrap();
+        let signed = std::process::Command::new("codesign").args(["--force", "--sign", "-"]).arg(&app).output().unwrap();
+        assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+        let mut os = crate::autostart::Os;
+        assert_eq!(app_notes(&program, System::MacOs, &mut os), ["its seal holds (codesign --verify)"]);
+        rustix::fs::setxattr(&app, "com.apple.quarantine", b"0083;00000000;Safari;", rustix::fs::XattrFlags::empty()).unwrap();
+        std::fs::write(program.with_file_name("huragok.old"), b"kept inside the app, as before 26 December 2026").unwrap();
+        let notes = app_notes(&program, System::MacOs, &mut os);
+        assert_eq!(notes[0], "it carries the quarantine of a browser's download");
+        assert!(notes[1].starts_with("its seal doesn't hold (codesign --verify: "), "{notes:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -601,6 +751,15 @@ mod tests {
         std::fs::write(icon_of(&app), b"last version's icns").unwrap();
         assert_eq!(refresh_icons(&mac, &entry::names("", true), &inside).unwrap(), vec![icon_of(&app)]);
         assert_eq!(std::fs::read(icon_of(&app)).unwrap(), mark::ICNS);
+        // A sealed app (put in whole, as a release's): never written into, as a file written there breaks its seal
+        // (the Mac audit of 26 December 2026)
+        let seal = SEAL.iter().fold(app.clone(), |path, part| path.join(part));
+        std::fs::create_dir_all(seal.parent().unwrap()).unwrap();
+        std::fs::write(&seal, b"the seal").unwrap();
+        std::fs::write(icon_of(&app), b"its own version's icns").unwrap();
+        assert!(sealed(&app));
+        assert_eq!(refresh_icons(&mac, &entry::names("", true), &inside).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(std::fs::read(icon_of(&app)).unwrap(), b"its own version's icns");
         // A program in no app: nothing
         assert_eq!(refresh_icons(&mac, &entry::names("", true), &root.join("huragok")).unwrap(), Vec::<PathBuf>::new());
         let _ = std::fs::remove_dir_all(&root);
