@@ -116,10 +116,12 @@ fn free_port() -> u16 {
     panic!("no free port in 46900-47099");
 }
 
-fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
+/// Waits for `condition`, at most [`PATIENCE`]; past it, fails with the world's startup log, which says what each copy
+/// did (a fresh copy that never answered on GitHub's Windows builder, 26 December 2026, said nothing more).
+fn wait_for(world: &World, what: &str, mut condition: impl FnMut() -> bool) {
     let deadline = Instant::now() + PATIENCE;
     while !condition() {
-        assert!(Instant::now() < deadline, "waited {} s for {what}", PATIENCE.as_secs());
+        assert!(Instant::now() < deadline, "waited {} s for {what}; the startup log:\n{}", PATIENCE.as_secs(), world.startup_log());
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -143,17 +145,17 @@ fn a_panic_starts_huragok_afresh_and_its_servers_are_picked_up_again() {
     // waited for another (23 December 2026)
     let panic_now = world.root.join("panic now");
     let started = world.start(&[("HURAGOK_TEST_PANIC_WHEN", panic_now.to_string_lossy().as_ref())]);
-    wait_for("Alpha to run", || world.status().is_some_and(|status| pids(&status).1.is_some()));
+    wait_for(&world, "Alpha to run", || world.status().is_some_and(|status| pids(&status).1.is_some()));
     let (first, alpha) = pids(&world.status().unwrap());
     assert_eq!(first, u64::from(started), "the copy this test started runs Alpha");
     std::fs::write(&panic_now, b"").unwrap();
     // The panic: written down, a fresh copy started, this one gone
-    wait_for("a fresh copy to answer", || world.status().is_some_and(|status| pids(&status).0 != first && pids(&status).0 != 0));
+    wait_for(&world, "a fresh copy to answer", || world.status().is_some_and(|status| pids(&status).0 != first && pids(&status).0 != 0));
     let log = world.startup_log();
     assert!(log.contains("HRGK crashed: ") && log.contains("a test's panic"), "{log}");
     assert!(log.contains("a panic: Huragok starts afresh; the servers keep running and are picked up again"), "{log}");
     // Alpha never stopped: the same process, picked up again
-    wait_for("Alpha picked up again", || world.status().is_some_and(|status| pids(&status).1.is_some()));
+    wait_for(&world, "Alpha picked up again", || world.status().is_some_and(|status| pids(&status).1.is_some()));
     assert_eq!(pids(&world.status().unwrap()).1, alpha, "the same server process");
     // Stop means stop: the fresh copy stops for good when asked
     assert!(world.huragok(&["server", "stop", "all", "--now"]).status.success());
@@ -175,11 +177,11 @@ fn a_fresh_copy_waits_for_the_one_before_it_to_end_however_long() {
         ("HURAGOK_TEST_LOCK_WAIT_MS", "1000"),
     ]);
     let first = u64::from(first);
-    wait_for("the first copy to answer", || world.status().is_some_and(|status| pids(&status).0 == first));
+    wait_for(&world, "the first copy to answer", || world.status().is_some_and(|status| pids(&status).0 == first));
     std::fs::write(&panic_now, b"").unwrap();
-    wait_for("the fresh start", || world.startup_log().contains("a panic: Huragok starts afresh"));
+    wait_for(&world, "the fresh start", || world.startup_log().contains("a panic: Huragok starts afresh"));
     // Held past the fresh copy's limit, many times over: it waits, and says so once
-    wait_for("the fresh copy to say it waits", || {
+    wait_for(&world, "the fresh copy to say it waits", || {
         let log = world.startup_log();
         assert!(!log.contains("HRGK not started"), "it gave up while the copy before ran: {log}");
         log.contains(&format!("waiting for process {first}, "))
@@ -191,7 +193,7 @@ fn a_fresh_copy_waits_for_the_one_before_it_to_end_however_long() {
     assert_eq!(world.status().map(|status| pids(&status).0), Some(first), "the copy before still runs");
     // It ends: the fresh copy takes over
     std::fs::write(&end_now, b"").unwrap();
-    wait_for("the fresh copy to answer", || world.status().is_some_and(|status| pids(&status).0 != first && pids(&status).0 != 0));
+    wait_for(&world, "the fresh copy to answer", || world.status().is_some_and(|status| pids(&status).0 != first && pids(&status).0 != 0));
     let log = world.startup_log();
     assert!(log.contains(&format!("process {first} has ended, after ")) && log.contains(" s: this copy starts"), "{log}");
 }
@@ -203,7 +205,7 @@ fn a_fresh_copy_waits_for_the_one_before_it_to_end_however_long() {
 fn a_fresh_copy_whose_copy_before_has_gone_gives_up_at_its_limit_and_says_why() {
     let world = World::new("gone");
     let running = u64::from(world.start(&[]));
-    wait_for("Huragok to answer", || world.status().is_some_and(|status| pids(&status).0 == running));
+    wait_for(&world, "Huragok to answer", || world.status().is_some_and(|status| pids(&status).0 == running));
     // A process that has ended (kept, so its number isn't given to another meanwhile)
     let mut gone = Command::new(huragok_exe()).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     let before = gone.id();
@@ -230,7 +232,7 @@ fn a_fresh_copy_whose_copy_before_has_gone_gives_up_at_its_limit_and_says_why() 
 fn a_fresh_copy_never_waits_on_a_stranger_given_the_copy_befores_number() {
     let world = World::new("stranger");
     let running = u64::from(world.start(&[]));
-    wait_for("Huragok to answer", || world.status().is_some_and(|status| pids(&status).0 == running));
+    wait_for(&world, "Huragok to answer", || world.status().is_some_and(|status| pids(&status).0 == running));
     let me = std::process::id();
     let other = match process::ProcessTable::of(&[me]).birth(me).expect("this test's own birth") {
         process::Birth::Windows { created } => process::Birth::Windows { created: created - 1 },
@@ -273,11 +275,11 @@ fn a_loop_of_fresh_starts_stays_down_and_says_why() {
     let world = World::new("loop");
     // Each copy panics a second after it first answers (before its keeper was set, a panic ended only its thread)
     world.start(&[("HURAGOK_TEST_PANIC_AFTER", "1"), ("HURAGOK_TEST_PANIC_ALWAYS", "1")]);
-    wait_for("Huragok to give up", || world.startup_log().contains("HURAGOK IS STAYING DOWN"));
+    wait_for(&world, "Huragok to give up", || world.startup_log().contains("HURAGOK IS STAYING DOWN"));
     let log = world.startup_log();
     assert_eq!(log.matches("Huragok starts afresh").count(), 2, "two fresh starts, the third not made: {log}");
     assert!(log.contains("it has started afresh 2 times in the last 10 minutes"), "{log}");
-    wait_for("the last copy to end", || !held(&world.root.join("data")));
+    wait_for(&world, "the last copy to end", || !held(&world.root.join("data")));
     assert!(world.status().is_none(), "down, and staying down");
 }
 
@@ -285,14 +287,14 @@ fn a_loop_of_fresh_starts_stays_down_and_says_why() {
 fn a_loop_that_stops_answering_starts_huragok_afresh() {
     let world = World::new("stuck");
     world.start(&[("HURAGOK_TEST_DEAF", "1"), ("HURAGOK_TEST_STUCK_MS", "1500")]);
-    wait_for("Huragok to start afresh", || world.startup_log().contains("Huragok starts afresh"));
+    wait_for(&world, "Huragok to start afresh", || world.startup_log().contains("Huragok starts afresh"));
     let log = world.startup_log();
     // However late the look that found it came (a starved machine's), past the limit
     let silent = log.split("its own loop hasn't answered for ").nth(1).and_then(|rest| rest.split(" s (stuck)").next());
     assert!(silent.and_then(|seconds| seconds.parse::<u64>().ok()).is_some_and(|seconds| seconds >= 1), "{log}");
     // Every copy is deaf in this test: the loop guard ends it
-    wait_for("Huragok to give up", || world.startup_log().contains("HURAGOK IS STAYING DOWN"));
-    wait_for("the last copy to end", || !held(&world.root.join("data")));
+    wait_for(&world, "Huragok to give up", || world.startup_log().contains("HURAGOK IS STAYING DOWN"));
+    wait_for(&world, "the last copy to end", || !held(&world.root.join("data")));
 }
 
 #[test]
@@ -302,10 +304,10 @@ fn a_stop_is_never_taken_for_a_stuck_loop() {
     // could go unanswered before the stop (K3)
     let deaf_now = world.root.join("deaf now");
     world.start(&[("HURAGOK_TEST_STUCK_MS", "1500"), ("HURAGOK_TEST_DEAF_WHEN", deaf_now.to_string_lossy().as_ref())]);
-    wait_for("Huragok to answer", || world.status().is_some());
+    wait_for(&world, "Huragok to answer", || world.status().is_some());
     assert!(world.huragok(&["stop"]).status.success());
     std::fs::write(&deaf_now, b"").unwrap();
-    wait_for("it to end", || !held(&world.root.join("data")));
+    wait_for(&world, "it to end", || !held(&world.root.join("data")));
     // Well past the stuck limit: nothing came back
     let quiet = Instant::now() + Duration::from_millis(4000);
     while Instant::now() < quiet {

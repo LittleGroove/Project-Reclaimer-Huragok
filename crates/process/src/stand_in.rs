@@ -187,6 +187,23 @@ fn write_whole(path: &Path, text: &str) {
     }
 }
 
+/// Hands a stand-in a file it takes as soon as it's there (`fake_print`, `fake_log`, `fake_report`, `fake_events`, in
+/// its server's `folder`), for the tests: written beside it first and renamed into place, so it's never taken
+/// half-written. Written in place, one was taken between being made and being written, and its line was lost: a drain
+/// test's server never printed its held update (GitHub's Windows builder, 26 December 2026). One handed before and
+/// not taken yet is waited for (a minute at most), never written over.
+pub fn hand(folder: &Path, name: &str, text: impl AsRef<[u8]>) {
+    let path = folder.join(name);
+    let new = folder.join(format!("{name}.{}.new", std::process::id()));
+    std::fs::write(&new, text).expect("a file for the stand-in");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while path.exists() {
+        assert!(Instant::now() < deadline, "the stand-in never took the {name} handed to it before");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::rename(&new, &path).expect("handed to the stand-in");
+}
+
 /// What the program writes once, and at every start: its stats key (made once, as the program makes it at its first
 /// start) and the key for the console's spot kept for its own machine.
 fn write_keys(data: &Path, own: &Path, folder: &str) {

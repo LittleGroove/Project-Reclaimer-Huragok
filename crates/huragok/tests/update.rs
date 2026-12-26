@@ -132,10 +132,16 @@ impl Portable {
         Some(status)
     }
 
+    /// Waits for `done`, at most [`PATIENCE`]; past it, fails with the last of what Huragok said (a drain test on GitHub's
+    /// Windows builder, 26 December 2026, waited out its time with nothing to go on).
     fn wait(&mut self, what: &str, done: impl Fn(&mut Portable) -> bool) {
         let deadline = Instant::now() + PATIENCE;
         while !done(self) {
-            assert!(Instant::now() < deadline, "waited {} s for {what}", PATIENCE.as_secs());
+            if Instant::now() >= deadline {
+                let said = self.events("");
+                let last = said[said.len().saturating_sub(40)..].join("\n");
+                panic!("waited {} s for {what}; the last of what Huragok said:\n{last}", PATIENCE.as_secs());
+            }
             std::thread::sleep(Duration::from_millis(100));
         }
     }
@@ -284,7 +290,7 @@ fn a_project_reclaimer_release_restarts_a_self_updating_server_and_a_held_mod_up
     let second = huragok.row("Alpha").unwrap()["pid"].as_u64().unwrap();
     // Its mod update held by the map in use: its game alone restarts, over its console, its process staying
     let held = "[workshop] 1111111111: installing the update failed (cannot move content/Mods/Workshop/1111111111 aside: Access is denied. (os error 5)); trying again\n";
-    std::fs::write(huragok.folder("Alpha").join("fake_print"), held).unwrap();
+    process::stand_in::hand(&huragok.folder("Alpha"), "fake_print", held);
     huragok.wait("its game restarted over its console", |h| {
         let log = std::fs::read_to_string(h.folder("Alpha").join("fake_commands.log")).unwrap_or_default();
         log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).any(|sent| sent["command"] == "restart")
@@ -298,7 +304,7 @@ fn a_project_reclaimer_release_restarts_a_self_updating_server_and_a_held_mod_up
     let join = serde_json::json!({"event": "join", "number": 4, "name": "Bravo Player", "id": player, "ip": "203.0.113.4"});
     announce(&huragok, "Alpha", &[join]);
     huragok.wait("Bravo on", |h| h.row("Alpha").is_some_and(|row| row["players"] == 1));
-    std::fs::write(huragok.folder("Alpha").join("fake_print"), "[update] downloading Project Reclaimer 0.10.13\n").unwrap();
+    process::stand_in::hand(&huragok.folder("Alpha"), "fake_print", "[update] downloading Project Reclaimer 0.10.13\n");
     huragok.wait("its players told", |h| {
         let log = std::fs::read_to_string(h.folder("Alpha").join("fake_commands.log")).unwrap_or_default();
         log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).any(|sent| sent["command"] == "say" && sent["args"].to_string().contains("updating to Project Reclaimer 0.10.13"))
@@ -364,12 +370,12 @@ fn a_held_mod_update_on_a_shared_content_folder_stops_only_the_servers_using_it_
 
     // Alpha's update is held up by the map in use: Bravo is told it stops after its game; nobody stops yet
     let held = format!("[workshop] {item}: installing the update failed (cannot move content/Mods/Workshop/{item} aside: Access is denied. (os error 5)); trying again\n");
-    std::fs::write(huragok.folder("Alpha").join("fake_print"), &held).unwrap();
+    process::stand_in::hand(&huragok.folder("Alpha"), "fake_print", &held);
     huragok.wait("Bravo told it stops after its game", |h| {
         sent(h, "Bravo").iter().any(|c| c["command"] == "say" && c["args"].to_string().contains("stops after this game while Drain Test Mod updates"))
     });
     // Bravo says the same of its own copy: the drain under way covers it
-    std::fs::write(huragok.folder("Bravo").join("fake_print"), &held).unwrap();
+    process::stand_in::hand(&huragok.folder("Bravo"), "fake_print", &held);
     assert_eq!(huragok.row("Bravo").unwrap()["pid"].as_u64(), Some(first["Bravo"]), "mid-game: not stopped");
     assert!(!sent(&huragok, "Alpha").iter().any(|c| c["command"] == "restart"), "the holder waits for the others to be down");
     assert!(!sent(&huragok, "Bravo").iter().any(is_save), "no save before its game ends");
@@ -388,7 +394,7 @@ fn a_held_mod_update_on_a_shared_content_folder_stops_only_the_servers_using_it_
     assert_eq!(huragok.row("Bravo").unwrap()["phase"], "preparing", "held down until the update is in");
 
     // It goes in as Alpha's new game starts: Bravo starts again, already up to date
-    std::fs::write(huragok.folder("Alpha").join("fake_print"), format!("[workshop] {item}: updated to the version of 25 Nov 2026 between games\n")).unwrap();
+    process::stand_in::hand(&huragok.folder("Alpha"), "fake_print", format!("[workshop] {item}: updated to the version of 25 Nov 2026 between games\n"));
     huragok.wait("Bravo back", |h| h.row("Bravo").is_some_and(|row| running(&row) && row["pid"].as_u64() != Some(first["Bravo"])));
     assert!(!huragok.events("the mod update it stopped for is in").is_empty(), "{:#?}", huragok.events(""));
     huragok.wait("the waiting warning gone", |h| {
@@ -433,7 +439,7 @@ fn a_drains_restart_called_off_by_a_person_lets_the_others_back_up_and_isnt_plan
     }
     huragok.wait("Bravo's player on", |h| h.row("Bravo").is_some_and(|row| row["players"] == 1));
     let held = format!("[workshop] {item}: installing the update failed (cannot move content/Mods/Workshop/{item} aside: Access is denied. (os error 5)); trying again\n");
-    std::fs::write(huragok.folder("Alpha").join("fake_print"), &held).unwrap();
+    process::stand_in::hand(&huragok.folder("Alpha"), "fake_print", &held);
     let told = |h: &Portable| sent(h, "Bravo").iter().filter(|c| c["command"] == "say" && c["args"].to_string().contains("stops after this game")).count();
     // Waited for once said, then held to once: told twice, it says so with what Bravo was sent (the first CI run on
     // GitHub, 25 December 2026, waited out its 150 s on `== 1` and showed nothing)
@@ -447,7 +453,7 @@ fn a_drains_restart_called_off_by_a_person_lets_the_others_back_up_and_isnt_plan
     // Alpha's next game: tried afresh (its held line every 5 s; not before its next game, the unit tests say)
     let port = huragok.row("Alpha").unwrap()["port"].as_u64().unwrap();
     let next_game = format!("[server] \"Alpha\" on port {port}: Slayer on Drain Test Map (pid 1)\n");
-    std::fs::write(huragok.folder("Alpha").join("fake_print"), format!("{next_game}{held}")).unwrap();
+    process::stand_in::hand(&huragok.folder("Alpha"), "fake_print", format!("{next_game}{held}"));
     huragok.wait("Bravo told again once Alpha's next game has started", |h| told(h) == 2);
     assert!(!sent(&huragok, "Alpha").iter().any(|c| c["command"] == "restart"), "the first drain ended: the holder's game wasn't restarted for it");
     assert!(huragok.row("Bravo").is_some_and(|row| running(&row)), "never stopped");
@@ -479,9 +485,9 @@ fn which_servers_use_a_mod_is_read_from_their_own_logs_on_0_10_12() {
     }
     let mod_map = workshop.join("maps").join("drain_map.map").display().to_string();
     let opens = |map: &str, path: &str| format!("[maps] {map} opens {path}\n");
-    std::fs::write(huragok.folder("Alpha").join("fake_log"), opens("drain_map", &mod_map)).unwrap();
-    std::fs::write(huragok.folder("Bravo").join("fake_log"), opens("construct", &mod_map)).unwrap();
-    std::fs::write(huragok.folder("Charlie").join("fake_log"), opens("drain_map", r"D:\Game\halo2\maps\drain_map.map")).unwrap();
+    process::stand_in::hand(&huragok.folder("Alpha"), "fake_log", opens("drain_map", &mod_map));
+    process::stand_in::hand(&huragok.folder("Bravo"), "fake_log", opens("construct", &mod_map));
+    process::stand_in::hand(&huragok.folder("Charlie"), "fake_log", opens("drain_map", r"D:\Game\halo2\maps\drain_map.map"));
     let said = format!("opened a map of Workshop item {item}");
     huragok.wait("Alpha's and Bravo's logs read", |h| h.events(&said).len() >= 2);
     let playing = |map: &str| serde_json::json!({"event": "phase", "phase": "playing", "map": map, "mode": "Slayer"});
@@ -498,14 +504,14 @@ fn which_servers_use_a_mod_is_read_from_their_own_logs_on_0_10_12() {
 
     // Alpha's update is held up: Bravo, whose log says it opened the mod's map, is told it stops after its game
     let held = format!("[workshop] {item}: installing the update failed (cannot move content/Mods/Workshop/{item} aside: Access is denied. (os error 5)); trying again\n");
-    std::fs::write(huragok.folder("Alpha").join("fake_print"), &held).unwrap();
+    process::stand_in::hand(&huragok.folder("Alpha"), "fake_print", &held);
     huragok.wait("Bravo told it stops after its game", |h| {
         sent(h, "Bravo").iter().any(|c| c["command"] == "say" && c["args"].to_string().contains("stops after this game while Drain Test Mod updates"))
     });
     announce(&huragok, "Bravo", &[serde_json::json!({"event": "phase", "phase": "finished", "map": "Drain Forge Variant", "mode": "Slayer"})]);
     huragok.wait("Bravo held down", |h| h.row("Bravo").is_some_and(|row| row["phase"] == "preparing" && row["pid"].is_null()));
     huragok.wait("Alpha's game restarted", |h| sent(h, "Alpha").iter().any(|c| c["command"] == "restart"));
-    std::fs::write(huragok.folder("Alpha").join("fake_print"), format!("[workshop] {item}: updated to the version of 3 Dec 2026 between games\n")).unwrap();
+    process::stand_in::hand(&huragok.folder("Alpha"), "fake_print", format!("[workshop] {item}: updated to the version of 3 Dec 2026 between games\n"));
     huragok.wait("Bravo back", |h| h.row("Bravo").is_some_and(|row| running(&row) && row["pid"].as_u64() != Some(first["Bravo"])));
 
     // Charlie's map shared the mod's title, but its log never named the mod's file: never told, saved or stopped

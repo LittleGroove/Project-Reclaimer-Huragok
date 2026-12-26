@@ -1119,7 +1119,7 @@ impl Install {
     fn print(&self, server: &str, lines: &[&str]) {
         let mut text = lines.join("\n");
         text.push('\n');
-        std::fs::write(self.folder(server).join("fake_print"), text).unwrap();
+        process::stand_in::hand(&self.folder(server), "fake_print", text);
         self.wait_for("the stand-in to print", || !self.folder(server).join("fake_print").exists());
     }
 
@@ -1344,7 +1344,7 @@ fn a_servers_game_reports_go_through_the_relay_to_its_service_and_each_game_is_k
         "team_scores": {"0": 50, "1": 41}, "players": [player(&alice, "Alpha", 0, 1, 12), player(&bob, "Bravo", 1, 2, 1)]},
         "key": "stand-in-key=", "signature": "signed="});
     let body = report.to_string();
-    std::fs::write(install.folder("Alpha").join("fake_report"), &body).unwrap();
+    process::stand_in::hand(&install.folder("Alpha"), "fake_report", &body);
     let answer = install.folder("Alpha").join("fake_report.answer");
     install.wait_for("the service's answer, back through the relay", || std::fs::read_to_string(&answer).is_ok_and(|a| a.contains("202")));
     let received = service.received.lock().unwrap().clone();
@@ -1373,7 +1373,7 @@ fn a_servers_game_reports_go_through_the_relay_to_its_service_and_each_game_is_k
     install.ok(&["server", "start", "Alpha"]); // starts Huragok, which picks the server up
     install.wait_row("Alpha", "picked up", |row| running(row) && row["console"] == "connected");
     install.wait_for("the relay again", || std::net::TcpStream::connect(("127.0.0.1", port as u16)).is_ok());
-    std::fs::write(install.folder("Alpha").join("fake_report"), report.to_string().replace("e2e-game-1", "e2e-game-2")).unwrap();
+    process::stand_in::hand(&install.folder("Alpha"), "fake_report", report.to_string().replace("e2e-game-1", "e2e-game-2"));
     std::fs::remove_file(&answer).ok();
     install.wait_for("the second game kept", || install.count("SELECT count(*) FROM games") == 2);
 }
@@ -1429,16 +1429,16 @@ fn a_servers_rounds_live_medals_crashes_and_playlist_are_followed_as_0_10_12_say
     });
     assert_eq!(install.count("SELECT count(*) FROM events WHERE kind = 'stats.medal'"), 0, "medals are no lines of their own");
     // Its game crashes: said with its class and the players it dropped, as a crash the window raises its banner for (P28)
-    std::fs::write(folder.join("fake_print"), "[server] \"Alpha\": the engine ended; starting it again with the next game\n").unwrap();
+    process::stand_in::hand(&folder, "fake_print", "[server] \"Alpha\": the engine ended; starting it again with the next game\n");
     install.wait_for("the crash", || {
         install.count("SELECT count(*) FROM events WHERE kind = 'crash' AND text LIKE 'its game crashed (the engine ended)%2 players dropped'") == 1
     });
     // A crash with an exception, as 0.10.12 says one (provoked on a test server, decided 4 December 2026): its game writes
     // the fault in its server.log as it ends, then the supervisor's line quotes it in brackets of its own (read as
     // nothing before): said with the fault, as its log said it
-    std::fs::write(folder.join("fake_log"), "[runtime] exception 0xc0000005 at 0x2d7dbbecfff (info 0x0 0x10)\n[runtime] the fault at 0x2d7dbbecfff is in translated code: +0xafcfff in the translation of image 0x180000000 placed at 0x2d7db0f0000\n").unwrap();
+    process::stand_in::hand(&folder, "fake_log", "[runtime] exception 0xc0000005 at 0x2d7dbbecfff (info 0x0 0x10)\n[runtime] the fault at 0x2d7dbbecfff is in translated code: +0xafcfff in the translation of image 0x180000000 placed at 0x2d7db0f0000\n");
     install.wait_for("the stand-in to write its fault", || !folder.join("fake_log").exists() && !folder.join("fake_log.taking").exists());
-    std::fs::write(folder.join("fake_print"), "[server] \"Alpha\" stopped after 757 s (it crashed (exception 0xc0000005 at 0x2d7dbbecfff (info 0x0 0x10)); if this keeps happening, send its log with a bug report): starting again in 1 s. See server.log.\n").unwrap();
+    process::stand_in::hand(&folder, "fake_print", "[server] \"Alpha\" stopped after 757 s (it crashed (exception 0xc0000005 at 0x2d7dbbecfff (info 0x0 0x10)); if this keeps happening, send its log with a bug report): starting again in 1 s. See server.log.\n");
     install.wait_for("the crash with its fault", || {
         install.count("SELECT count(*) FROM events WHERE kind = 'crash' AND text LIKE 'its game crashed (an exception)%players dropped. Its log: an access violation reading 0x10 (exception 0xc0000005 at 0x2d7dbbecfff), in the game''s code at +0xafcfff of image 0x180000000'") == 1
     });
