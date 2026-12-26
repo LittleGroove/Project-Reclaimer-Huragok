@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.8.0
-Released 25 December 2026.
+Released 26 December 2026.
 
 **The first Rust Huragok.** A rebuild, not a port: the Python Huragok grew more features than it could keep stable, so
 each piece was judged again. What follows is what changed for a host coming from the Python Huragok 0.7.2, area by
