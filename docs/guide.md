@@ -330,6 +330,12 @@ servers". And with **FileVault** on (a new Mac's default), nothing starts after 
 crash) until someone types the password at the Mac, which also signs them in: at boot then does no more than at login.
 A restart you plan can skip that: `sudo fdesetup authrestart`.
 
+**A Mac is kept awake while Huragok runs.** A Mac that sleeps drops every server, so Huragok runs macOS's own
+`caffeinate` beside itself, as the Python Huragok did: the Mac doesn't sleep, though its display may. It ends with
+Huragok, and the Mac's own Energy settings are never changed. With Huragok stopped, the servers keep running and the Mac
+may sleep: to keep it up then too, set System Settings › Energy to prevent automatic sleeping when the display is off.
+`huragok report` and the self-test say whether it's kept awake, and what the Mac's own settings say.
+
 **Some rules that always hold:**
 
 - **Nothing watches Huragok from outside.** If Huragok crashes or gets stuck, it notices by itself, writes down why,
@@ -749,7 +755,8 @@ the Discord bot's token and channels, a server's own settings, and writing word 
 Make a server folder inside your servers folder with Project Reclaimer's own `dedicated init`. Huragok looks for new
 folders every 10 seconds. It takes a new one once its `dedicated.toml` hasn't changed for a minute, so it never
 starts a server you're still setting up. Folders whose names start with `.` or `_` are never servers: use that to
-set one aside.
+set one aside. A server whose folder goes (moved or deleted) is forgotten once it stops, or at once if it isn't
+running (stopped, or waiting to try again after a crash): it's never started again from a folder that isn't there.
 
 **Give each server an `[rcon]` password** in its `dedicated.toml`. Without one Huragok still starts the server and
 keeps it on, watching its status file. But it can't tell players anything or moderate there, and it warns you
@@ -938,7 +945,8 @@ never stopped**. Huragok never starts a server on a port that's already taken.
 
 `huragok stop` stops Huragok. **The servers keep running**, unwatched. When Huragok starts again, it picks every
 running server back up without restarting it. "Huragok has stopped" comes once Huragok's process has ended, so a
-script can replace or delete its program straight after (`huragok uninstall` waits the same way).
+script can replace or delete its program straight after (`huragok uninstall` waits the same way). On a Mac, Huragok no
+longer keeps it awake once it has stopped ([Starting by itself](#starting-by-itself)).
 
 ---
 
@@ -1887,10 +1895,11 @@ huragok report -o D:\report.txt
 ```
 
 One text file: the versions, the status, the warnings, the newest self-test, what `huragok takeover --check` says of a
-Python Huragok here, and the events, every time in this computer's own time with its zone said. **Never a secret,
-never a player's address, never this computer's name or your account's**
-([What Huragok's logs never hold](#what-huragoks-logs-never-hold)). It works even when Huragok won't start. In the
-window: **Write a report to send**.
+Python Huragok here, on a Mac whether it's kept awake and its own settings (its macOS version, whether it sleeps when
+idle and starts again after a power cut, and Rosetta 2), and the events, every time in this computer's own time with its
+zone said. **Never a secret, never a player's address, never this computer's name or your account's** ([What Huragok's
+logs never hold](#what-huragoks-logs-never-hold)). It works even when Huragok won't start. In the window: **Write a
+report to send**.
 
 ### Clean up
 
@@ -2332,8 +2341,9 @@ Discord's posts, or what's said in game.
   | The computer's name | `%COMPUTERNAME%` | `$HOSTNAME` |
 
   Your profile folder goes by its path; your account's name only as a folder after `Users` or `home` (on another
-  drive) and as an account (`DOMAIN\<name>`, `<name>@…`); the computer's name as a whole word. A name that's an
-  ordinary word is never taken for them elsewhere: with an account called `host` or a computer called `GAMING`,
+  drive) and as an account (`DOMAIN\<name>`, `<name>@…`); the computer's name as a whole word, and on a Mac each of
+  its own names too (its local name, as in `<name>.local`, and the name it shows on the network, `Jo’s Mac`). A name
+  that's an ordinary word is never taken for them elsewhere: with an account called `host` or a computer called `GAMING`,
   "the host" and "gaming tonight" read as they are (a computer whose name is letters alone only goes as
   `\\GAMING`, `@GAMING` or `GAMING.local`).
 

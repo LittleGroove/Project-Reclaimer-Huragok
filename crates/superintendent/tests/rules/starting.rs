@@ -39,6 +39,27 @@ fn a_running_server_is_adopted_not_restarted() {
     assert_eq!(w.logged("already running as process 4242 (up 1h 0m); looking after it now"), 1);
 }
 
+/// The Python version's find on the first real Mac (29 November 2026): a server picked up after Huragok started again
+/// isn't its child, and its end said nothing of how it ended. Its exit code can't be known, and it says so plainly;
+/// one Huragok started says its own.
+#[test]
+fn a_picked_up_server_that_ends_says_its_exit_code_cant_be_known() {
+    let started = Timestamp::from_second(START - 600).unwrap();
+    let kept = Kept { process: Some(Process { pid: 4242, started, birth: None }), ..Kept::default() };
+    let mut w = World::booted(config(), kept);
+    w.pass(0.0);
+    assert_eq!(w.phase(), Phase::Running);
+    w.pass(60.0);
+    w.crash(None);
+    assert_eq!(w.logged("the server exited on its own after 11m 00s (its exit code can't be known: Huragok picked this run up after starting again, so didn't start it)"), 1, "{}", w.log());
+    // One it started: its own code, and nothing about not knowing it
+    let mut own = World::up(0);
+    own.pass(60.0);
+    own.crash(Some(Exit::Code(1)));
+    assert!(own.log().contains("the server exited on its own after 1m 00s (exit code 1)"), "{}", own.log());
+    assert!(!own.log().contains("can't be known"));
+}
+
 #[test]
 fn a_server_found_while_huragok_runs_is_booted_like_the_rest() {
     // Each manager boots as it's made, so a server added later starts like one there from the beginning.

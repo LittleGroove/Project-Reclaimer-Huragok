@@ -120,6 +120,14 @@ fn the_self_test_checks_the_install_step_by_step_and_writes_a_report_with_no_sec
     ] {
         assert!(text.contains(&format!("  {step}: ")), "{step}: {text}");
     }
+    // On a Mac the service keeps it awake while it runs (decided 26 December 2026): its caffeinate found by the self-test.
+    // Only GitHub's Mac runs this half; elsewhere there's no such step
+    if cfg!(target_os = "macos") {
+        assert!(text.contains("OK    keeping the Mac awake: kept awake by caffeinate (process"), "the service keeps the Mac awake: {text}");
+        assert!(text.contains("; its own settings: "), "{text}");
+    } else {
+        assert!(!text.contains("keeping the Mac awake"), "{text}");
+    }
     assert!(text.contains("a server started and stopped: Alpha: up in"), "only the hidden one: {text}");
     assert!(text.contains("Alpha (port") && text.contains(", hidden)"), "{text}");
     assert!(text.contains("the database: ") && text.contains("check ok"), "{text}");

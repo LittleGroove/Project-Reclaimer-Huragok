@@ -5,7 +5,8 @@
 //! The steps: the program (where it runs from, installed or portable, the system), the data folder (writable), the
 //! database (it opens and checks), the servers folder and each server's program, who Huragok runs as (never root),
 //! starting by itself (and as whom; on Windows a task at boot an earlier copy made, or the right it gave, said with how
-//! to take it off), the local connection (Huragok started if it isn't running, as the window would),
+//! to take it off), the local connection (Huragok started if it isn't running, as the window would), on a Mac whether
+//! it's kept awake (and its own sleep settings, read only),
 //! the firewall, network listening, and a server started and stopped: only one marked `hidden = true` that's stopped,
 //! so nothing shows publicly and no game is cut short.
 
@@ -27,6 +28,8 @@ pub const REPORTS_KEPT: usize = 5;
 /// How long a test server has to come up, and to stop.
 const SERVER_UP: Duration = Duration::from_secs(180);
 const SERVER_DOWN: Duration = Duration::from_secs(90);
+/// How long a service just started has to show the caffeinate keeping a Mac awake (it starts it at its first tick).
+const AWAKE_WAIT: Duration = Duration::from_secs(5);
 
 /// One step's outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,11 +376,11 @@ pub(crate) fn selftest_command(args: &Args, start: &Path, data: &DataFolder) -> 
         install::account::event(start, "selftest.boot_task", "warning", &format!("The self-test: an earlier copy's task at boot: {detail}"));
     }
     // The local connection
-    let up = report.timed("the local connection", || {
+    let service = report.timed("the local connection", || {
         let started = Instant::now();
         let was = ipc::ask(data, &Request::Status, Duration::from_secs(10)).is_ok();
         if !was && let Err(why) = crate::ensure_running(data, start, args.servers.as_deref()) {
-            return (Outcome::Fail, format!("Huragok isn't running and couldn't be started: {why}"), false);
+            return (Outcome::Fail, format!("Huragok isn't running and couldn't be started: {why}"), None);
         }
         match ipc::ask(data, &Request::Status, Duration::from_secs(10)) {
             Ok(reply) => {
@@ -385,11 +388,30 @@ pub(crate) fn selftest_command(args: &Args, start: &Path, data: &DataFolder) -> 
                 let started_note = if was { String::new() } else { format!(" (it wasn't running: started it, as the window would, in {} ms)", started.elapsed().as_millis()) };
                 let owner = service_owner(status.pid);
                 let detail = format!("{} answers: process {}{owner}{started_note}", data.connection(), status.pid);
-                (if owner.contains("root") && !allow_root { Outcome::Fail } else { Outcome::Ok }, detail, true)
+                (if owner.contains("root") && !allow_root { Outcome::Fail } else { Outcome::Ok }, detail, Some(status.pid))
             }
-            Err(why) => (Outcome::Fail, format!("no answer: {why}"), false),
+            Err(why) => (Outcome::Fail, format!("no answer: {why}"), None),
         }
     });
+    let up = service.is_some();
+    // A Mac kept awake while Huragok runs (decided 26 December 2026): the service's caffeinate, looked for a few seconds
+    // (a service just started keeps it awake from its first tick), and the Mac's own sleep settings, read only
+    if cfg!(target_os = "macos") {
+        report.timed("keeping the Mac awake", || {
+            let Some(pid) = service else { return (Outcome::Skip, "Huragok isn't answering".into(), ()) };
+            let deadline = Instant::now() + AWAKE_WAIT;
+            let kept = loop {
+                let kept = process::awake::keeping(pid);
+                if kept.is_some() || Instant::now() >= deadline {
+                    break kept;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            };
+            let settings = process::awake::pmset().map_or_else(|| "pmset -g didn't say".into(), |pmset| pmset.sleep_said());
+            let outcome = if kept.is_some() { Outcome::Ok } else { Outcome::Warn };
+            (outcome, format!("{}; its own settings: {settings}", process::awake::kept_said(Some(pid), kept)), ())
+        });
+    }
     // The firewall and listening: a server listening on this computer only can't be reached from another whatever the
     // firewall says, so its program is said, never looked at
     let (mut programs, mut here_only): (Vec<PathBuf>, Vec<PathBuf>) = (Vec::new(), Vec::new());

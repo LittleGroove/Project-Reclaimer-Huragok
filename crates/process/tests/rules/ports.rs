@@ -113,6 +113,28 @@ fn checking_stopped_servers_ports_never_waits_on_a_connect() {
     assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
 }
 
+/// A game's port held on IPv6 (Project Reclaimer binds `::` unless told otherwise, IPv4 and IPv6 at once) is taken on a
+/// Mac, where no table can be read: the bind is tried on IPv6's loopback too, and only "in use" counts (a computer
+/// without IPv6 refuses it for another reason). The holder here is on `::1`, never on every address.
+#[test]
+fn a_game_port_held_on_ipv6_is_taken_where_the_table_cant_be_read() {
+    let Ok(holder) = UdpSocket::bind((std::net::Ipv6Addr::LOCALHOST, 0)) else {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "skipped: no IPv6 loopback here");
+        return;
+    };
+    let port = holder.local_addr().unwrap().port();
+    if LIVE.contains(&port) {
+        return;
+    }
+    assert!(process::udp_taken_on_v6_loopback(port), "held on ::1");
+    if cfg!(target_os = "macos") {
+        assert!(process::udp_taken(port), "a Mac reads no table: the bind says");
+    }
+    drop(holder);
+    wait_for("the port to bind again on ::1", || !process::udp_taken_on_v6_loopback(port));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_console_on_the_loopback_alone_is_taken_and_a_port_its_closed_connections_wait_on_is_free() {

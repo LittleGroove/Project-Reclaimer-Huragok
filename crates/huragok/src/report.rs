@@ -133,9 +133,17 @@ pub fn write_text(data: &DataFolder, now: jiff::Timestamp, python: &str) -> (Str
             let _ = writeln!(text, "database  couldn't be read: {why}");
         }
     }
-    // The status: the running service's own, never started for this
+    // The running service's own status, never started for this: asked once, for the Mac's section and the status's
+    let asked = ipc::ask(data, &Request::Status, std::time::Duration::from_secs(10));
+    let mac = this_mac(asked.as_ref().ok().and_then(|reply| reply.status.as_ref()).map(|status| status.pid));
+    if !mac.is_empty() {
+        let _ = writeln!(text, "\n== This Mac (its own settings, read only)");
+        for line in mac {
+            let _ = writeln!(text, "{line}");
+        }
+    }
     let _ = writeln!(text, "\n== Status");
-    match ipc::ask(data, &Request::Status, std::time::Duration::from_secs(10)) {
+    match asked {
         Ok(reply) => match reply.status {
             Some(status) => text.push_str(&status_said(&status, data)),
             None => {
@@ -211,6 +219,51 @@ pub fn write_text(data: &DataFolder, now: jiff::Timestamp, python: &str) -> (Str
         }
     }
     (text, secrets)
+}
+
+/// Where Rosetta 2 is once it's installed: Valve's SteamCMD for macOS, which a server's `[workshop]` may run, is an
+/// Intel program, and an Apple Silicon Mac runs one only through it ("Bad CPU type in executable" without).
+const ROSETTA: &str = "/Library/Apple/usr/share/rosetta/rosetta";
+
+/// macOS: the Mac's own state as it bears on its servers, for a report read far from it (the Python version's report
+/// said these; 0.8.0's didn't): its macOS version; whether it's kept awake, `service` being the running Huragok's process
+/// (`process::awake`: the `caffeinate` waiting for it); whether it sleeps by its own settings and starts again after a
+/// power cut (`pmset -g`, read only); and Rosetta 2. Each as the system's own tools say it. Empty elsewhere.
+fn this_mac(service: Option<u32>) -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        use process::awake;
+        let said = std::process::Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|said| said.status.success())
+            .map(|said| String::from_utf8_lossy(&said.stdout).trim().to_owned());
+        let version = said.unwrap_or_else(|| "(sw_vers didn't say)".into());
+        let mut lines = vec![format!("macOS     {version} ({})", std::env::consts::ARCH)];
+        lines.push(format!("awake     {}", awake::kept_said(service, service.and_then(awake::keeping))));
+        match awake::pmset() {
+            Some(pmset) => {
+                lines.push(format!("sleep     {}", pmset.sleep_said()));
+                lines.push(format!("restart   {}", pmset.restart_said()));
+            }
+            None => lines.push("sleep     (pmset -g didn't say)".into()),
+        }
+        let rosetta = if Path::new(ROSETTA).exists() {
+            "installed (Valve's SteamCMD for macOS, an Intel program, can run)"
+        } else {
+            "not installed: Valve's SteamCMD for macOS, an Intel program, won't run (\"Bad CPU type in executable\") until `softwareupdate --install-rosetta --agree-to-license`"
+        };
+        lines.push(format!("rosetta   {rosetta}"));
+        lines
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (service, ROSETTA);
+        Vec::new()
+    }
 }
 
 /// The newest self-test report in the data folder, and what it says.
@@ -348,6 +401,22 @@ mod tests {
         assert!(said.contains("no servers in its servers folder (a data folder of its own, named with --data)") && !said.contains("Servers page"), "{said}");
         let portable = DataFolder::new(&std::env::temp_dir().join("Huragok One").join(service::places::PORTABLE_DATA));
         assert!(status_said(&status, &portable).contains(lore::NO_SERVERS_YET));
+    }
+
+    /// A Mac that sleeps drops every server: on a Mac (GitHub's) the report says whether it's kept awake, what its own
+    /// settings say of sleeping, its version and Rosetta 2, from its own tools; nothing elsewhere.
+    #[test]
+    fn the_report_says_whether_a_mac_is_kept_awake_and_its_own_sleep_settings() {
+        let mac = this_mac(Some(std::process::id()));
+        if cfg!(target_os = "macos") {
+            assert!(mac.len() == 5 && mac[0].starts_with("macOS     ") && !mac[0].contains("didn't say"), "{mac:?}");
+            assert!(mac[1].starts_with("awake     not kept awake: no caffeinate waits for Huragok's process"), "this test keeps nothing awake: {mac:?}");
+            assert!(mac[2].starts_with("sleep     ") && mac[2].contains("pmset: sleep ") && mac[3].starts_with("restart   after a power cut"), "{mac:?}");
+            assert!(mac[4].starts_with("rosetta   "), "{mac:?}");
+            assert!(this_mac(None)[1].starts_with("awake     Huragok isn't running"));
+        } else {
+            assert!(mac.is_empty(), "said on a Mac alone");
+        }
     }
 
     #[test]

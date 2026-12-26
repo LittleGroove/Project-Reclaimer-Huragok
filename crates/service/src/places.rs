@@ -549,15 +549,51 @@ pub fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 /// Where the socket file goes: `$XDG_RUNTIME_DIR` (made by the system for this user alone), or a folder of this
-/// user's own in the temporary folder (`huragok-<uid>`, only theirs to enter). Only the same user on the same
-/// machine can connect (04).
+/// user's own in the temporary folder ([`temporary_folder`]; `huragok-<uid>`, only theirs to enter). Only the same user
+/// on the same machine can connect (04).
 #[cfg(unix)]
 fn socket_folder() -> PathBuf {
     if let Some(runtime) = env_path("XDG_RUNTIME_DIR").filter(|folder| folder.is_dir()) {
         return runtime;
     }
     let uid = rustix::process::getuid().as_raw();
-    std::env::temp_dir().join(format!("huragok-{uid}"))
+    temporary_folder().join(format!("huragok-{uid}"))
+}
+
+/// The temporary folder the socket's own folder is made in. On macOS the user's own, as the system names it
+/// ([`mac_user_temp`]), whatever this process's environment says: a command over SSH has no `TMPDIR` there, so it
+/// would look in `/tmp` for a Huragok listening in the user's own folder, say Huragok wasn't running, and a command that
+/// starts one would start a second, which the lock refuses (found reading it, 26 December 2026; the Python version had
+/// no socket). Elsewhere, and where the system won't say, the temporary folder (`TMPDIR`, else `/tmp`).
+#[cfg(unix)]
+fn temporary_folder() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(folder) = mac_user_temp() {
+        return folder.clone();
+    }
+    std::env::temp_dir()
+}
+
+/// macOS: the user's own temporary folder (`/var/folders/…/T/`) as the system gives it, the same in every session
+/// (`getconf DARWIN_USER_TEMP_DIR`: what a signed-in session's `TMPDIR` is set from, and launchd's for its jobs). Read
+/// once. `None` when it won't say, or names no folder.
+#[cfg(target_os = "macos")]
+pub fn mac_user_temp() -> Option<&'static PathBuf> {
+    static FOLDER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    FOLDER
+        .get_or_init(|| {
+            use std::process::{Command, Stdio};
+            let said = Command::new("/usr/bin/getconf")
+                .arg("DARWIN_USER_TEMP_DIR")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .filter(|said| said.status.success())?;
+            let folder = PathBuf::from(String::from_utf8(said.stdout).ok()?.trim());
+            (folder.is_absolute() && folder.is_dir()).then_some(folder)
+        })
+        .as_ref()
 }
 
 #[cfg(not(unix))]
@@ -566,14 +602,22 @@ fn socket_folder() -> PathBuf {
 }
 
 /// Every folder the socket may be in, whatever this process's environment: `$XDG_RUNTIME_DIR`, the system's own
-/// `/run/user/<uid>` (which a session's `XDG_RUNTIME_DIR` names), and the user's folder in the temporary folder.
+/// `/run/user/<uid>` (which a session's `XDG_RUNTIME_DIR` names), and the user's folder in the temporary folder
+/// ([`temporary_folder`]), and in this process's own (`TMPDIR`, else `/tmp`: where 0.8.0 listened on a Mac).
 #[cfg(unix)]
 fn socket_folders() -> Vec<PathBuf> {
     let uid = rustix::process::getuid().as_raw();
     let mut folders: Vec<PathBuf> = env_path("XDG_RUNTIME_DIR").into_iter().collect();
     folders.push(PathBuf::from(format!("/run/user/{uid}")));
+    folders.push(temporary_folder().join(format!("huragok-{uid}")));
     folders.push(std::env::temp_dir().join(format!("huragok-{uid}")));
-    folders.into_iter().filter(|folder| folder.is_dir()).collect()
+    let mut found: Vec<PathBuf> = Vec::new();
+    for folder in folders {
+        if folder.is_dir() && !found.contains(&folder) {
+            found.push(folder);
+        }
+    }
+    found
 }
 
 #[cfg(not(unix))]
@@ -990,5 +1034,61 @@ mod tests {
     fn the_hash_never_changes() {
         assert_eq!(fnv(""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(fnv("a"), 0xaf63_dc4c_8601_ec8c);
+    }
+
+    /// A socket's path holds 103 bytes at most on macOS (104 with its end), 107 on Linux: the connection's is named by
+    /// the data folder's hash, never its path, so a long home or data folder (a space in it, as Application Support
+    /// has) never makes it too long.
+    #[cfg(unix)]
+    #[test]
+    fn the_connections_path_fits_the_systems_limit_whatever_the_data_folder() {
+        let long = std::env::temp_dir().join("Library").join("Application Support").join("x".repeat(120)).join("Huragok");
+        let limit = if cfg!(target_os = "macos") { 104 } else { 108 };
+        for data in [DataFolder::new(&long), DataFolder::new(&default_data())] {
+            let path = data.connection();
+            assert!(path.len() < limit, "{} bytes: {path}", path.len());
+            assert!(data.connections().iter().all(|path| path.len() < limit), "{:?}", data.connections());
+        }
+    }
+
+    /// macOS: the socket's folder is in the user's own temporary folder as the system names it, the folder a signed-in
+    /// session's `TMPDIR` is, so a command over SSH (no `TMPDIR`) finds the Huragok a session or launchd started. Only
+    /// GitHub's Mac runs it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macs_socket_folder_is_the_users_own_whatever_tmpdir_says() {
+        let user = mac_user_temp().expect("getconf DARWIN_USER_TEMP_DIR names a folder");
+        let uid = rustix::process::getuid().as_raw();
+        assert_eq!(temporary_folder(), *user);
+        if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+            assert_eq!(socket_folder(), user.join(format!("huragok-{uid}")));
+        }
+        // A session's own TMPDIR is that folder (one set to another on purpose is left alone)
+        if let Some(tmpdir) = env_path("TMPDIR").filter(|tmpdir| plain(tmpdir).starts_with("/private/var/folders")) {
+            assert_eq!(plain(&tmpdir), plain(user), "a signed-in session's TMPDIR is that folder");
+        }
+    }
+
+    /// macOS's disk ignores case by default, and a path named in another case is the same folder: [`plain`] names it as
+    /// the disk does (macOS's own `realpath`), so two Huragoks never take one servers folder for two (the Python
+    /// version's find on the first real Mac, 29 November 2026: its paths compared case and all). Only GitHub's Mac
+    /// runs it; a disk that keeps case apart (made so on purpose) is said and skipped.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_named_in_another_case_is_the_same_place_on_a_mac() {
+        let root = std::env::temp_dir().join(format!("huragok-case-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("ZqServers")).unwrap();
+        let other = root.join("zqservers");
+        if !other.is_dir() {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "skipped: this disk keeps case apart");
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let (named, shown) = (plain(&other), plain(&root.join("ZqServers")));
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(same_place(&named, &shown), "{} and {}", named.display(), shown.display());
+        assert!(named.ends_with("ZqServers"), "named as the disk has it: {}", named.display());
     }
 }

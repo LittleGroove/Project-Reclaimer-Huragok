@@ -235,6 +235,111 @@ fn a_server_whose_folder_came_back_is_no_longer_to_be_forgotten() {
     assert_eq!(folder_away, (1, Some(false)), "the servers folder away for a look: kept, never marked");
 }
 
+/// The Python version's find on the first real Mac (29 November 2026): a folder moved while its server waited to try
+/// again was said to be "still running", and the server was started again from the folder that wasn't there ("No such
+/// file", twice). A server with no process whose folder has gone, waiting to try again, is forgotten at once.
+#[test]
+fn a_server_whose_folder_goes_while_it_waits_to_try_again_is_forgotten_at_once() {
+    let root = root("gone-waiting");
+    let servers = root.join("servers");
+    let folder = servers.join("Alpha");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(service::folders::CONFIG), "[rcon]\npassword = \"a-password\"\n\n[[server]]\nname = \"Alpha\"\nport = 46994\n").unwrap();
+    // A program that can't be run (two bytes, not marked as a program): each start fails at once
+    std::fs::write(folder.join(service::folders::program_name()), b"MZ").unwrap();
+    let data = DataFolder::new(&root.join("data"));
+    std::fs::create_dir_all(data.root()).unwrap();
+    let store = Store::open(&data, false).unwrap();
+    let rt = runtime();
+    let (mut fleet, tx) = fleet_of(&data, servers, store, &rt);
+    fleet.boot();
+    let mut ticks = 0;
+    while fleet_phase(&fleet) != Some(superintendent::Phase::Backoff) && ticks < 50 {
+        fleet.tick();
+        ticks += 1;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let before = fleet_phase(&fleet);
+    std::fs::remove_dir_all(&folder).unwrap();
+    fleet.discover(false);
+    let left = fleet.units().len();
+    for _ in 0..3 {
+        fleet.tick();
+    }
+    tx.send(Msg::Close { reply: None }).unwrap();
+    fleet.run();
+    drop(fleet);
+    drop(rt);
+    let conn = Connection::open(data.database()).unwrap();
+    let texts: Vec<String> = conn.prepare("SELECT text FROM events ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(before, Some(superintendent::Phase::Backoff), "its start failed, and it waits to try again (the precondition): {texts:#?}");
+    assert_eq!(left, 0, "forgotten at once: {texts:#?}");
+    assert!(texts.iter().any(|text| text.starts_with("its server folder is gone (") && text.ends_with("); forgetting it")), "{texts:#?}");
+    assert!(!texts.iter().any(|text| text.contains("but it's still running")), "never said to be running: {texts:#?}");
+}
+
+/// A stand-in `caffeinate`: what it was asked, and whether it runs.
+#[derive(Clone, Default)]
+struct Caffeinate {
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    up: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl process::awake::Caffeinate for Caffeinate {
+    fn start(&mut self, pid: u32) -> std::io::Result<u32> {
+        self.seen.lock().unwrap().push(format!("start {pid}"));
+        self.up.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(7001)
+    }
+    fn running(&mut self) -> bool {
+        self.up.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn end(&mut self) {
+        self.seen.lock().unwrap().push("end".into());
+        self.up.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The service on a Mac keeps it awake while it runs (decided 26 December 2026): from its first tick, said once, and
+/// ended as it closes. A fleet given no keeper (every other test's, and Windows' and Linux's service) starts none.
+#[test]
+fn a_fleet_with_a_keeper_keeps_the_mac_awake_from_its_first_tick_until_it_closes() {
+    let root = root("awake");
+    let servers = root.join("servers");
+    std::fs::create_dir_all(&servers).unwrap();
+    let data = DataFolder::new(&root.join("data"));
+    std::fs::create_dir_all(data.root()).unwrap();
+    let store = Store::open(&data, false).unwrap();
+    let rt = runtime();
+    let (mut fleet, tx) = fleet_of(&data, servers, store, &rt);
+    let caffeinate = Caffeinate::default();
+    fleet.keep_awake_with(process::awake::KeepAwake::new(Box::new(caffeinate.clone()), 4242));
+    fleet.boot();
+    for _ in 0..3 {
+        fleet.tick();
+    }
+    let while_running = caffeinate.seen.lock().unwrap().clone();
+    tx.send(Msg::Close { reply: None }).unwrap();
+    fleet.run();
+    drop(fleet);
+    drop(rt);
+    let conn = Connection::open(data.database()).unwrap();
+    let texts: Vec<String> = conn.prepare("SELECT text FROM events ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(while_running, ["start 4242"], "started once, for the service's own process, and left running");
+    assert_eq!(caffeinate.seen.lock().unwrap().clone(), ["start 4242", "end"], "ended as it closed");
+    let said: Vec<&String> = texts.iter().filter(|text| text.contains("keeping this Mac awake")).collect();
+    assert_eq!(said.len(), 1, "{texts:#?}");
+    assert!(said[0].starts_with("keeping this Mac awake while Huragok runs (caffeinate, process 7001)"), "{said:?}");
+}
+
+fn fleet_phase(fleet: &Fleet) -> Option<superintendent::Phase> {
+    fleet.units().first().map(|unit| unit.manager.phase())
+}
+
 /// A server the Python Huragok started before the takeover writes Python's console file, not its own spool: nobody
 /// read it, so a game crash, a held mod update and its own self-update went unseen until it next restarted. It's read
 /// from Python's file (D49), from its end: what's new is acted on, nothing from before again (audit 2026-12-07, B4).

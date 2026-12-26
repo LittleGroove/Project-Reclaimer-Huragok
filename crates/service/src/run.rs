@@ -204,6 +204,10 @@ pub fn run(options: Options) -> Result<(), Failure> {
     if let Some(keeper) = &options.keeper {
         fleet.busy_with(keeper.busy.clone());
     }
+    // A Mac kept awake while Huragok runs (only the service, only on a Mac: decided 26 December 2026)
+    if let Some(awake) = process::awake::KeepAwake::for_this_system() {
+        fleet.keep_awake_with(awake);
+    }
     fleet.boot();
     if let Some(keeper) = &options.keeper
         && let Err(error) = keeper::watch(&data_for_keeper, keeper, &closing)

@@ -24,8 +24,10 @@
 //! - **The computer's name**, a whole word only (`ZQ-PC-77` in `ZQ-PC-77.local`, never in `ZQ-PC-770`), any case.
 //!   A name of letters alone could be an ordinary word (`SERVER`, `Gaming`): it's replaced only where it stands for a
 //!   computer, `\\NAME`, `@NAME` and `NAME.local` (or `.lan`, `.home`, `.localdomain`, `.internal`, `.home.arpa`), so
-//!   a player's "SERVER IS LAGGING" and `server.log` stay. A name with a digit, `-` or `_` in it (Windows' own
-//!   `DESKTOP-4F2K9QZ`) is replaced wherever it's a word.
+//!   a player's "SERVER IS LAGGING" and `server.log` stay. A name with a digit, `-`, `_` or anything else but letters
+//!   and spaces in it (Windows' own `DESKTOP-4F2K9QZ`, a Mac's `Jo’s Mac`) is replaced wherever it's a word. A
+//!   Mac has three names besides the one a network gives it, each hidden too: its `LocalHostName` (`Jos-Mac`, as
+//!   in `Jos-Mac.local`), its `ComputerName` (`Jo’s Mac`) and its `HostName`, when set.
 //! - **A Windows account's security identifier** (`S-1-5-21-<computer or domain>-<number>`): the part naming the
 //!   computer or domain, `S-1-5-21-…-1001`.
 //!
@@ -140,7 +142,8 @@ pub struct Identity {
     profiles: Vec<Folder>,
     user: Option<Vec<char>>,
     domain: Option<Vec<char>>,
-    computer: Option<Vec<char>>,
+    /// The computer's names: the one it was read by first, then any other it has (a Mac has three, [`mac_names`]).
+    computers: Vec<Vec<char>>,
 }
 
 fn chars_of(value: Option<&str>) -> Option<Vec<char>> {
@@ -151,14 +154,28 @@ impl Identity {
     /// An identity of these parts, matched by `system`'s forms. Empty or missing parts are left out; so is a profile
     /// folder that is a whole drive or the root.
     pub fn new(system: System, profile: Option<&str>, user: Option<&str>, domain: Option<&str>, computer: Option<&str>) -> Identity {
-        let mut identity = Identity { system, profiles: Vec::new(), user: chars_of(user), domain: chars_of(domain), computer: chars_of(computer) };
+        let mut identity = Identity { system, profiles: Vec::new(), user: chars_of(user), domain: chars_of(domain), computers: Vec::new() };
         if let Some(profile) = profile {
             identity = identity.also_profile(profile);
+        }
+        if let Some(computer) = computer {
+            identity = identity.also_computer(computer);
         }
         if system == System::Unix {
             identity.domain = None; // no `DOMAIN\name` there
         }
         identity
+    }
+
+    /// With another name of the computer's (a Mac's own, [`mac_names`]), hidden as its first name is. One already known
+    /// (in any case), or empty, adds nothing.
+    pub fn also_computer(mut self, name: &str) -> Identity {
+        if let Some(name) = chars_of(Some(name))
+            && !self.computers.iter().any(|known| same_at(known, 0, &name, true) && known.len() == name.len())
+        {
+            self.computers.push(name);
+        }
+        self
     }
 
     /// With another form of the profile folder's path (its short 8.3 form on Windows).
@@ -219,8 +236,12 @@ impl Identity {
             let profile = var("HOME").or_else(|| std::env::home_dir().map(|home| home.to_string_lossy().into_owned()));
             let user = var("USER").or_else(|| var("LOGNAME")).or_else(|| profile.as_deref().and_then(|profile| owner_of_home(profile, System::Unix)));
             // A name with its domain (`box.example.lan`) is known by its first part
-            let computer = var("HOSTNAME").or_else(host).map(|name| name.split('.').next().unwrap_or_default().to_owned());
-            Identity::new(System::Unix, profile.as_deref(), user.as_deref(), None, computer.as_deref()).with_every_form()
+            let first = |name: String| name.split('.').next().unwrap_or_default().to_owned();
+            let computer = var("HOSTNAME").or_else(host).map(first);
+            let identity = Identity::new(System::Unix, profile.as_deref(), user.as_deref(), None, computer.as_deref());
+            // And a Mac's other names, which a network's own name for it can stand apart from
+            let identity = mac_names().iter().fold(identity, |identity, name| identity.also_computer(name));
+            identity.with_every_form()
         }
     }
 
@@ -229,14 +250,14 @@ impl Identity {
         self.user.as_ref().map(|user| user.iter().collect())
     }
 
-    /// The computer's name, as read.
+    /// The computer's name, as read (the first it was read by).
     pub fn computer(&self) -> Option<String> {
-        self.computer.as_ref().map(|computer| computer.iter().collect())
+        self.computers.first().map(|computer| computer.iter().collect())
     }
 
     /// Whether it names nothing at all (nothing is hidden).
     pub fn is_empty(&self) -> bool {
-        self.profiles.is_empty() && self.user.is_none() && self.computer.is_none()
+        self.profiles.is_empty() && self.user.is_none() && self.computers.is_empty()
     }
 
     /// `text` with this identity hidden (see the module's doc); borrowed when nothing was.
@@ -246,7 +267,8 @@ impl Identity {
         }
         // A line without any part's words can't hold it (the usual case): looked for once, in lower case
         let lower = text.to_lowercase();
-        let has = |part: &Option<Vec<char>>| part.as_ref().is_some_and(|part| lower.contains(&part.iter().collect::<String>().to_lowercase()));
+        let holds = |part: &[char]| lower.contains(&part.iter().collect::<String>().to_lowercase());
+        let has = |part: &Option<Vec<char>>| part.as_ref().is_some_and(|part| holds(part));
         let mut now = Cow::Borrowed(text);
         fn apply(now: &mut Cow<'_, str>, at: Matcher<'_>) {
             if let Some(changed) = replace(now.as_ref(), at) {
@@ -262,8 +284,11 @@ impl Identity {
             apply(&mut now, &|chars, at| self.domain_at(chars, at));
             apply(&mut now, &|chars, at| self.user_at_sign(chars, at));
         }
-        if has(&self.computer) {
-            apply(&mut now, &|chars, at| self.computer_at(chars, at));
+        // Each of its names, the longest first (one may hold another)
+        let mut names: Vec<&Vec<char>> = self.computers.iter().filter(|name| holds(name)).collect();
+        names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+        for name in names {
+            apply(&mut now, &|chars, at| self.computer_at(chars, at, name));
         }
         if lower.contains("s-1-5-21-") {
             apply(&mut now, &sid_at);
@@ -351,7 +376,7 @@ impl Identity {
         if !starts_clear(chars, at) || at.checked_sub(1).is_some_and(|before| separator(chars[before], self.system)) {
             return None;
         }
-        for domain in [&self.domain, &self.computer].into_iter().flatten() {
+        for domain in self.domain.iter().chain(&self.computers) {
             if !same_at(chars, at, domain, true) {
                 continue;
             }
@@ -382,10 +407,10 @@ impl Identity {
             .then(|| (end, self.system.placeholders().user.to_owned()))
     }
 
-    /// The computer's name as a whole word: anywhere for a name with a digit, `-` or `_`; a name of letters alone only
-    /// as `\\NAME`, `@NAME` or `NAME.local`.
-    fn computer_at(&self, chars: &[char], at: usize) -> Option<(usize, String)> {
-        let name = self.computer.as_ref()?;
+    /// One of the computer's names (`name`) as a whole word: anywhere for a name with a digit, `-`, `_` or anything else
+    /// but letters and spaces (a Mac's `Jo’s Mac`); a name of letters (and spaces) alone only as `\\NAME`,
+    /// `@NAME` or `NAME.local`.
+    fn computer_at(&self, chars: &[char], at: usize, name: &[char]) -> Option<(usize, String)> {
         if !same_at(chars, at, name, true) {
             return None;
         }
@@ -394,7 +419,7 @@ impl Identity {
         if chars.get(end).is_some_and(|c| name_char(*c)) || before.is_some_and(|c| name_char(c) || matches!(c, '$' | '%')) {
             return None;
         }
-        let distinctive = name.iter().any(|c| !c.is_alphabetic());
+        let distinctive = name.iter().any(|c| !c.is_alphabetic() && *c != ' ');
         let unc = at >= 2 && matches!(chars[at - 1], '\\' | '/') && matches!(chars[at - 2], '\\' | '/');
         let local = || {
             LOCAL_SUFFIXES.iter().any(|suffix| {
@@ -409,6 +434,39 @@ impl Identity {
 /// [`Identity::here`]'s [`Identity::hide`]: `text` as it may be kept or sent.
 pub fn hide(text: &str) -> Cow<'_, str> {
     Identity::here().hide(text)
+}
+
+/// A Mac's own names for itself, as System Settings › General › Sharing sets them, each of which can stand apart from
+/// the name a network gives it (what `hostname` says): its `LocalHostName` (`Jos-Mac`, reached as
+/// `Jos-Mac.local`), its `ComputerName` (`Jo’s Mac`, spaces and all) and its `HostName` (often unset), as
+/// `scutil --get` gives each, read once with [`Identity::here`]. Empty elsewhere, and for any it won't say.
+#[cfg(not(windows))]
+fn mac_names() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::{Command, Stdio};
+        let mut names = Vec::new();
+        for key in ["LocalHostName", "ComputerName", "HostName"] {
+            let Ok(said) = Command::new("/usr/sbin/scutil").args(["--get", key]).stdin(Stdio::null()).stderr(Stdio::null()).output() else { continue };
+            let mut name = String::from_utf8_lossy(&said.stdout).trim().to_owned();
+            if key == "HostName" {
+                name = name.split('.').next().unwrap_or_default().to_owned(); // `box.example.lan`: known by its first part
+            }
+            if said.status.success() && !name.is_empty() {
+                // Its apostrophe as macOS writes it (’) and as typed (')
+                let typed = name.replace('\u{2019}', "'");
+                if typed != name {
+                    names.push(typed);
+                }
+                names.push(name);
+            }
+        }
+        names
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Vec::new()
+    }
 }
 
 /// A profile folder's account, where it's in `Users` or `home` (`C:\Users\zq`: `zq`).
@@ -626,6 +684,46 @@ mod tests {
         check(&mac, &[("/Users/zq/Library/Application Support/Huragok", "$HOME/Library/Application Support/Huragok"), ("Zqs-iMac.local", "$HOSTNAME.local")]);
         let root = Identity::new(System::Unix, Some("/root"), Some("root"), None, None);
         check(&root, &[("/root/huragok", "$HOME/huragok"), ("never as root; /rooted", "never as root; /rooted")]);
+    }
+
+    /// A Mac has three names besides the one its network gives it (`hostname`, which may be the router's name for it):
+    /// its `LocalHostName`, its `ComputerName` (spaces and a typographic apostrophe) and its `HostName`. Each is
+    /// hidden, the computer's own placeholder in its place; a name of letters and spaces alone (`Zq Mac`) only where it
+    /// stands for a computer, so the words in it stay elsewhere.
+    #[test]
+    fn a_macs_other_names_go_too() {
+        let mac = Identity::new(System::Unix, Some("/Users/zq"), Some("zq"), None, Some("zq-router-name-7"))
+            .also_computer("Zqs-Mac")
+            .also_computer("Zq\u{2019}s Mac")
+            .also_computer("Zq's Mac")
+            .also_computer("ZQS-MAC") // the same as one known: nothing added
+            .also_computer(" ");
+        assert_eq!(mac.computer().as_deref(), Some("zq-router-name-7"), "the first it was read by");
+        check(&mac, &[
+            ("Zqs-Mac.local answers", "$HOSTNAME.local answers"),
+            ("zq-router-name-7 and zqs-mac", "$HOSTNAME and $HOSTNAME"),
+            ("Zq\u{2019}s Mac is up", "$HOSTNAME is up"),
+            ("shared as Zq's Mac.", "shared as $HOSTNAME."),
+            ("Zqs-Mac2 and Zq\u{2019}s Macs are others", "Zqs-Mac2 and Zq\u{2019}s Macs are others"),
+        ]);
+        let plain = Identity::new(System::Unix, None, None, None, Some("zq-box-1")).also_computer("Zq Mac");
+        check(&plain, &[("a Zq Mac game", "a Zq Mac game"), ("Zq Mac.local", "$HOSTNAME.local"), ("@Zq Mac", "@$HOSTNAME")]);
+    }
+
+    /// macOS: the Mac's own names, as `scutil` gives them, are hidden in everything kept or sent. Only GitHub's Mac runs
+    /// it; elsewhere there are none to read.
+    #[cfg(not(windows))]
+    #[test]
+    fn this_macs_own_names_are_read_and_hidden() {
+        let names = mac_names();
+        if !cfg!(target_os = "macos") {
+            assert!(names.is_empty());
+            return;
+        }
+        assert!(!names.is_empty(), "scutil names this Mac");
+        for name in names {
+            assert_eq!(hide(&format!("from {name}.local now")), "from $HOSTNAME.local now", "{name}");
+        }
     }
 
     #[test]

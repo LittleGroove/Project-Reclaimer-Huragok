@@ -36,6 +36,8 @@
 //!   Python version's) is known by its start time within [`SAME_START`], once. A zombie counts as dead, unless (Linux)
 //!   another thread of it is still at work: its main thread has ended, and it still holds its files.
 //! - **Process priority** on the whole tree, looked at again every 5 s ([`PriorityKeeper`]): High by default.
+//! - **A Mac kept awake** while the service runs ([`awake`]): macOS's own `caffeinate -i -s -w <its process>` beside it,
+//!   as the Python version's (decided 26 December 2026).
 //! - **Ports from the system's socket table, never a blocking connect** ([`PortWatch`]).
 //! - **wine** for a Windows program on Linux and macOS, known by its `MZ` bytes, never for 0.10's own programs.
 //!
@@ -44,6 +46,7 @@
 
 #![warn(missing_docs)]
 
+pub mod awake;
 mod backend;
 mod console;
 mod ports;
@@ -63,7 +66,7 @@ pub use backend::{
     ctrl_break_main, keep_own_handles,
 };
 pub use console::{ConsoleLog, open_shared, start_line};
-pub use ports::{PortWatch, SocketTable, tcp_taken, tcp_taken_on, udp_taken, udp_taken_on};
+pub use ports::{PortWatch, SocketTable, tcp_taken, tcp_taken_on, udp_taken, udp_taken_on, udp_taken_on_v6_loopback};
 pub use priority::{Outcome, Priority, PriorityKeeper, Said, apply, priority_of, set_priority, short_of};
 pub use program::{
     CheckOf, Checked, Held, check, check_command_line, command_line, is_windows_program, maybe_why, program_notes,

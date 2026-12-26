@@ -67,6 +67,11 @@ Terminal window open from the first line to the last.
    ./Huragok.app/Contents/MacOS/huragok --data "$PWD/check-data" stop
    ```
 
+   **A Mac that sleeps drops every server.** The Python Huragok kept the Mac awake while it ran, and so does this one
+   from 0.8.1 (0.8.0 doesn't: with 0.8.0, set the Mac not to sleep before the switch, in System Settings › Energy:
+   prevent automatic sleeping when the display is off). The self-test says whether the Huragok it started keeps the Mac
+   awake, and the report (its **This Mac** section) says that and what the Mac's own settings are.
+
 3. **Send `huragok-check-report.txt`** from that folder to whoever is helping (`open ~/huragok-check` shows the folder
    in Finder).
 4. **Delete the folder** when they say so (`rm -rf ~/huragok-check`). Nothing else was made anywhere.
@@ -78,7 +83,7 @@ beside it, the download as `curl` leaves it and as a browser leaves it (`.github
 
 - **`selftest`** checks that this Huragok can run on the computer: the program, a data folder and a database, who it
   runs as, starting by itself (it only looks), the firewall (it only looks), listening, and the local connection,
-  for which it starts this Huragok in the background. Everything it makes is in `check-data` and `check-servers`,
+  for which it starts this Huragok in the background (on a Mac, whether that one keeps the Mac awake). Everything it makes is in `check-data` and `check-servers`,
   the folders named on the line: the servers folder there is empty, so no server is started, stopped or read. It
   never runs as a second Huragok on the Python Huragok's servers: started on those, it refuses and says why. On a Mac,
   its line about the program also says whether macOS runs the app from a read-only copy of its own, whether it still
@@ -92,9 +97,11 @@ beside it, the download as `curl` leaves it and as a browser leaves it (`.github
   its servers and how it updates itself (`beta` and `auto_update` in its `[updates]`): **with `beta` on, turn it off
   before the switch**, or the Rust Huragok takes its betas too, as its settings come over as they are.
 - **`report`** writes one text file: the versions, the self-test just run, what `takeover --check` says, the startup
-  log and the events. **Never a secret, never a player's address, never the computer's name or the account's**:
-  each is taken out wherever it shows, and the computer's and account's names, and the profile folder, read as
-  `%COMPUTERNAME%`, `%USERNAME%` and `%USERPROFILE%` (`$HOSTNAME`, `$USER` and `$HOME` on a Mac).
+  log and the events, and on a Mac whether it's kept awake and its own settings, read only: its macOS version, whether
+  it sleeps when idle and starts again after a power cut, and Rosetta 2. **Never a secret, never a player's address,
+  never the computer's name or the account's**: each is taken out wherever it shows, and the computer's and account's
+  names, and the profile folder, read as `%COMPUTERNAME%`, `%USERNAME%` and `%USERPROFILE%` (`$HOSTNAME`, `$USER` and
+  `$HOME` on a Mac, `$HOSTNAME` for each of the Mac's own names too).
 - **`stop`** stops the Huragok the self-test started. The Python Huragok and its servers aren't touched.
 
 The self-test says **WARN** where something is worth a look and **FAIL** where something doesn't work; on this check,

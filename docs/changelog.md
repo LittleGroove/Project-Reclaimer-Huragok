@@ -4,6 +4,18 @@
 Not released yet.
 
 ### On a Mac
+**Huragok keeps the Mac awake while it runs** (decided 26 December 2026), as the Python Huragok did: a Mac that
+sleeps drops every server. The service runs macOS's own `caffeinate` beside itself (`-i -s -w`, so the Mac doesn't
+sleep, its display may, and it ends with Huragok however Huragok ends), started again if something ends it; if it
+can't start, Huragok runs on and says why. The Mac's own Energy settings are never changed. With Huragok stopped the
+servers keep running and the Mac may sleep: System Settings › Energy keeps it up then too. Not on Windows or Linux.
+
+**The report and the self-test say whether the Mac is kept awake.** On a Mac, `huragok report` has a **This Mac**
+section, read from the Mac's own tools: its macOS version, whether caffeinate keeps it awake for the Huragok running,
+whether it sleeps when idle by its own settings (`pmset`'s sleep, disksleep and displaysleep) and starts again by
+itself after a power cut, and whether Rosetta 2 is there for Valve's SteamCMD. The self-test's **keeping the Mac
+awake** says the same, a WARN when nothing keeps it awake.
+
 **The check before the switch, on a Mac: lines to paste, nothing to unzip by hand.** Its Mac part
 ([checking-before-the-switch.md](checking-before-the-switch.md)) downloads this Huragok with `curl` into the check's own
 folder and unpacks it there, so macOS runs it without asking; the `xattr` line is only for a copy a browser downloaded.
@@ -48,6 +60,21 @@ not, running or not, how it last ended). The report carries it.
 **Full Disk Access after an update.** The guide now says it: macOS ties the Full Disk Access of an app signed as
 Huragok's is (without a developer identity) to that exact build, so it's given again after an update. Servers kept out
 of Desktop, Documents, Downloads, iCloud Drive and other drives never need it.
+
+**Commands over SSH find the Huragok running.** Huragok's local connection is in your own temporary folder, which a
+session over SSH doesn't name: there `huragok status` would say Huragok wasn't running, and a command that starts
+it would try a second one. The folder is now the one macOS names for you, whatever the session.
+
+**The Mac's own names never show in a log or a report.** Besides the name its network gives it, a Mac has its
+own: its local name (as in `<name>.local`) and the name it shows on the network (`Jo’s Mac`). Each is taken out
+now, as the computer's name always was (`$HOSTNAME`).
+
+**A game port held on IPv6 is seen as taken.** Project Reclaimer listens on every address, IPv6 too, unless told
+otherwise; macOS lets only root read which ports are taken, so Huragok tries each port, now on IPv6 as well.
+
+### Everywhere
+**A server whose folder goes while it waits to try again is forgotten at once.** It was said to be still running
+and started again from the folder that wasn't there, five times over, until it was FAULTED.
 
 ## 0.8.0
 Released 26 December 2026.

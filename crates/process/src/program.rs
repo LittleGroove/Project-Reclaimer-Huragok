@@ -395,13 +395,19 @@ pub fn program_notes(program: &Path) -> Vec<String> {
 /// when it was forced to end or its end can't be known, whatever stops the program running here. Each is a line to
 /// log next to the exit.
 pub fn maybe_why(exit: Option<Exit>, uptime: Duration, program: Option<&Path>) -> Vec<String> {
-    let mut said: Vec<String> = signal_hint(Os::HERE, exit, uptime).into_iter().collect();
-    if matches!(exit, None | Some(Exit::Signal(9)))
-        && let Some(program) = program
-    {
-        // It ran and ended itself (an exit code), or crashed: its own last lines say why, not the quarantine.
-        let problems = program_problems(program).into_iter().chain(program_notes(program));
-        said.extend(problems.map(|problem| format!("maybe why: {problem}")));
+    let problems = || program.map(|program| program_problems(program).into_iter().chain(program_notes(program)).collect()).unwrap_or_default();
+    maybe_why_of(Os::HERE, exit, uptime, problems)
+}
+
+/// [`maybe_why`] on `os`, `problems` being what stops the program running there (its problems, then its notes: macOS's
+/// quarantine), asked only for an end that may be theirs: signal 9, or an end that can't be known. An exit code is the
+/// program's own answer, and a crash its own: their last lines say why, never the quarantine (the Python version's find
+/// on the first real Mac, 29 November 2026: a dedicated.toml it refused, exit code 1, got "maybe why: macOS may stop
+/// project-reclaimer…").
+pub(crate) fn maybe_why_of(os: Os, exit: Option<Exit>, uptime: Duration, problems: impl FnOnce() -> Vec<String>) -> Vec<String> {
+    let mut said: Vec<String> = signal_hint(os, exit, uptime).into_iter().collect();
+    if matches!(exit, None | Some(Exit::Signal(9))) {
+        said.extend(problems().into_iter().map(|problem| format!("maybe why: {problem}")));
     }
     said
 }
@@ -595,5 +601,52 @@ mod tests {
         assert_eq!(signal_hint(Os::Linux, Some(Exit::Signal(2)), late), None); // its clean stop
         assert_eq!(signal_hint(Os::Windows, Some(Exit::Code(0xC000_0005)), late), None); // its own last lines say
         assert_eq!(signal_hint(Os::Linux, None, early), None);
+    }
+
+    /// The Python version's find on the first real Mac (29 November 2026): a server that refused its dedicated.toml
+    /// (exit code 1) was told "maybe why: … quarantine". What stops the program running is a maybe-why for signal 9,
+    /// or an end that can't be known (a server picked up), never for an exit code or a crash: their last lines say why.
+    #[test]
+    fn the_quarantine_is_a_maybe_why_only_for_signal_9_or_an_end_that_cant_be_known() {
+        let quarantine = "project-reclaimer still carries macOS's quarantine (it came from a web browser's download)";
+        let asked = std::cell::Cell::new(0);
+        let problems = || {
+            asked.set(asked.get() + 1);
+            vec![quarantine.to_string()]
+        };
+        let early = Duration::from_secs(2);
+        let said = maybe_why_of(Os::Mac, Some(Exit::Signal(9)), early, problems);
+        assert!(said[0].starts_with("macOS ends a program with signal 9") && said[1] == format!("maybe why: {quarantine}"), "{said:?}");
+        assert_eq!(maybe_why_of(Os::Mac, None, Duration::from_secs(3600), problems), [format!("maybe why: {quarantine}")], "picked up: its end can't be known");
+        assert_eq!(asked.get(), 2);
+        assert!(maybe_why_of(Os::Mac, Some(Exit::Code(1)), early, problems).is_empty(), "its own answer: an exit code");
+        assert_eq!(maybe_why_of(Os::Mac, Some(Exit::Code(0)), early, problems), Vec::<String>::new());
+        let crashed = maybe_why_of(Os::Mac, Some(Exit::Signal(11)), early, problems);
+        assert_eq!(crashed.len(), 1, "a crash in words, and no maybe-why: {crashed:?}");
+        assert!(maybe_why_of(Os::Mac, Some(Exit::Signal(2)), early, problems).is_empty(), "its clean stop");
+        assert_eq!(asked.get(), 2, "what stops the program is never looked at for those");
+    }
+
+    /// macOS: a program carrying the quarantine (as a browser's download unpacks) is said so with how to take it off, and
+    /// is a maybe-why for signal 9 alone. Only GitHub's Mac runs it, with a quarantine set on a file of its own.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_quarantined_program_is_noted_and_a_maybe_why_only_for_signal_9() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("huragok-process-quarantine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("project-reclaimer");
+        std::fs::write(&program, MACH_O[0]).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(program_notes(&program).is_empty(), "no quarantine yet");
+        rustix::fs::setxattr(&program, QUARANTINE, b"0083;67000000;Safari;", rustix::fs::XattrFlags::empty()).unwrap();
+        let notes = program_notes(&program);
+        let (killed, refused) = (maybe_why(Some(Exit::Signal(9)), Duration::from_secs(1), Some(&program)), maybe_why(Some(Exit::Code(1)), Duration::from_secs(1), Some(&program)));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("still carries macOS's quarantine") && notes[0].contains("xattr -dr com.apple.quarantine"), "{notes:?}");
+        assert!(killed.iter().any(|said| said.starts_with("maybe why: project-reclaimer still carries macOS's quarantine")), "{killed:?}");
+        assert!(refused.is_empty(), "{refused:?}");
     }
 }

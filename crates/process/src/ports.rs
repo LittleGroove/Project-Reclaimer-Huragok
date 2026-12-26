@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 #[cfg(not(unix))]
 use std::net::TcpListener;
-use std::net::{Ipv4Addr, UdpSocket};
+use std::net::{Ipv4Addr, Ipv6Addr, UdpSocket};
 use std::time::{Duration, Instant};
 
 use superintendent::Ports;
@@ -116,10 +116,20 @@ pub fn tcp_taken(port: u16) -> bool {
 
 /// Something has this UDP port: binding it fails. Answers at once. For where the table can't be read. On macOS the bind
 /// is on the loopback, which a game's socket on every address (or on the loopback) refuses as well, so nothing binds
-/// every address there: a Mac's firewall asks about a program that does (audit 2026-12-07, H7).
+/// every address there: a Mac's firewall asks about a program that does (audit 2026-12-07, H7). There it's tried on
+/// IPv6's loopback too ([`udp_taken_on_v6_loopback`]): a socket on every IPv6 address (`::`, the program's own default
+/// `bind_address`, IPv4 and IPv6 at once), or on IPv6's alone, refuses that whatever the system does with IPv4.
 pub fn udp_taken(port: u16) -> bool {
-    let address = if cfg!(target_os = "macos") { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
-    udp_taken_on(address, port)
+    if cfg!(target_os = "macos") {
+        return udp_taken_on(Ipv4Addr::LOCALHOST, port) || udp_taken_on_v6_loopback(port);
+    }
+    udp_taken_on(Ipv4Addr::UNSPECIFIED, port)
+}
+
+/// Something has this UDP port on IPv6's loopback (`::1`) or on every IPv6 address: binding `::1` is refused as in use.
+/// Only that counts: a computer without IPv6 refuses it for another reason, which says nothing of the port.
+pub fn udp_taken_on_v6_loopback(port: u16) -> bool {
+    matches!(UdpSocket::bind((Ipv6Addr::LOCALHOST, port)), Err(error) if error.kind() == io::ErrorKind::AddrInUse)
 }
 
 /// [`tcp_taken`] on one address. Tests ask on 127.0.0.1: a program listening on every address makes Windows' firewall

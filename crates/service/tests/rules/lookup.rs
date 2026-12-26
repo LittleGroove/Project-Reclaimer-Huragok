@@ -27,6 +27,9 @@ fn a_server_is_found_by_name_slug_folder_or_number() {
     assert_eq!(look("lz test server"), [1], "any case");
     assert_eq!(look("lz-test-server"), [1], "its slug");
     assert_eq!(look("Lobby"), [1], "its folder, holding it alone");
+    // The Python version's find on the first real Mac (29 November 2026): `restart test-pr-mac-server`, the folder's
+    // name, found no server. Its folder's name in any case, as a Mac's disk takes it
+    assert_eq!(look("LOBBY"), [1], "its folder's name in any case");
     assert_eq!(look("Pair"), Vec::<usize>::new(), "a folder of two names neither");
     assert_eq!(look("2"), [0], "a server really named 2 wins over the second in the list");
     assert_eq!(look("#2"), [1]);

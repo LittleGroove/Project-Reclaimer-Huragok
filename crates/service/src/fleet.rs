@@ -1,7 +1,8 @@
 //! The fleet (the Python version's `servers/fleet.py` and `superintendent.py`): one unit per server, ticked together
 //! once a second; the servers folder looked at again every 10 s (a folder found while running is taken once its
-//! `dedicated.toml` has been left alone for a minute; one whose folder has gone is forgotten once it stops); the
-//! requests from the local connection answered; and closing, which leaves every server running (A1).
+//! `dedicated.toml` has been left alone for a minute; one whose folder has gone is forgotten once it stops, at once when
+//! it isn't running); the requests from the local connection answered; and closing, which leaves every server running
+//! (A1).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -153,6 +154,9 @@ pub struct Fleet {
     firewalls: crate::firewall::Looks,
     /// How the firewall is asked (a stand-in in tests).
     firewall_probe: crate::firewall::Probe,
+    /// The service's keeper of a Mac's wakefulness (`process::awake`, decided 26 December 2026): `None` but for the
+    /// service on a Mac, never a test's fleet unless it gives one.
+    awake: Option<process::awake::KeepAwake>,
     /// Huragok's own updates, Project Reclaimer's releases and held mod updates (`crate::updates`, `updating`).
     updates: crate::updates::Updates,
     /// The computer's free memory, said once under `watchdog.min_free_mb` and again only once back over 1.1 times it
@@ -242,6 +246,16 @@ pub fn zone_problem() -> Option<String> {
     })
 }
 
+/// A server with no process of its own that isn't about to have one but by its next try: stopped, FAULTED or someone
+/// else's (settled), waiting to try again (backoff), or running the jobs it waits for before a start (preparing). One
+/// whose folder has gone is forgotten at once, never said to be running nor started again from a folder that isn't
+/// there (the Python version on the first real Mac, 29 November 2026: a folder moved while its server waited to try
+/// again, two starts failed with "No such file", and the server was said to be still running).
+fn not_running(unit: &Unit) -> bool {
+    use superintendent::Phase;
+    !unit.alive() && (unit.manager.settled() || matches!(unit.manager.phase(), Phase::Backoff | Phase::Preparing))
+}
+
 /// Whether a name names every server (`all`, `*`, or nothing).
 pub fn means_all(name: &str) -> bool {
     matches!(name.trim().to_lowercase().as_str(), "" | "all" | "*")
@@ -314,6 +328,7 @@ impl Fleet {
             warnings_unread,
             firewalls: crate::firewall::Looks::default(),
             firewall_probe: crate::firewall::probe,
+            awake: None,
             updates: crate::updates::Updates::new(VERSION),
             free_memory: watchdog::FreeMemory::default(),
             memory_due: Instant::now(),
@@ -352,6 +367,19 @@ impl Fleet {
     /// How the firewall is asked about each server's program: a stand-in, for tests. Before [`Fleet::boot`].
     pub fn firewall_with(&mut self, probe: crate::firewall::Probe) {
         self.firewall_probe = probe;
+    }
+
+    /// Keeps the Mac awake while this fleet runs (the service on a Mac: `process::awake::KeepAwake::for_this_system`; a
+    /// stand-in for tests), from its first tick until it closes.
+    pub fn keep_awake_with(&mut self, awake: process::awake::KeepAwake) {
+        self.awake = Some(awake);
+    }
+
+    /// The Mac kept awake: looked at every tick, started again if it has ended, and what's to say said.
+    fn keep_awake(&mut self) {
+        let Some(said) = self.awake.as_mut().and_then(|awake| awake.look(Instant::now())) else { return };
+        let level = if said.warning { Level::Warning } else { Level::Info };
+        self.say(from::SERVICE, level, None, "log", &said.text);
     }
 
     /// Where the Discord bot finds Discord: a fake one, for tests. Before [`Fleet::boot`].
@@ -466,6 +494,7 @@ impl Fleet {
         let said = self.relay.tick(self.store.conn(), self.now().wall.as_second());
         self.say_stats(said);
         self.look_at_memory();
+        self.keep_awake();
         self.updates_tick();
         self.says_tick();
         self.checks_tick();
@@ -831,7 +860,7 @@ impl Fleet {
             if all_unreadable || unreadable.iter().any(|folder| same_place(folder, &unit.found.folder)) {
                 continue;
             }
-            if !unit.forget_when_stopped && !(unit.manager.settled() && !unit.alive()) {
+            if !unit.forget_when_stopped && !not_running(unit) {
                 let (id, name, folder) = (unit.id, unit.found.name.clone(), unit.found.folder.clone());
                 self.units[index].forget_when_stopped = true;
                 let text = format!(
@@ -940,12 +969,12 @@ impl Fleet {
         self.units.insert(at.min(self.units.len()), unit);
     }
 
-    /// Servers whose folder has gone, forgotten once they've stopped.
+    /// Servers whose folder has gone, forgotten once they've stopped ([`not_running`]).
     fn forget_stopped(&mut self) {
         let mut index = 0;
         while index < self.units.len() {
             let unit = &self.units[index];
-            if unit.forget_when_stopped && unit.manager.settled() && !unit.alive() {
+            if unit.forget_when_stopped && not_running(unit) {
                 let (id, name, folder) = (unit.id, unit.found.name.clone(), unit.found.folder.clone());
                 let now = self.now();
                 let seconds = now.wall.as_second();
@@ -2057,6 +2086,12 @@ impl Fleet {
         }
         self.closing_step("closing the stats relays");
         self.relay.close();
+        if self.awake.is_some() {
+            self.closing_step("ending caffeinate (the Mac may sleep again once Huragok has closed)");
+            if let Some(awake) = self.awake.as_mut() {
+                awake.end();
+            }
+        }
         // What waits for Discord goes in the time it has: a burst still waiting said, whatever's free sent; a channel
         // that isn't free in time isn't pushed through
         self.closing_step("sending Discord what it can (5 s at most)");
