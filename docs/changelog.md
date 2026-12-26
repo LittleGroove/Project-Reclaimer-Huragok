@@ -76,6 +76,13 @@ otherwise; macOS lets only root read which ports are taken, so Huragok tries eac
 **A server whose folder goes while it waits to try again is forgotten at once.** It was said to be still running
 and started again from the folder that wasn't there, five times over, until it was FAULTED.
 
+**A held mod update stops every server with the mod's map open before the holder's game restarts.** A server whose
+game had just started on one of the mod's maps could be counted as not using the mod: when its console said its game
+was on before Huragok had read the program's line saying that game began (its console log is read once a second), the
+line, read second, wiped the map the game had just played. The holder's game then restarted at once while that server
+still had the map open, so the update stayed held until it was warned stuck. Now what its console log says is read
+first.
+
 ## 0.8.0
 Released 26 December 2026.
 

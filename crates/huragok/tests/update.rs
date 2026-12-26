@@ -138,7 +138,7 @@ impl Portable {
         let deadline = Instant::now() + PATIENCE;
         while !done(self) {
             if Instant::now() >= deadline {
-                let said = self.events("");
+                let said = self.events_by_server();
                 let last = said[said.len().saturating_sub(40)..].join("\n");
                 panic!("waited {} s for {what}; the last of what Huragok said:\n{last}", PATIENCE.as_secs());
             }
@@ -154,6 +154,15 @@ impl Portable {
         let Ok(db) = Db::open(&self.data().join("huragok.db")) else { return Vec::new() };
         let Ok(mut statement) = db.conn().prepare("SELECT kind || ': ' || text FROM events WHERE text LIKE ?1 ORDER BY id") else { return Vec::new() };
         statement.query_map([format!("%{like}%")], |row| row.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    /// Everything Huragok said, each line with the server it was about (a drain test on GitHub's Linux, 26 December 2026,
+    /// failed with its last lines and no names: which server's restart they were wasn't said).
+    fn events_by_server(&self) -> Vec<String> {
+        let Ok(db) = Db::open(&self.data().join("huragok.db")) else { return Vec::new() };
+        let query = "SELECT coalesce('[' || s.name || '] ', '') || e.kind || ': ' || e.text FROM events e LEFT JOIN servers s ON s.id = e.server ORDER BY e.id";
+        let Ok(mut statement) = db.conn().prepare(query) else { return Vec::new() };
+        statement.query_map([], |row| row.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 }
 
@@ -337,6 +346,24 @@ fn announce(huragok: &Portable, name: &str, events: &[Value]) {
     std::fs::rename(&new, folder.join("fake_events")).unwrap();
 }
 
+/// A game worker starting a new game, then `events` from that game at once: its program's start line (`[server]
+/// "<name>" on port <port>: <game> (pid <worker>)`), which the program writes before that worker can say anything,
+/// printed first; then the events, which reach Huragok over the console within a moment, before its next look at
+/// the console log (once a second). Huragok must take the start in first, so it forgets what the game before had open,
+/// never what this one has just played (a drain test on GitHub's Linux, 26 December 2026: Bravo's start line, read
+/// after its game on the mod's map, made it forget the map, and the holder's game restarted without stopping Bravo).
+fn new_game(huragok: &mut Portable, name: &str, events: &[Value]) {
+    let port = huragok.row(name).unwrap()["port"].as_u64().unwrap();
+    let folder = huragok.folder(name);
+    process::stand_in::hand(&folder, "fake_print", format!("[server] \"{name}\" on port {port}: Slayer on Drain Test Map (pid 2)\n"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while folder.join("fake_print").exists() || folder.join("fake_print.taking").exists() {
+        assert!(Instant::now() < deadline, "the stand-in never printed {name}'s start line");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    announce(huragok, name, events);
+}
+
 #[test]
 fn a_held_mod_update_on_a_shared_content_folder_stops_only_the_servers_using_it_one_by_one_and_brings_them_back() {
     // D48 end to end: three servers on one content folder, two of them played the mod's map, one never did
@@ -357,11 +384,12 @@ fn a_held_mod_update_on_a_shared_content_folder_stops_only_the_servers_using_it_
         huragok.wait(&format!("{name} up"), |h| h.row(name).is_some_and(|row| running(&row)));
         first.insert(name, huragok.row(name).unwrap()["pid"].as_u64().unwrap());
     }
-    // Alpha (which will hold the download) and Bravo play the mod's map; Bravo has a player on; Charlie plays Guardian
+    // Alpha (which will hold the download) and Bravo play the mod's map, each in a game a new game worker has just
+    // started; Bravo has a player on; Charlie plays Guardian
     let playing = |map: &str| serde_json::json!({"event": "phase", "phase": "playing", "map": map, "mode": "Slayer"});
     let player = serde_json::json!({"event": "join", "number": 1, "name": "Bravo Player", "id": "b".repeat(64), "ip": "203.0.113.4"});
-    announce(&huragok, "Alpha", &[playing("Drain Test Map")]);
-    announce(&huragok, "Bravo", &[player, playing("Drain Test Map")]);
+    new_game(&mut huragok, "Alpha", &[playing("Drain Test Map")]);
+    new_game(&mut huragok, "Bravo", &[player, playing("Drain Test Map")]);
     announce(&huragok, "Charlie", &[playing("Guardian")]);
     for (name, map) in [("Alpha", "Drain Test Map"), ("Bravo", "Drain Test Map"), ("Charlie", "Guardian")] {
         huragok.wait(&format!("{name} playing {map}"), |h| h.row(name).is_some_and(|row| row["game"].as_str().is_some_and(|g| g.contains(map))));
@@ -432,8 +460,10 @@ fn a_drains_restart_called_off_by_a_person_lets_the_others_back_up_and_isnt_plan
     }
     let playing = serde_json::json!({"event": "phase", "phase": "playing", "map": "Drain Test Map", "mode": "Slayer"});
     let player = serde_json::json!({"event": "join", "number": 1, "name": "Bravo Player", "id": "b".repeat(64), "ip": "203.0.113.4"});
-    announce(&huragok, "Alpha", std::slice::from_ref(&playing));
-    announce(&huragok, "Bravo", &[player, playing]);
+    // Each in a game a new game worker has just started (GitHub, 26 December 2026: this test failed on Linux and
+    // Windows alike as the held update test had, its start lines read after the games they began)
+    new_game(&mut huragok, "Alpha", std::slice::from_ref(&playing));
+    new_game(&mut huragok, "Bravo", &[player, playing]);
     for name in ["Alpha", "Bravo"] {
         huragok.wait(&format!("{name} playing the mod's map"), |h| h.row(name).is_some_and(|row| row["game"].as_str().is_some_and(|g| g.contains("Drain Test Map"))));
     }

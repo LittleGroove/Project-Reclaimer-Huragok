@@ -1583,6 +1583,12 @@ impl Unit {
                         self.step(Input::Players(count), ctx);
                     }
                 } else if name == "phase" {
+                    // Its console log read up to now first: the program writes a new game worker's start line before
+                    // that worker can say anything, so the start is taken in before the game it started, never after.
+                    // Left to the next tick (once a second), a start read after its game's first phase forgot the map
+                    // that game had open, and a held mod update restarted the holder's game without stopping this
+                    // server first (D48; a drain test on GitHub's Linux, 26 December 2026)
+                    self.read_console(ctx);
                     // Its rounds record (P26): a round seen from its start to its end, kept with counts only
                     let mono = ctx.now.mono.as_millis() as f64 / 1000.0;
                     if let Some(round) = self.playing.phase(&data, ctx.now.wall.as_second(), mono) {
@@ -1693,6 +1699,9 @@ impl Unit {
         }
         if let Some(status) = status.as_ref() {
             self.playing.play = crate::playing::Play::read(status, &self.playing.play); // read only (D30)
+        }
+        if status.is_some() {
+            self.read_console(ctx); // a new game worker's start line before the game it says, as for a `phase` event
         }
         if let Some(game) = status.as_ref().and_then(|status| self.live.status_reply(status, ctx.now.mono)) {
             self.step(Input::Game(game), ctx);
