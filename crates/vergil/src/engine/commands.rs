@@ -622,9 +622,10 @@ impl Vergil {
                 None => staff_kind(&action.kind),
             };
             let reason = plain_kick_reason(&action.reason);
+            // An event rule's act is said as a rule's (its reason names the rule), never as Huragok's or a person's
             let by = match &action.by_member {
                 Some(_) => format!("{} (from Discord)", action.by_name),
-                None => action.by_name.clone(),
+                None => crate::action::shown_by(&action.source, &action.by_name),
             };
             lines.push(format!("{} ago: {kind} by {by}{}{}", ago(now - action.time), if reason.is_empty() { String::new() } else { format!(": {reason}") }, if action.dry_run { " (dry run)" } else { "" }));
         }
@@ -1913,7 +1914,8 @@ impl Vergil {
         let outcome = inner.out.join(" ");
         c.out.extend(inner.out);
         // It's confirmed once it's left its mark: a ledger entry, a strike (other commands count as done). One that
-        // didn't, or whose console turns it down, leaves the request waiting, never marked confirmed
+        // didn't, or whose console turns it down, leaves the request waiting, never marked confirmed. An event rule's
+        // act meanwhile is no mark of it (`Book::marked_since` leaves rules' out)
         let (actions, strikes) = self.db("the ledger", cx.book.marked_since(target.key, marks));
         let acted = match command.as_str() {
             "strike" => strikes > 0,
@@ -2003,6 +2005,7 @@ impl Vergil {
         self.out.push(super::Effect::Restart(super::RestartAsk {
             server,
             after_game,
+            when_empty: false,
             countdown,
             reason: reason.clone(),
             by: c.name.clone(),
@@ -2095,6 +2098,9 @@ impl Vergil {
                 c.reply(format!("Use: {p}togglevoice (voice off for 10 minutes, then back on by itself; typed again, it's back on now)"));
                 return;
             }
+            // Off for VOICE_OFF, or back on now: whichever way it isn't
+            let was = cx.files.voice(server).ok().and_then(|file| file.keys.get(key).map(|(on, _, _)| *on)).unwrap_or(true);
+            (wanted, length) = if was { (Some(false), Some(VOICE_OFF)) } else { (Some(true), None) };
         } else {
             for word in rest.split_whitespace().map(str::to_lowercase) {
                 match word.as_str() {
@@ -2113,24 +2119,30 @@ impl Vergil {
                 }
             }
         }
+        let by = c.name.clone();
+        match self.voice_switch(cx, server, key, label, wanted, length, &by) {
+            Ok(notes) if notes.is_empty() => {}
+            Ok(notes) => c.reply(notes.iter().map(|n| format!("Note: {n}.")).collect::<Vec<_>>().join(" ")),
+            Err(why) => c.reply(why),
+        }
+    }
+
+    /// A voice key switched on a server (the voice toggles, B2; an event rule's `voice` step): `wanted` on or off
+    /// (none: the other way from now), for `length` seconds then back by itself (none: it stays), said in game as
+    /// `by`'s. The notes to tell whoever asked (voice off altogether, nobody hears anyone, applies at the next
+    /// restart), or why nothing changed, as a sentence.
+    #[allow(clippy::too_many_arguments)] // a switch's parts
+    pub(super) fn voice_switch(&mut self, cx: &Cx<'_>, server: i64, key: &str, label: &str, wanted: Option<bool>, length: Option<u64>, by: &str) -> Result<Vec<String>, String> {
         let file = match cx.files.voice(server) {
             Ok(file) => file,
-            Err(why) => {
-                c.reply(format!("Couldn't: {why}"));
-                return;
-            }
+            Err(why) => return Err(format!("Couldn't: {why}")),
         };
         let (was, own, inherited) = file.keys.get(key).copied().unwrap_or((true, false, true));
         let timer = self.db("a voice toggle", cx.book.toggle(server, key));
         let timer = timer.filter(|t| t.value == was); // changed since by someone else: not this timer's now
-        let (now_on, length) = if name == "togglevoice" {
-            (!was, if was { Some(VOICE_OFF) } else { None })
-        } else {
-            (wanted.unwrap_or(!was), length)
-        };
+        let now_on = wanted.unwrap_or(!was);
         if now_on == was && timer.is_none() && length.is_none() {
-            c.reply(format!("{} is already {} on {}.", capital(label), if was { "on" } else { "off" }, self.server_name(server)));
-            return;
+            return Err(format!("{} is already {} on {}.", capital(label), if was { "on" } else { "off" }, self.server_name(server)));
         }
         // Whether the block set the key itself before the toggles first touched it (voice_toggled): a key a toggle wrote
         // isn't the host's
@@ -2141,8 +2153,7 @@ impl Vergil {
             let take_out = !own_before && length.is_none() && now_on == inherited;
             let result = cx.files.set_voice(server, key, if take_out { None } else { Some(now_on) });
             if let Err(why) = result {
-                c.reply(format!("Couldn't change dedicated.toml: {why}"));
-                return;
+                return Err(format!("Couldn't change dedicated.toml: {why}"));
             }
             let result = if take_out { cx.book.drop_toggled(server, key) } else { cx.book.set_toggled(server, key, own, now) };
             self.db("a voice toggle", result);
@@ -2159,7 +2170,7 @@ impl Vergil {
                 before: Some(before),
                 had_own: own_before,
                 until: now + t as i64,
-                by_name: c.name.clone(),
+                by_name: by.to_owned(),
                 time: now,
             }),
             // No time: it stays as it is now, and a timer running for it is done with
@@ -2167,10 +2178,10 @@ impl Vergil {
         };
         self.db("a voice toggle", result);
         let spoken = length.map(|t| format!(" for {}", describe_time(t))).unwrap_or_default();
-        let line = format!("{} turned {label} {}{spoken}.", c.name, if now_on { "on" } else { "off" });
+        let line = format!("{by} turned {label} {}{spoken}.", if now_on { "on" } else { "off" });
         let line = lore::callout(if now_on { "voice on" } else { "voice off" }, &line).unwrap_or(line);
         self.say(server, &line);
-        self.log(Level::Info, Some(server), "voice", format!("{} turned {label} {}{spoken}", c.name, if now_on { "on" } else { "off" }));
+        self.log(Level::Info, Some(server), "voice", format!("{by} turned {label} {}{spoken}", if now_on { "on" } else { "off" }));
         let mut notes = Vec::new();
         if key != "voice" && !file.keys.get("voice").is_none_or(|(on, _, _)| *on) {
             notes.push("voice chat is off on this server altogether (voice = false), so nobody hears any key until it's on".to_owned());
@@ -2180,9 +2191,7 @@ impl Vergil {
         if !file.auto_reload {
             notes.push("its file has auto_reload off, so this (and putting it back) applies at the next restart".to_owned());
         }
-        if !notes.is_empty() {
-            c.reply(notes.iter().map(|n| format!("Note: {n}.")).collect::<Vec<_>>().join(" "));
-        }
+        Ok(notes)
     }
 }
 

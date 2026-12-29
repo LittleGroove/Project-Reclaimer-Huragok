@@ -32,7 +32,7 @@ fn welcome() -> EventRule {
     let mut rule = EventRule::new(
         "Welcome",
         Trigger::Join,
-        vec![Step::TellPlayer { text: "Welcome, {player}! {players} on {server}.".into() }, Step::Say { to: Where::Here, text: "{player} joined.".into() }],
+        vec![Step::TellPlayer { text: "Welcome, {player}! {players} on {server}.".into() }, Step::Say { to: Where::Here, text: "{player} joined.".into(), color: None }],
     );
     rule.zone = Some("UTC".into());
     rule
@@ -83,7 +83,7 @@ fn conditions_come_first_and_hold_a_rule_back_without_spending_its_limits_which_
     w.join(ALPHA, 3, "Other", &pid(3));
     assert_eq!(runs(&w, rule).len(), 3, "another player is their own");
     // The most an hour, on each server (P21)
-    let mut few = EventRule::new("Few", Trigger::Leave, vec![Step::Say { to: Where::Here, text: "bye {player}".into() }]);
+    let mut few = EventRule::new("Few", Trigger::Leave, vec![Step::Say { to: Where::Here, text: "bye {player}".into(), color: None }]);
     few.per_hour = 2;
     let few = keep(&mut w, few);
     for n in 1..=3 {
@@ -147,7 +147,7 @@ fn an_interval_rules_turns_carry_on_across_a_restart() {
 fn past_twenty_lines_a_minute_on_a_server_the_rest_are_dropped_and_said_in_the_run() {
     let mut w = World::new();
     w.server(ALPHA);
-    let rule = keep(&mut w, EventRule::new("Loud", Trigger::Join, vec![Step::Say { to: Where::Here, text: "{player} is here".into() }; 8]));
+    let rule = keep(&mut w, EventRule::new("Loud", Trigger::Join, vec![Step::Say { to: Where::Here, text: "{player} is here".into(), color: None }; 8]));
     for n in 1..=3 {
         w.join(ALPHA, n, &format!("P{n}"), &pid(n));
     }
@@ -179,7 +179,10 @@ fn a_dry_run_plans_and_records_never_sends_and_where_vergil_is_off_nothing_runs(
 fn a_rules_shuffle_and_team_move_go_on_the_ledger_as_vergils_with_source_rule_and_a_vote_can_be_cancelled() {
     let mut w = World::new();
     w.server(ALPHA);
-    keep(&mut w, EventRule::new("Sorter", Trigger::Join, vec![Step::MovePlayer { team: "blue".into() }]));
+    // A rule that moves a player says who (safety 2): here, anyone without a rank
+    let mut sorter = EventRule::new("Sorter", Trigger::Join, vec![Step::MovePlayer { team: "blue".into() }]);
+    sorter.only_if.push(Condition::PlayerRank { rank: Rank::Player, or_above: false });
+    keep(&mut w, sorter);
     keep(&mut w, EventRule::new("Shuffle", Trigger::GameStart, vec![Step::Shuffle]));
     let mut votes = EventRule::new("No kicks", Trigger::Vote { subject: Some("kick".into()) }, vec![Step::CancelVote, Step::TellPlayer { text: "No kick votes here, {player}: {target} stays.".into() }]);
     votes.cooldown = 0;
@@ -212,7 +215,7 @@ fn a_rules_shuffle_skips_a_server_that_deals_or_evens_its_own_teams_and_says_why
     // them; a random shuffle would undo the deal
     let mut w = World::new();
     w.server(ALPHA);
-    let rule = keep(&mut w, EventRule::new("Shuffle", Trigger::GameStart, vec![Step::Shuffle, Step::Say { to: Where::Here, text: "Shuffled".into() }]));
+    let rule = keep(&mut w, EventRule::new("Shuffle", Trigger::GameStart, vec![Step::Shuffle, Step::Say { to: Where::Here, text: "Shuffled".into(), color: None }]));
     let teams = |auto: &str, round_balance: bool| json!({"auto": auto, "joiners_to_smaller_team": false, "keep_parties": false, "lobby_votes": [], "round_balance": round_balance, "round_votes": [], "skill": "recent"});
     let start = |w: &mut World, own: serde_json::Value| {
         w.status(ALPHA, json!({"phase": "no_game", "server_phase": "lobby", "map": "Guardian", "mode": "Team Slayer", "teams": own}));
@@ -274,8 +277,8 @@ fn an_outage_fires_each_down_rule_on_its_own_and_back_after_never_a_stop_on_purp
     w.join(BRAVO, 1, "Ann", &pid(1));
     w.rank(&pid(1), "Ann", "admin");
     let short = keep(&mut w, EventRule::new("Short", Trigger::Down { seconds: 60 }, vec![Step::TellStaff { rank: Rank::Admin, place: Place::Others, text: "{server} down {down}".into() }]));
-    let long = keep(&mut w, EventRule::new("Long", Trigger::Down { seconds: 300 }, vec![Step::Say { to: Where::Others, text: "{server} still down".into() }]));
-    let back = keep(&mut w, EventRule::new("Back", Trigger::Back, vec![Step::Say { to: Where::Every, text: "{server} is back".into() }]));
+    let long = keep(&mut w, EventRule::new("Long", Trigger::Down { seconds: 300 }, vec![Step::Say { to: Where::Others, text: "{server} still down".into(), color: None }]));
+    let back = keep(&mut w, EventRule::new("Back", Trigger::Back, vec![Step::Say { to: Where::Every, text: "{server} is back".into(), color: None }]));
     w.vergil.server_down(ALPHA, Down::Running);
     w.disconnect(ALPHA);
     w.advance(30);
@@ -306,10 +309,10 @@ fn back_follows_only_an_outage_a_down_rule_said_never_one_its_cooldown_held_back
     let mut w = World::new();
     w.server(ALPHA);
     w.server(BRAVO);
-    let mut down = EventRule::new("Down", Trigger::Down { seconds: 120 }, vec![Step::Say { to: Where::Others, text: "{server} is down".into() }]);
+    let mut down = EventRule::new("Down", Trigger::Down { seconds: 120 }, vec![Step::Say { to: Where::Others, text: "{server} is down".into(), color: None }]);
     down.cooldown = 1800;
     let down = keep(&mut w, down);
-    let back = keep(&mut w, EventRule::new("Back", Trigger::Back, vec![Step::Say { to: Where::Others, text: "{server} is back up".into() }]));
+    let back = keep(&mut w, EventRule::new("Back", Trigger::Back, vec![Step::Say { to: Where::Others, text: "{server} is back up".into(), color: None }]));
     w.vergil.server_down(ALPHA, Down::Running);
     w.disconnect(ALPHA);
     w.advance(121);
@@ -332,7 +335,7 @@ fn an_at_rule_due_while_huragok_started_again_is_said_late_once_and_never_twice(
     // WALL0 is 08:00 UTC; the rule says it at 08:01 every day, and last did yesterday
     let mut w = World::new();
     w.server(ALPHA);
-    let mut rule = EventRule::new("Daily", Trigger::At { clock: "1 8 * * *".into() }, vec![Step::Say { to: Where::Here, text: "Daily".into() }]);
+    let mut rule = EventRule::new("Daily", Trigger::At { clock: "1 8 * * *".into() }, vec![Step::Say { to: Where::Here, text: "Daily".into(), color: None }]);
     rule.zone = Some("UTC".into());
     let rule = keep(&mut w, rule);
     Book::new(w.db.conn())
@@ -359,8 +362,8 @@ fn a_status_asked_before_a_game_started_but_handed_over_after_never_starts_it_ag
     // game that starts between status's answer and then reaches Vergil first
     let mut w = World::new();
     w.server(ALPHA);
-    keep(&mut w, EventRule::new("Start", Trigger::GameStart, vec![Step::Say { to: Where::Here, text: "{mode} on {map} is starting".into() }]));
-    keep(&mut w, EventRule::new("End", Trigger::GameEnd, vec![Step::Say { to: Where::Here, text: "Good game".into() }]));
+    keep(&mut w, EventRule::new("Start", Trigger::GameStart, vec![Step::Say { to: Where::Here, text: "{mode} on {map} is starting".into(), color: None }]));
+    keep(&mut w, EventRule::new("End", Trigger::GameEnd, vec![Step::Say { to: Where::Here, text: "Good game".into(), color: None }]));
     let lobby = json!({"phase": "no_game", "server_phase": "lobby", "map": "Guardian", "mode": "Slayer", "max_players": 16});
     let playing = json!({"phase": "playing", "server_phase": "in_game", "map": "Guardian", "mode": "Slayer", "max_players": 16});
     w.status(ALPHA, lobby.clone());
@@ -387,7 +390,7 @@ fn a_players_read_asked_before_a_join_or_a_leave_never_undoes_it() {
     let mut w = World::new();
     w.server(ALPHA);
     keep(&mut w, EventRule::new("Welcome", Trigger::Join, vec![Step::TellPlayer { text: "Hi {player}".into() }]));
-    let empty = keep(&mut w, EventRule::new("Empty", Trigger::Empty, vec![Step::Say { to: Where::Others, text: "{server} emptied".into() }]));
+    let empty = keep(&mut w, EventRule::new("Empty", Trigger::Empty, vec![Step::Say { to: Where::Others, text: "{server} emptied".into(), color: None }]));
     w.server(BRAVO);
     w.refresh(ALPHA);
     // 0.10.12: the join names nobody yet. The refresh's players answered just before it, handed over after
@@ -423,7 +426,7 @@ fn medals_kills_and_the_frame_rate_fire_their_rules() {
     keep(&mut w, EventRule::new("First", Trigger::FirstKill, tell("First blood on {victim}")));
     keep(&mut w, EventRule::new("Two", Trigger::KillsReached { kills: 2 }, tell("{kills} kills")));
     keep(&mut w, EventRule::new("Traitor", Trigger::Betrayal, tell("That was {victim}, your teammate")));
-    let mut lag = EventRule::new("Lag", Trigger::FrameRateUnder { fps: 30 }, vec![Step::Say { to: Where::Here, text: "{fps} fps on {server}".into() }]);
+    let mut lag = EventRule::new("Lag", Trigger::FrameRateUnder { fps: 30 }, vec![Step::Say { to: Where::Here, text: "{fps} fps on {server}".into(), color: None }]);
     lag.cooldown = 0;
     keep(&mut w, lag);
     let clock = w.clock();
@@ -466,7 +469,7 @@ fn a_dry_run_asked_for_by_hand_plans_with_whom_it_would_reach_now_and_sends_noth
         "Lag",
         Trigger::FrameRateUnder { fps: 30 },
         vec![
-            Step::Say { to: Where::Here, text: "{server} is behind: {fps} fps".into() },
+            Step::Say { to: Where::Here, text: "{server} is behind: {fps} fps".into(), color: None },
             Step::TellStaff { rank: Rank::Moderator, place: Place::Any, text: "Lag on {server}".into() },
             Step::Wait { seconds: 5 },
             Step::Post { channel: "123456789012345678".into(), text: "{server} lags".into() },

@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "console"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "jiff",
  "lore",
@@ -1023,7 +1023,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "db"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "rusqlite",
  "unicode-general-category",
@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "discord"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "bytes",
  "db",
@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "gui"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "base64",
  "eframe",
@@ -2025,7 +2025,7 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "huragok"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "console",
  "db",
@@ -2197,7 +2197,7 @@ dependencies = [
 
 [[package]]
 name = "install"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "db",
  "mark",
@@ -2559,7 +2559,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lore"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "zstd",
 ]
@@ -2575,7 +2575,7 @@ dependencies = [
 
 [[package]]
 name = "mark"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 
 [[package]]
 name = "memchr"
@@ -3611,7 +3611,7 @@ dependencies = [
 
 [[package]]
 name = "process"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "ctrlc",
  "netstat2",
@@ -3795,7 +3795,7 @@ dependencies = [
 
 [[package]]
 name = "rcon"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "futures-util",
  "serde_json",
@@ -4225,7 +4225,7 @@ dependencies = [
 
 [[package]]
 name = "serverlog"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "regex",
  "surfaces",
@@ -4234,7 +4234,7 @@ dependencies = [
 
 [[package]]
 name = "service"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "base64",
  "db",
@@ -4512,7 +4512,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stats"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "db",
  "flate2",
@@ -4569,7 +4569,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "superintendent"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "jiff",
  "lore",
@@ -4577,7 +4577,7 @@ dependencies = [
 
 [[package]]
 name = "surfaces"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 
 [[package]]
 name = "svgtypes"
@@ -4659,7 +4659,7 @@ dependencies = [
 
 [[package]]
 name = "takeover"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "db",
  "install",
@@ -5171,7 +5171,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "updates"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "bytes",
  "db",
@@ -5260,7 +5260,7 @@ dependencies = [
 
 [[package]]
 name = "vergil"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "db",
  "jiff",
@@ -5269,6 +5269,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stats",
+ "surfaces",
  "unicode-general-category",
  "unicode-normalization",
 ]
@@ -5300,7 +5301,7 @@ dependencies = [
 
 [[package]]
 name = "warnings"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "db",
  "process",
@@ -5373,7 +5374,7 @@ dependencies = [
 
 [[package]]
 name = "watchdog"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "lore",
  "serde_json",
@@ -6125,7 +6126,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.8.1-dev"
+version = "0.8.1-beta.1"
 dependencies = [
  "flate2",
  "icns",

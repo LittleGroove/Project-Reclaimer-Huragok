@@ -19,7 +19,7 @@ use crate::edit::{ask, sure};
 use crate::{Args, DONE, FAILED, USAGE};
 
 /// The usage line, as `huragok help` and a wrong command line say it.
-pub(crate) const USAGE_LINE: &str = "huragok event-rules [show <rule> [--json] | templates | add --template <key> [--name <name>] [--channel <#channel>] [--off] | add --file <rule.json> [--off] | add <name> --when <line> [--if <line>]… --then <line>… [--on-servers <names|all>] [--limits <line>] [--off] | edit <rule> [--name <name>] [--when <line>] [--if <line>|none]… [--then <line>]… [--on-servers <names|all>] [--limits <line>] [--channel <#channel>] [--file <rule.json>] | on <rule> | off <rule> | move <rule> up|down | remove <rule> | try <rule> [<server>] [--send]]";
+pub(crate) const USAGE_LINE: &str = "huragok event-rules [show <rule> [--json] | templates | add --template <key> [--name <name>] [--channel <#channel>] [--off] | add --file <rule.json> [--off] | add <name> --when <line> [--if <line>]… --then <line>… [--on-servers <names|all>] [--limits <line>] [--off] | edit <rule> [--name <name>] [--when <line>] [--if <line>|none]… [--then <line>]… [--on-servers <names|all>] [--limits <line>] [--channel <#channel>] [--file <rule.json>] | on <rule> | off <rule> | move <rule> up|down | remove <rule> | try <rule> [<server>] [--send] | marks | unmark <number>]";
 
 /// `huragok messages`' usage line.
 pub(crate) const MESSAGES_USAGE: &str = "huragok messages add <text> --every <time> [--server <name>]";
@@ -182,9 +182,10 @@ fn with_lines(mut rule: EventRule, args: &Args, view: &RulesView) -> Result<Even
         rule.only_if = lines::conditions(&args.if_lines.join("\n"), &names)?;
     }
     if !args.then_lines.is_empty() {
-        let kept = rule.then.iter().find_map(|s| if let Step::Post { channel, .. } = s { Some(channel.clone()) } else { None }).unwrap_or_default();
-        let mut then = lines::steps(&args.then_lines.join("\n"), &names)?;
-        for step in &mut then {
+        // `--then "otherwise: …"` lines are its OTHERWISE steps
+        let kept = rule.then.iter().chain(&rule.otherwise).find_map(|s| if let Step::Post { channel, .. } = s { Some(channel.clone()) } else { None }).unwrap_or_default();
+        let (mut then, mut otherwise) = lines::then_and_otherwise(&args.then_lines.join("\n"), &names)?;
+        for step in then.iter_mut().chain(otherwise.iter_mut()) {
             if let Step::Post { channel, .. } = step
                 && channel.is_empty()
             {
@@ -192,6 +193,7 @@ fn with_lines(mut rule: EventRule, args: &Args, view: &RulesView) -> Result<Even
             }
         }
         rule.then = then;
+        rule.otherwise = otherwise;
     }
     if let Some(limits) = &args.limits {
         lines::limits(limits, &mut rule).map_err(|why| format!("--limits: {why}"))?;
@@ -281,11 +283,73 @@ pub(crate) fn event_rules(data: &DataFolder, args: &Args) -> u8 {
             request(data, args, RuleEdit::Remove { rule: rule.id }).map_or_else(|code| code, |a| said(&a))
         }
         Some("try") if args.words.len() > 2 => try_it(data, args),
+        Some("marks") if args.words.len() == 2 => marks(data, args),
+        Some("unmark") if args.words.len() == 3 => unmark(data, args, &rest(2)),
         _ => {
             eprintln!("{USAGE_LINE}");
             USAGE
         }
     }
+}
+
+/// A mark's time left in words: "12 minutes", "for good".
+fn left_said(left: Option<i64>) -> String {
+    left.map_or_else(|| "for good".to_owned(), |s| format!("{} left", vergil::describe_time(u64::try_from(s).unwrap_or(0).max(1))))
+}
+
+/// `huragok event-rules marks`: the rules' marks (numbered, for `unmark`), whom each is on and about, where, and how
+/// long it has left; then the counters.
+fn marks(data: &DataFolder, args: &Args) -> u8 {
+    let view = match view(data, args) {
+        Ok(view) => view,
+        Err(code) => return code,
+    };
+    let servers = view.server_names();
+    let names = Names { servers: &servers, channels: &view.channels };
+    if view.marks.is_empty() {
+        println!("No marks: the rules' mark steps put them on.");
+    }
+    for (n, mark) in view.marks.iter().enumerate() {
+        let about = if mark.about.is_empty() { String::new() } else { format!(" about {}", mark.about_name) };
+        let place = if mark.server == 0 { "every server".to_owned() } else { names.server(mark.server) };
+        println!("{:>3}. {} on {}{about}, {place}, {}", n + 1, printable(&mark.mark), printable(&mark.player_name), left_said(mark.left));
+    }
+    if view.marks_kept > view.marks.len() {
+        println!("     and {} more", view.marks_kept - view.marks.len());
+    }
+    if !view.counters.is_empty() {
+        println!("Counters:");
+        for counter in &view.counters {
+            let whose = match (counter.player_name.as_str(), counter.server) {
+                ("", 0) => "all".to_owned(),
+                ("", server) => names.server(server),
+                (player, _) => player.to_owned(),
+            };
+            println!("     {} ({}): {}", printable(&counter.counter), printable(&whose), counter.value);
+        }
+        if view.counters_kept > view.counters.len() {
+            println!("     and {} more", view.counters_kept - view.counters.len());
+        }
+    }
+    DONE
+}
+
+/// `huragok event-rules unmark <number>`: a mark lifted by hand, by its number in `marks`, asked first.
+fn unmark(data: &DataFolder, args: &Args, number: &str) -> u8 {
+    let view = match view(data, args) {
+        Ok(view) => view,
+        Err(code) => return code,
+    };
+    let Some(mark) = number.trim().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|n| view.marks.get(n)) else {
+        eprintln!("There's no mark {}: `huragok event-rules marks` numbers them.", printable(number.trim()));
+        return FAILED;
+    };
+    let about = if mark.about.is_empty() { String::new() } else { format!(" about {}", mark.about_name) };
+    if !sure(args, &format!("Lift the mark {} on {}{about}?", mark.mark, mark.player_name)) {
+        return FAILED;
+    }
+    let edit = RuleEdit::Unmark { mark: mark.mark.clone(), player: mark.player.clone(), about: mark.about.clone(), server: mark.server };
+    request(data, args, edit).map_or_else(|code| code, |a| said(&a))
 }
 
 fn list(data: &DataFolder, args: &Args) -> u8 {
@@ -335,13 +399,23 @@ fn show(data: &DataFolder, args: &Args, name: &str) -> u8 {
             println!("  {}", printable(line));
         }
     }
+    // A rule on the vote gate, where a server's file hasn't the gate on (the host adds it by hand)
+    if let Some(note) = vergil::gate_note(&rule, &view.servers) {
+        println!("  ! {}", printable(&note));
+    }
     println!("As lines (for edit):");
     println!("  --when \"{}\"", printable(&lines::trigger_line(&rule.when)));
     for condition in &rule.only_if {
-        println!("  --if \"{}\"", printable(&lines::condition_line(condition, &names)));
+        // An any_of is its line, then a line for each `or`
+        for line in lines::condition_line(condition, &names).lines() {
+            println!("  --if \"{}\"", printable(line));
+        }
     }
     for step in &rule.then {
         println!("  --then \"{}\"", printable(&lines::step_line(step, &names)));
+    }
+    for step in &rule.otherwise {
+        println!("  --then \"{}\"", printable(&lines::otherwise_line(step, &names)));
     }
     println!("  --limits \"{}\"", printable(&lines::limits_line(&rule)));
     println!("  --on-servers \"{}\"", printable(&lines::servers_line(&rule.servers, &names)));
@@ -546,7 +620,7 @@ mod tests {
         let rule = |id: i64, name: &str| RuleShown { rule: EventRule { id, ..EventRule::new(name, vergil::event_rules::Trigger::Full, vec![Step::Shuffle]) }, read: Vec::new() };
         RulesView {
             rules: vec![rule(4, "Welcome"), rule(7, "Twice"), rule(8, "twice")],
-            servers: vec![ServerShown { id: 1, name: "Alpha".into(), up: true }],
+            servers: vec![ServerShown { id: 1, name: "Alpha".into(), up: true, gate: Some(false) }],
             channels: vec![("123456789012345678".into(), "staff".into())],
             ..RulesView::default()
         }
@@ -584,5 +658,18 @@ mod tests {
         assert_eq!(changed.then.len(), 2);
         assert_eq!((changed.cooldown, changed.per_hour), (10, 120), "a new trigger's own limits, then what's given");
         assert_eq!(changed.servers, Scope::Every);
+    }
+
+    #[test]
+    fn a_tier_c_rules_lines_carry_its_restart_switch_and_a_rule_on_the_gate_is_told_where_it_isnt_on() {
+        let view = view();
+        let line = |words: &[&str]| crate::parse(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>()).unwrap();
+        let rule = view.rules[0].rule.clone();
+        let weights = with_lines(rule.clone(), &line(&["event-rules", "edit", "4", "--when", "every 30", "--then", "weight map Guardian 10", "--limits", "restart keep"]), &view).unwrap();
+        assert!(!weights.reset_at_restart && weights.changes_live());
+        assert!(vergil::event_rules::lines::limits_line(&weights).ends_with("restart keep"));
+        let gate = with_lines(rule, &line(&["event-rules", "edit", "4", "--when", "vote_gate kick", "--then", "deny_vote: Not yet"]), &view).unwrap();
+        let note = vergil::gate_note(&gate, &view.servers).unwrap();
+        assert!(note.contains("isn't on in the dedicated.toml of Alpha,") && note.contains("by hand"), "{note}");
     }
 }

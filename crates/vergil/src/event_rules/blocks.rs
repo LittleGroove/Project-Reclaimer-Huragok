@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::clock::{self, Clock};
+use super::parts::{Change, Counter, Silence, Someone, Span, Voice, Whom, tidy_name};
+use super::play::{self, Game, VoteEnd};
 use super::words;
 use crate::rank::Rank;
 
@@ -89,6 +91,93 @@ pub enum Trigger {
     At {
         /// Minute, hour, day of the month, month, day of the week.
         clock: String,
+    },
+    /// A player's chat line holding any of these words: whole words, disguises undone as automod's matcher undoes
+    /// them (`word*` and `*word*` as it reads them). Never a strike: word rules stay moderation's.
+    Chat {
+        /// The words, as listed.
+        words: Vec<String>,
+        /// Only lines in this channel (`global` or `team`); none: any.
+        #[serde(default)]
+        channel: Option<String>,
+    },
+    /// A player's first time on any of the servers (Huragok has never seen them).
+    FirstJoin,
+    /// A player back after this many days or more away.
+    BackAfter {
+        /// 1-3650.
+        days: u32,
+    },
+    /// A player joins under a name they've never been seen under (they've been seen before).
+    NewName,
+    /// A player has been on this server this long, once a visit.
+    OnFor {
+        /// 1-1440.
+        minutes: u32,
+    },
+    /// A player dies (the kill's victim is the player; `{killer}` who killed them: nobody for a suicide).
+    Death,
+    /// A player dies by their own hand or the world's.
+    Suicide,
+    /// A player's team changes (from one `players` read to the next).
+    TeamChanged,
+    /// A player is given a rank: this one, or any.
+    RankGiven {
+        /// The rank; none: any.
+        #[serde(default, with = "rank_word_or_none")]
+        rank: Option<Rank>,
+    },
+    /// A player's rank is taken (back to none).
+    RankTaken,
+    /// A player links their Discord.
+    Linked,
+    /// The server's anti-cheat reports a player (its `cheat` event).
+    Cheat,
+    /// The Superintendent started the server (not a restart).
+    ServerStarted,
+    /// The Superintendent restarted it on purpose.
+    ServerRestarted,
+    /// A Project Reclaimer or mod update waits for the game's end there.
+    UpdateWaiting,
+    /// A rules' counter reaches this number (a count step's doing).
+    Counter {
+        /// The counter.
+        counter: Counter,
+        /// The number.
+        value: i64,
+    },
+    /// A players' vote ends (the `vote` event's last state, R4): passed, failed or cancelled (none: any end), of this
+    /// subject (its first word, as `kick`) or any. The player is its caller (none for one the console called).
+    VoteEnded {
+        /// How it ended; none: any end.
+        #[serde(default)]
+        state: Option<VoteEnd>,
+        /// The subject's first word; none: any.
+        #[serde(default)]
+        subject: Option<String>,
+    },
+    /// The server turns a player away as they join (its `refused` event: their ID and the reason, `{reason}`).
+    Refused,
+    /// A team's score reaches this (`team_scores` in `players` and `status`, R6). `{team}` is the team.
+    TeamScore {
+        /// 1-100000.
+        score: u32,
+    },
+    /// A poll is decided (its `decided` event, R5): won by this answer, or any outcome (none won included). `{answer}`
+    /// is the answer that won.
+    PollAnswered {
+        /// The answer that won, as written in the poll (any case); none: any outcome.
+        #[serde(default)]
+        answer: Option<String>,
+    },
+    /// A player's call for a vote waits at the server's vote gate for an answer (R10): of this kind or any. The player
+    /// is its caller, `{target}` whom a kick vote is against, both named by the event by their player IDs. Only on a
+    /// server whose `dedicated.toml` has the gate on, added by hand (the host, 29 December 2026); a call no rule answers
+    /// is allowed at once.
+    VoteGate {
+        /// The vote's kind (`kick`); none: any.
+        #[serde(default)]
+        subject: Option<String>,
     },
 }
 
@@ -226,7 +315,167 @@ pub enum Condition {
         /// [`GAP_LEAST`]-[`GAP_MOST`].
         gap: u32,
     },
+    /// The condition doesn't hold.
+    Not {
+        /// Any condition but another `not`.
+        condition: Box<Condition>,
+    },
+    /// At least one of these holds (one level: none of them is another `any_of`).
+    AnyOf {
+        /// 2 to [`ANY_OF_MOST`].
+        conditions: Vec<Condition>,
+    },
+    /// The player's name is this, in any case; a `*` at either end matches anything there (`*halo*`).
+    NameIs {
+        /// As written.
+        name: String,
+    },
+    /// The player's name holds these words, whole, in any case (`halo` is in "xX Halo Master", not in "Halone").
+    NameHas {
+        /// One or more words.
+        words: String,
+    },
+    /// The player is one of these (their player IDs).
+    PlayerId {
+        /// 64 hex characters each, kept in lower case.
+        ids: Vec<String>,
+    },
+    /// A rules' mark is on someone (or a pair) and hasn't run out.
+    Marked {
+        /// The mark's name.
+        mark: String,
+        /// Whom it's on.
+        whom: Whom,
+        /// Only a mark made on this server (else a mark made for every server, or this one).
+        #[serde(default)]
+        here: bool,
+    },
+    /// This is the player's first visit (to any of the servers).
+    FirstTime,
+    /// The player's visits, this one counted.
+    Visits {
+        /// 1 and up.
+        span: Span,
+    },
+    /// The player was first seen at least this many days ago.
+    KnownFor {
+        /// 0-3650.
+        days: u32,
+    },
+    /// The player has linked their Discord.
+    Linked,
+    /// The player is on this team now.
+    Team {
+        /// One of [`TEAMS`].
+        team: String,
+    },
+    /// The player is alive now (in a game).
+    Alive,
+    /// The player's kills this game, as the server counts them.
+    Kills {
+        /// 0 and up.
+        span: Span,
+    },
+    /// The player's deaths this game.
+    Deaths {
+        /// 0 and up.
+        span: Span,
+    },
+    /// The player's betrayals this game.
+    Betrayals {
+        /// 0 and up.
+        span: Span,
+    },
+    /// The player's suicides this game.
+    Suicides {
+        /// 0 and up.
+        span: Span,
+    },
+    /// The player is muted on this server now (read only: a rule never lifts a mute).
+    Muted,
+    /// The player's strikes in force (read only: moderation's, never changed by a rule).
+    Strikes {
+        /// 0 and up.
+        span: Span,
+    },
+    /// A rules' counter is in a range.
+    Counter {
+        /// The counter.
+        counter: Counter,
+        /// The range.
+        span: Span,
+    },
+    /// A roll of 1-100 comes this or under.
+    Chance {
+        /// 1-99.
+        percent: u32,
+    },
+    /// Today, in the rule's zone, is from one day of the year to another (both included, wrapping past New Year).
+    Date {
+        /// MM-DD.
+        from: String,
+        /// MM-DD.
+        to: String,
+    },
+    /// The server's phase now (its `server_phase`).
+    Phase {
+        /// One of [`PHASES`].
+        phase: String,
+    },
+    /// So many players are on a team now.
+    TeamSize {
+        /// One of [`TEAMS`].
+        team: String,
+        /// 0-128.
+        span: Span,
+    },
+    /// For a vote: the rank of the player voted against.
+    TargetRank {
+        /// The rank.
+        #[serde(with = "rank_word")]
+        rank: Rank,
+        /// This rank or any above it.
+        or_above: bool,
+    },
+    /// The player's service tag is this (`players`' `service_tag`, any case).
+    Tag {
+        /// 1 to 4 letters or digits.
+        tag: String,
+    },
+    /// The player's device is one of these (`players`' `device`: a fingerprint, or none the server has for them).
+    Device {
+        /// Fingerprints as `players` gives them, or [`play::NO_DEVICE`].
+        devices: Vec<String>,
+    },
+    /// A team's score now is in a range (`team_scores`, R6; a free-for-all has none).
+    Score {
+        /// One of [`TEAMS`].
+        team: String,
+        /// 0 and up.
+        span: Span,
+    },
+    /// How far the leading team is ahead of the next (team games only, R6).
+    ScoreGap {
+        /// 0 and up.
+        span: Span,
+    },
+    /// The next game's map or mode has these words (`status`' next game, R11; none known: it doesn't hold).
+    NextIs {
+        /// Matched in any case.
+        words: String,
+    },
 }
+
+/// The most conditions an `any_of` holds.
+pub const ANY_OF_MOST: usize = 8;
+/// The server's phases a `phase` condition names (0.10.12's `server_phase`).
+pub const PHASES: [&str; 6] = ["lobby", "voting", "countdown", "loading", "in_game", "post_game"];
+/// The chat channels a `chat` trigger names.
+pub const CHANNELS: [&str; 2] = ["global", "team"];
+/// The most IDs a `player_id` lists.
+pub const IDS_MOST: usize = 64;
+/// The most words a `chat` trigger lists.
+pub const CHAT_WORDS_MOST: usize = 32;
 
 /// The smallest gap between teams `teams_uneven` takes.
 pub const GAP_LEAST: u32 = 1;
@@ -281,13 +530,16 @@ impl<'de> Deserialize<'de> for Where {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Step {
-    /// A line everyone reads, on the servers it names.
+    /// A line everyone reads, on the servers it names: in a colour of its own (`say --color`, R7), or the server's.
     Say {
         /// Where.
         #[serde(default)]
         to: Where,
         /// What.
         text: String,
+        /// `#rrggbb`; none: the server's own colour for its lines.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
     },
     /// The next of these each time, in turn on each server (interval messages folded in).
     SayInTurn {
@@ -334,6 +586,204 @@ pub enum Step {
         /// What.
         text: String,
     },
+    /// The trigger's player kicked: the console's `kick <ID> 0 <reason>`, which keeps nobody out. Logged as a rule's;
+    /// moderation never acts on it.
+    Kick {
+        /// Why, as the player is told.
+        reason: String,
+    },
+    /// The trigger's player kicked and kept out this long, by the server (`kick <ID> <time> <reason>`): never Huragok's
+    /// own list, and moderation never acts on it.
+    KickFor {
+        /// 1 and up.
+        seconds: u32,
+        /// Why.
+        reason: String,
+    },
+    /// The trigger's player muted on this server (the console's `mute`). Skipped when they're muted already, so a
+    /// rule never shortens a moderation mute; a rule never unmutes.
+    Mute {
+        /// What's silenced.
+        #[serde(default)]
+        silence: Silence,
+        /// How long; none: as long as the server keeps it.
+        #[serde(default)]
+        seconds: Option<u32>,
+        /// Why.
+        reason: String,
+    },
+    /// One of these said to everyone, picked at random as it fires.
+    SayRandom {
+        /// Where.
+        #[serde(default)]
+        to: Where,
+        /// 2 to [`TURNS_MOST`] messages.
+        texts: Vec<String>,
+    },
+    /// A staff note on the player's record.
+    Note {
+        /// The note.
+        text: String,
+    },
+    /// Team balance run once on this server, with its own guards (as `!balance`).
+    Balance,
+    /// A voice key switched on this server (as `!toggleglobal` does: the voice keys, B2), back by itself after the time.
+    Voice {
+        /// Which voice.
+        voice: Voice,
+        /// On or off.
+        on: bool,
+        /// Back after this many minutes; none: it stays.
+        #[serde(default)]
+        minutes: Option<u32>,
+    },
+    /// A rules' counter changed.
+    Count {
+        /// The counter.
+        counter: Counter,
+        /// How.
+        change: Change,
+    },
+    /// A rules' mark put on someone (or a pair), for a time or for good.
+    Mark {
+        /// Its name.
+        mark: String,
+        /// Whom it's on.
+        whom: Whom,
+        /// How long; none: for good.
+        #[serde(default)]
+        seconds: Option<u32>,
+        /// This server only (else every server).
+        #[serde(default)]
+        here: bool,
+    },
+    /// A rules' mark taken off.
+    Unmark {
+        /// Its name.
+        mark: String,
+        /// Whom it's on.
+        whom: Whom,
+        /// The one made for this server only (else the one for every server).
+        #[serde(default)]
+        here: bool,
+    },
+    // ---- tier B (`design/event-rules-next.md`): surfaces Huragok didn't use before, read as research R5-R7 found them
+    /// A poll on this server (the console's `poll`, R5): its answers come back as `poll_answered` for rules to act on,
+    /// never as a command the server runs (no answer has a `|`).
+    Poll {
+        /// How long it's open: [`play::POLL_SECONDS`].
+        seconds: u32,
+        /// The question.
+        question: String,
+        /// [`play::POLL_ANSWERS`] answers.
+        answers: Vec<String>,
+    },
+    /// A Discord direct message to the trigger's player's linked account, from the bot (nothing for a player who hasn't
+    /// linked, said in the run).
+    Dm {
+        /// What.
+        text: String,
+    },
+    // ---- tier C: what D28 keeps out elsewhere, open to rules alone (the host, 26 December 2026), each behind the
+    // version guard ([`super::checked`]) and starting off
+    /// A `vote_gate` trigger's call let through (`votegate <call> allow`, R10).
+    AllowVote,
+    /// A `vote_gate` trigger's call turned down (`votegate <call> deny <reason>`, R10): nobody but its caller sees
+    /// anything, they read the reason, and no caller's wait starts.
+    DenyVote {
+        /// What the caller reads.
+        reason: String,
+    },
+    /// A vote called by the console (`startvote`, R9): one of [`play::START_VOTES`]; `kick` against the trigger's player
+    /// (never staff).
+    StartVote {
+        /// What it's for.
+        vote: String,
+    },
+    /// The vote under way passed (`passvote`, R9).
+    PassVote,
+    /// The next game set without ending this one (`nextmap`, R11), or the queue's first taken off (none: `nextmap
+    /// clear`).
+    NextMap {
+        /// The game; none: clear.
+        #[serde(default)]
+        game: Option<Game>,
+    },
+    /// A game added to the next-game queue (`queue add`, R11).
+    QueueAdd {
+        /// The game.
+        game: Game,
+    },
+    /// The next-game queue cleared (`queue clear`, R11).
+    QueueClear,
+    /// A game played now: set next, then this game ended (`nextmap` then `endgame`: the research saw `load` leave a game
+    /// going, R11).
+    Load {
+        /// The game: a map and a mode.
+        game: Game,
+    },
+    /// This game ended and the rotation's next played (`next`, R11: the queue stays as it is).
+    Next,
+    /// This game played again (`replay`, R11).
+    Replay,
+    /// The round ended (`endround`).
+    EndRound,
+    /// The game ended, its scores as they stand (`endgame`, R11).
+    EndGame,
+    /// A Forge switch on a Forge game (`mapswitch`, R12): the server checks nothing, so Huragok checks the value.
+    Forge {
+        /// One of [`play::FORGE_SWITCHES`].
+        switch: String,
+        /// Checked by [`play::forge_value`].
+        value: String,
+    },
+    /// The server's name, live (`servername`, R13), its placeholders filled.
+    ServerName {
+        /// The name.
+        text: String,
+    },
+    /// The ping limit, live (`maxping`, R13).
+    MaxPing {
+        /// Milliseconds; none: no limit.
+        #[serde(default)]
+        ms: Option<u32>,
+    },
+    /// The players dealt into so many teams, live (`teamcount`, R13).
+    TeamCount {
+        /// [`play::TEAM_COUNT`].
+        teams: u32,
+    },
+    /// Whether new players get in, live (`joins open|closed`, R13).
+    Joins {
+        /// Open (else closed).
+        open: bool,
+    },
+    /// A playlist weight, live (`weight`, R13): a map's, a game type's, or a map in a mode's.
+    Weight {
+        /// One of [`play::WEIGHT_OF`].
+        of: String,
+        /// The map's or the game type's name.
+        name: String,
+        /// The mode, for a map in a mode (`of` `game`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
+        /// 0 through [`play::WEIGHT_MOST`]; none: back to the file's (`reset`).
+        #[serde(default)]
+        weight: Option<u32>,
+    },
+    /// The server's state saved (`state save`, R14).
+    SaveState,
+    /// The Forge map being played saved (`forge save`, R14), always as `rule-<name>` so it never writes over the host's.
+    SaveForge {
+        /// Its name, without the `rule-` Huragok puts before it; none: the date and time.
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// The server restarted once nobody is on, through the Superintendent (D41: `dedicated check`, then `state save`), as
+    /// a restart on purpose.
+    RestartWhenEmpty,
+    /// The server restarted once this game ends, through the Superintendent, as a restart on purpose.
+    RestartAfterGame,
 }
 
 /// A range check, in words.
@@ -359,7 +809,39 @@ fn moment(trigger: &Trigger) -> bool {
             | Trigger::Ballot
             | Trigger::Every { .. }
             | Trigger::At { .. }
+            | Trigger::Chat { .. }
+            | Trigger::FirstJoin
+            | Trigger::BackAfter { .. }
+            | Trigger::NewName
+            | Trigger::OnFor { .. }
+            | Trigger::Death
+            | Trigger::Suicide
+            | Trigger::TeamChanged
+            | Trigger::RankGiven { .. }
+            | Trigger::RankTaken
+            | Trigger::Linked
+            | Trigger::Cheat
+            | Trigger::ServerStarted
+            | Trigger::ServerRestarted
+            | Trigger::UpdateWaiting
+            | Trigger::Counter { .. }
+            | Trigger::VoteEnded { .. }
+            | Trigger::Refused
+            | Trigger::TeamScore { .. }
+            | Trigger::PollAnswered { .. }
+            | Trigger::VoteGate { .. }
     )
+}
+
+/// A vote's subject (its first word, as `kick`), tidied: none for any.
+fn vote_subject(subject: Option<String>) -> Result<Option<String>, String> {
+    let subject = subject.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty() && s != "any");
+    if let Some(word) = &subject
+        && (word.len() > 24 || !word.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+    {
+        return Err(format!("a vote's subject is one word of letters (as `kick`), not `{word}`"));
+    }
+    Ok(subject)
 }
 
 impl Trigger {
@@ -386,6 +868,38 @@ impl Trigger {
             Trigger::PlayersUnder { .. } => "players_under",
             Trigger::Every { .. } => "every",
             Trigger::At { .. } => "at",
+            Trigger::Chat { .. } => "chat",
+            Trigger::FirstJoin => "first_join",
+            Trigger::BackAfter { .. } => "back_after",
+            Trigger::NewName => "new_name",
+            Trigger::OnFor { .. } => "on_for",
+            Trigger::Death => "death",
+            Trigger::Suicide => "suicide",
+            Trigger::TeamChanged => "team_changed",
+            Trigger::RankGiven { .. } => "rank_given",
+            Trigger::RankTaken => "rank_taken",
+            Trigger::Linked => "linked",
+            Trigger::Cheat => "cheat",
+            Trigger::ServerStarted => "server_started",
+            Trigger::ServerRestarted => "server_restarted",
+            Trigger::UpdateWaiting => "update_waiting",
+            Trigger::Counter { .. } => "counter",
+            Trigger::VoteEnded { .. } => "vote_ended",
+            Trigger::Refused => "refused",
+            Trigger::TeamScore { .. } => "team_score",
+            Trigger::PollAnswered { .. } => "poll_answered",
+            Trigger::VoteGate { .. } => "vote_gate",
+        }
+    }
+
+    /// Whom it carries besides its player: a vote's target, a kill's killer and victim (a death's too).
+    pub fn carries(&self, someone: Someone) -> bool {
+        match someone {
+            Someone::Player => self.has_player(),
+            Someone::Target => matches!(self, Trigger::Vote { .. } | Trigger::VoteGate { .. } | Trigger::VoteEnded { .. }),
+            Someone::Killer | Someone::Victim => {
+                matches!(self, Trigger::FirstKill | Trigger::KillsReached { .. } | Trigger::Betrayal | Trigger::Death | Trigger::Suicide)
+            }
         }
     }
 
@@ -396,10 +910,34 @@ impl Trigger {
 
     /// Whether it carries a player (`{player}`, the player conditions and steps).
     pub fn has_player(&self) -> bool {
-        matches!(
-            self,
-            Trigger::Medal { .. } | Trigger::FirstKill | Trigger::KillsReached { .. } | Trigger::Betrayal | Trigger::Join | Trigger::Leave | Trigger::Vote { .. }
-        )
+        match self {
+            Trigger::Counter { counter, .. } => counter.of.per_player(),
+            _ => matches!(
+                self,
+                Trigger::Medal { .. }
+                    | Trigger::FirstKill
+                    | Trigger::KillsReached { .. }
+                    | Trigger::Betrayal
+                    | Trigger::Join
+                    | Trigger::Leave
+                    | Trigger::Vote { .. }
+                    | Trigger::Chat { .. }
+                    | Trigger::FirstJoin
+                    | Trigger::BackAfter { .. }
+                    | Trigger::NewName
+                    | Trigger::OnFor { .. }
+                    | Trigger::Death
+                    | Trigger::Suicide
+                    | Trigger::TeamChanged
+                    | Trigger::RankGiven { .. }
+                    | Trigger::RankTaken
+                    | Trigger::Linked
+                    | Trigger::Cheat
+                    | Trigger::VoteEnded { .. }
+                    | Trigger::Refused
+                    | Trigger::VoteGate { .. }
+            ),
+        }
     }
 
     /// Itself checked and tidied, or what's wrong.
@@ -431,14 +969,16 @@ impl Trigger {
                 within("a frame rate to be back at", fps, 5, 60)?;
                 Trigger::FrameRateBack { fps }
             }
-            Trigger::Vote { subject } => {
-                let subject = subject.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty() && s != "any");
-                if let Some(word) = &subject
-                    && (word.len() > 24 || !word.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
-                {
-                    return Err(format!("a vote's subject is one word of letters (as `kick`), not `{word}`"));
-                }
-                Trigger::Vote { subject }
+            Trigger::Vote { subject } => Trigger::Vote { subject: vote_subject(subject)? },
+            Trigger::VoteGate { subject } => Trigger::VoteGate { subject: vote_subject(subject)? },
+            Trigger::VoteEnded { state, subject } => Trigger::VoteEnded { state, subject: vote_subject(subject)? },
+            Trigger::TeamScore { score } => {
+                within("a team's score", score, 1, 100_000)?;
+                Trigger::TeamScore { score }
+            }
+            Trigger::PollAnswered { answer } => {
+                let answer = answer.map(|a| a.trim().to_owned()).filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case("any"));
+                Trigger::PollAnswered { answer: answer.map(|a| play::poll_answer(&a)).transpose().map_err(|why| format!("the answer that won: {why}"))? }
             }
             Trigger::Down { seconds } => {
                 within("seconds down", seconds, 15, 3600)?;
@@ -460,8 +1000,45 @@ impl Trigger {
                 Clock::parse(&clock)?;
                 Trigger::At { clock: clock::tidy(&clock) }
             }
+            Trigger::Chat { words, channel } => {
+                let mut tidy: Vec<String> = Vec::new();
+                for word in words.iter().map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()) {
+                    if word.chars().count() > 40 || word.chars().any(words::hidden) || word.trim_matches('*').trim().is_empty() {
+                        return Err(format!("a chat word is up to 40 characters, letters and the like (a * at either end), not `{word}`"));
+                    }
+                    if !tidy.contains(&word) {
+                        tidy.push(word);
+                    }
+                }
+                if tidy.is_empty() || tidy.len() > CHAT_WORDS_MOST {
+                    return Err(format!("a chat trigger lists 1 to {CHAT_WORDS_MOST} words (as gg, good game)"));
+                }
+                let channel = channel.map(|c| c.trim().to_lowercase()).filter(|c| !c.is_empty() && c != "any");
+                if let Some(c) = &channel
+                    && !CHANNELS.contains(&c.as_str())
+                {
+                    return Err(format!("a chat channel is {}, not `{c}`", CHANNELS.join(" or ")));
+                }
+                Trigger::Chat { words: tidy, channel }
+            }
+            Trigger::BackAfter { days } => {
+                within("days away", days, 1, 3650)?;
+                Trigger::BackAfter { days }
+            }
+            Trigger::OnFor { minutes } => {
+                within("minutes on", minutes, 1, 1440)?;
+                Trigger::OnFor { minutes }
+            }
+            Trigger::RankGiven { rank: Some(Rank::Player) } => return Err("a rank given is member or above (a rank taken is rank_taken)".to_owned()),
+            Trigger::Counter { counter, value } => Trigger::Counter { counter: counter.checked()?, value },
             other => other,
         })
+    }
+
+    /// Whether its firings come from a rule's own count step (one firing a counter trigger never fires another: a
+    /// counter can't loop rules on each other).
+    pub fn from_a_count(&self) -> bool {
+        matches!(self, Trigger::Counter { .. })
     }
 }
 
@@ -491,6 +1068,35 @@ impl Condition {
             Condition::Mode { .. } => "mode",
             Condition::ServerIs { .. } => "server_is",
             Condition::TeamsUneven { .. } => "teams_uneven",
+            Condition::Not { .. } => "not",
+            Condition::AnyOf { .. } => "any_of",
+            Condition::NameIs { .. } => "name_is",
+            Condition::NameHas { .. } => "name_has",
+            Condition::PlayerId { .. } => "player_id",
+            Condition::Marked { .. } => "marked",
+            Condition::FirstTime => "first_time",
+            Condition::Visits { .. } => "visits",
+            Condition::KnownFor { .. } => "known_for",
+            Condition::Linked => "linked",
+            Condition::Team { .. } => "team",
+            Condition::Alive => "alive",
+            Condition::Kills { .. } => "kills",
+            Condition::Deaths { .. } => "deaths",
+            Condition::Betrayals { .. } => "betrayals",
+            Condition::Suicides { .. } => "suicides",
+            Condition::Muted => "muted",
+            Condition::Strikes { .. } => "strikes",
+            Condition::Counter { .. } => "counter",
+            Condition::Chance { .. } => "chance",
+            Condition::Date { .. } => "date",
+            Condition::Phase { .. } => "phase",
+            Condition::TeamSize { .. } => "team_size",
+            Condition::TargetRank { .. } => "target_rank",
+            Condition::Tag { .. } => "tag",
+            Condition::Device { .. } => "device",
+            Condition::Score { .. } => "score",
+            Condition::ScoreGap { .. } => "score_gap",
+            Condition::NextIs { .. } => "next_is",
         }
     }
 
@@ -498,7 +1104,55 @@ impl Condition {
     pub fn servers(&self) -> Vec<i64> {
         match self {
             Condition::Players { server: Some(id), .. } | Condition::ServerIs { server: id, .. } => vec![*id],
+            Condition::Not { condition } => condition.servers(),
+            Condition::AnyOf { conditions } => conditions.iter().flat_map(Condition::servers).collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// Whom of the trigger's it reads (a rule's trigger must carry them).
+    pub fn reads(&self) -> Vec<Someone> {
+        match self {
+            Condition::PlayerRank { .. }
+            | Condition::Kd { .. }
+            | Condition::NameIs { .. }
+            | Condition::NameHas { .. }
+            | Condition::PlayerId { .. }
+            | Condition::FirstTime
+            | Condition::Visits { .. }
+            | Condition::KnownFor { .. }
+            | Condition::Linked
+            | Condition::Team { .. }
+            | Condition::Alive
+            | Condition::Kills { .. }
+            | Condition::Deaths { .. }
+            | Condition::Betrayals { .. }
+            | Condition::Suicides { .. }
+            | Condition::Muted
+            | Condition::Strikes { .. }
+            | Condition::Tag { .. }
+            | Condition::Device { .. } => vec![Someone::Player],
+            Condition::Marked { whom, .. } => whom.names().collect(),
+            Condition::Counter { counter, .. } => match counter.of {
+                super::parts::CounterOf::Each(someone) => vec![someone],
+                _ => Vec::new(),
+            },
+            Condition::TargetRank { .. } => vec![Someone::Target],
+            Condition::Not { condition } => condition.reads(),
+            Condition::AnyOf { conditions } => conditions.iter().flat_map(Condition::reads).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether it's about the trigger's player (who they are, what they've done, a mark on them): what a rule that
+    /// kicks, mutes or moves a player must have (safety 2), so `WHEN join THEN kick` alone is refused. Inside `not` or
+    /// `any_of` it still counts: every alternative must be about the player for an `any_of` to.
+    pub fn about_player(&self) -> bool {
+        match self {
+            Condition::Not { condition } => condition.about_player(),
+            Condition::AnyOf { conditions } => !conditions.is_empty() && conditions.iter().all(Condition::about_player),
+            Condition::Chance { .. } => false,
+            other => other.reads().contains(&Someone::Player),
         }
     }
 
@@ -545,9 +1199,137 @@ impl Condition {
                 within("a gap between the teams", gap, GAP_LEAST, GAP_MOST)?;
                 Condition::TeamsUneven { gap }
             }
+            Condition::Not { condition } => match *condition {
+                Condition::Not { .. } => return Err("`not not` says nothing: write the condition itself".to_owned()),
+                inner => Condition::Not { condition: Box::new(inner.checked()?) },
+            },
+            Condition::AnyOf { conditions } => {
+                if conditions.len() < 2 || conditions.len() > ANY_OF_MOST {
+                    return Err(format!("any_of holds 2 to {ANY_OF_MOST} conditions, each on its own `or` line"));
+                }
+                let mut tidy = Vec::new();
+                for (n, condition) in conditions.into_iter().enumerate() {
+                    let nested = matches!(&condition, Condition::AnyOf { .. }) || matches!(&condition, Condition::Not { condition } if matches!(**condition, Condition::AnyOf { .. }));
+                    if nested {
+                        return Err("an any_of is one level: no any_of inside another".to_owned());
+                    }
+                    tidy.push(condition.checked().map_err(|why| format!("or {}: {why}", n + 1))?);
+                }
+                Condition::AnyOf { conditions: tidy }
+            }
+            Condition::NameIs { name } => {
+                let name = name.trim().to_owned();
+                if name.trim_matches('*').trim().is_empty() || name.chars().count() > 40 || name.chars().any(words::hidden) {
+                    return Err("a name is one line of 40 characters at most (a * at either end matches anything there)".to_owned());
+                }
+                if name.trim_matches('*').contains('*') {
+                    return Err(format!("a * goes only at either end of a name, not in its middle: `{name}`"));
+                }
+                Condition::NameIs { name }
+            }
+            Condition::NameHas { words } => {
+                let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+                if words.is_empty() || words.chars().count() > 40 || words.chars().any(super::words::hidden) {
+                    return Err("a name's words are one line of 40 characters at most".to_owned());
+                }
+                Condition::NameHas { words }
+            }
+            Condition::PlayerId { ids } => {
+                let mut tidy: Vec<String> = Vec::new();
+                for id in ids.iter().map(|id| id.trim().to_lowercase()).filter(|id| !id.is_empty()) {
+                    if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(format!("a player ID is 64 hex characters (0-9, a-f), as players and the record show it, not `{id}`"));
+                    }
+                    if !tidy.contains(&id) {
+                        tidy.push(id);
+                    }
+                }
+                if tidy.is_empty() || tidy.len() > IDS_MOST {
+                    return Err(format!("player_id lists 1 to {IDS_MOST} player IDs"));
+                }
+                Condition::PlayerId { ids: tidy }
+            }
+            Condition::Marked { mark, whom, here } => Condition::Marked { mark: tidy_name("mark", &mark)?, whom, here },
+            Condition::Visits { span } => Condition::Visits { span: span.checked("visits", 1, 1_000_000)? },
+            Condition::KnownFor { days } => {
+                within("days known", days, 0, 3650)?;
+                Condition::KnownFor { days }
+            }
+            Condition::Team { team } => Condition::Team { team: team_word(&team)? },
+            Condition::Kills { span } => Condition::Kills { span: span.checked("kills", 0, 10_000)? },
+            Condition::Deaths { span } => Condition::Deaths { span: span.checked("deaths", 0, 10_000)? },
+            Condition::Betrayals { span } => Condition::Betrayals { span: span.checked("betrayals", 0, 10_000)? },
+            Condition::Suicides { span } => Condition::Suicides { span: span.checked("suicides", 0, 10_000)? },
+            Condition::Strikes { span } => Condition::Strikes { span: span.checked("strikes", 0, 1000)? },
+            Condition::Counter { counter, span } => Condition::Counter { counter: counter.checked()?, span: span.checked("a counter", i64::MIN, i64::MAX)? },
+            Condition::Chance { percent } => {
+                within("a chance", percent, 1, 99)?;
+                Condition::Chance { percent }
+            }
+            Condition::Date { from, to } => {
+                let (a, b) = (day_of_year(&from)?, day_of_year(&to)?);
+                Condition::Date { from: format!("{:02}-{:02}", a.0, a.1), to: format!("{:02}-{:02}", b.0, b.1) }
+            }
+            Condition::Phase { phase } => {
+                let phase = phase.trim().to_lowercase().replace('-', "_");
+                if !PHASES.contains(&phase.as_str()) {
+                    return Err(format!("a phase is one of {}, not `{phase}`", PHASES.join(", ")));
+                }
+                Condition::Phase { phase }
+            }
+            Condition::TeamSize { team, span } => Condition::TeamSize { team: team_word(&team)?, span: span.checked("a team's size", 0, 128)? },
+            Condition::Tag { tag } => Condition::Tag { tag: play::tag(&tag)? },
+            Condition::Device { devices } => {
+                let mut tidy: Vec<String> = Vec::new();
+                for device in devices.iter().map(|d| d.trim()).filter(|d| !d.is_empty()) {
+                    let device = play::device(device)?;
+                    if !tidy.iter().any(|d| d.eq_ignore_ascii_case(&device)) {
+                        tidy.push(device);
+                    }
+                }
+                if tidy.is_empty() || tidy.len() > IDS_MOST {
+                    return Err(format!("device lists 1 to {IDS_MOST} fingerprints (or none)"));
+                }
+                Condition::Device { devices: tidy }
+            }
+            Condition::Score { team, span } => Condition::Score { team: team_word(&team)?, span: span.checked("a team's score", 0, 100_000)? },
+            Condition::ScoreGap { span } => Condition::ScoreGap { span: span.checked("a lead", 0, 100_000)? },
+            Condition::NextIs { words } => {
+                let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+                if words.is_empty() || words.chars().count() > 40 || words.chars().any(super::words::hidden) {
+                    return Err("what's next is one line of 40 characters at most (a map's or a mode's words)".to_owned());
+                }
+                Condition::NextIs { words }
+            }
             other => other,
         })
     }
+}
+
+/// A team's word, checked: one of [`TEAMS`], in lower case.
+fn team_word(team: &str) -> Result<String, String> {
+    let team = team.trim().to_lowercase();
+    if !TEAMS.contains(&team.as_str()) {
+        return Err(format!("a team is one of {}, not `{team}`", TEAMS.join(", ")));
+    }
+    Ok(team)
+}
+
+/// A day of the year as MM-DD (any year's: 02-29 is a day), as its month and day.
+pub fn day_of_year(text: &str) -> Result<(u8, u8), String> {
+    let wrong = || format!("a date is MM-DD, as 12-24, not `{}`", text.trim());
+    let (m, d) = text.trim().split_once('-').ok_or_else(wrong)?;
+    let (m, d): (u8, u8) = (m.trim().parse().map_err(|_| wrong())?, d.trim().parse().map_err(|_| wrong())?);
+    let most = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => 29,
+        _ => return Err(wrong()),
+    };
+    if d == 0 || d > most {
+        return Err(wrong());
+    }
+    Ok((m, d))
 }
 
 impl Step {
@@ -563,18 +1345,104 @@ impl Step {
             Step::MovePlayer { .. } => "move_player",
             Step::Wait { .. } => "wait",
             Step::Post { .. } => "post",
+            Step::Kick { .. } => "kick",
+            Step::KickFor { .. } => "kick_for",
+            Step::Mute { .. } => "mute",
+            Step::SayRandom { .. } => "say_random",
+            Step::Note { .. } => "note",
+            Step::Balance => "balance",
+            Step::Voice { .. } => "voice",
+            Step::Count { .. } => "count",
+            Step::Mark { .. } => "mark",
+            Step::Unmark { .. } => "unmark",
+            Step::Poll { .. } => "poll",
+            Step::Dm { .. } => "dm",
+            Step::AllowVote => "allow_vote",
+            Step::DenyVote { .. } => "deny_vote",
+            Step::StartVote { .. } => "start_vote",
+            Step::PassVote => "pass_vote",
+            Step::NextMap { .. } => "next_map",
+            Step::QueueAdd { .. } => "queue_add",
+            Step::QueueClear => "queue_clear",
+            Step::Load { .. } => "load",
+            Step::Next => "next",
+            Step::Replay => "replay",
+            Step::EndRound => "end_round",
+            Step::EndGame => "end_game",
+            Step::Forge { .. } => "forge",
+            Step::ServerName { .. } => "server_name",
+            Step::MaxPing { .. } => "max_ping",
+            Step::TeamCount { .. } => "team_count",
+            Step::Joins { .. } => "joins",
+            Step::Weight { .. } => "weight",
+            Step::SaveState => "save_state",
+            Step::SaveForge { .. } => "save_forge",
+            Step::RestartWhenEmpty => "restart_when_empty",
+            Step::RestartAfterGame => "restart_after_game",
         }
     }
 
     /// Whether it needs the trigger's player.
     pub fn needs_player(&self) -> bool {
-        matches!(self, Step::TellPlayer { .. } | Step::MovePlayer { .. })
+        matches!(self, Step::TellPlayer { .. } | Step::MovePlayer { .. } | Step::Kick { .. } | Step::KickFor { .. } | Step::Mute { .. } | Step::Note { .. } | Step::Dm { .. })
+            || self.votes_on_player()
+    }
+
+    /// Whether it calls a kick vote on the trigger's player (`start_vote kick`).
+    pub fn votes_on_player(&self) -> bool {
+        matches!(self, Step::StartVote { vote } if vote == "kick")
+    }
+
+    /// Whether it changes a live setting (`server_name`, `max_ping`, `team_count`, `joins`, `weight`): its rule's restart
+    /// switch says whether it goes back at the server's next start or restart (the host, 29 December 2026).
+    pub fn live(&self) -> bool {
+        matches!(self, Step::ServerName { .. } | Step::MaxPing { .. } | Step::TeamCount { .. } | Step::Joins { .. } | Step::Weight { .. })
+    }
+
+    /// Whether it answers a `vote_gate` trigger's call.
+    pub fn answers_gate(&self) -> bool {
+        matches!(self, Step::AllowVote | Step::DenyVote { .. })
+    }
+
+    /// Whether it restarts the server.
+    pub fn restarts(&self) -> bool {
+        matches!(self, Step::RestartWhenEmpty | Step::RestartAfterGame)
+    }
+
+    /// Whether it's tier C: on the version guard ([`super::checked`]), starting off.
+    pub fn tier_c(&self) -> bool {
+        super::checked::checked_on(self.kind()).is_some()
+    }
+
+    /// Whom of the trigger's it names (a rule's trigger must carry them).
+    pub fn reads(&self) -> Vec<Someone> {
+        match self {
+            Step::Mark { whom, .. } | Step::Unmark { whom, .. } => whom.names().collect(),
+            Step::Count { counter, .. } => match counter.of {
+                super::parts::CounterOf::Each(someone) => vec![someone],
+                _ => Vec::new(),
+            },
+            step if step.needs_player() => vec![Someone::Player],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether it acts on the trigger's player in game: kicks, mutes or moves them. A rule with one needs a condition
+    /// about the player (safety 2), and never acts on staff (safety 1).
+    pub fn acts_on_player(&self) -> bool {
+        matches!(self, Step::Kick { .. } | Step::KickFor { .. } | Step::Mute { .. } | Step::MovePlayer { .. }) || self.votes_on_player()
+    }
+
+    /// Whether a new rule with it starts off, to be tried before it fires (safety 3): a kick or a mute, and every tier C
+    /// step.
+    pub fn starts_off(&self) -> bool {
+        matches!(self, Step::Kick { .. } | Step::KickFor { .. } | Step::Mute { .. }) || self.tier_c()
     }
 
     /// The servers it names.
     pub fn servers(&self) -> Vec<i64> {
         match self {
-            Step::Say { to: Where::Server(id), .. } | Step::SayInTurn { to: Where::Server(id), .. } => vec![*id],
+            Step::Say { to: Where::Server(id), .. } | Step::SayInTurn { to: Where::Server(id), .. } | Step::SayRandom { to: Where::Server(id), .. } => vec![*id],
             _ => Vec::new(),
         }
     }
@@ -582,7 +1450,7 @@ impl Step {
     /// Itself checked and tidied, or what's wrong.
     pub fn checked(self) -> Result<Step, String> {
         Ok(match self {
-            Step::Say { to, text } => Step::Say { to, text: words::message(&text)? },
+            Step::Say { to, text, color } => Step::Say { to, text: words::message(&text)?, color: color.map(|c| play::colour(&c)).transpose()? },
             Step::SayInTurn { to, texts } => {
                 if texts.is_empty() || texts.len() > TURNS_MOST {
                     return Err(format!("taking turns needs 1 to {TURNS_MOST} messages, not {}", texts.len()));
@@ -613,8 +1481,130 @@ impl Step {
                 }
                 Step::Post { channel, text: words::message(&text)? }
             }
+            Step::Kick { reason } => Step::Kick { reason: words::message(&reason).map_err(|why| format!("a kick's reason: {why}"))? },
+            Step::KickFor { seconds, reason } => {
+                within("a kick's seconds", seconds, 1, LONGEST)?;
+                Step::KickFor { seconds, reason: words::message(&reason).map_err(|why| format!("a kick's reason: {why}"))? }
+            }
+            Step::Mute { silence, seconds, reason } => {
+                if let Some(seconds) = seconds {
+                    within("a mute's seconds", seconds, 1, LONGEST)?;
+                }
+                Step::Mute { silence, seconds, reason: words::message(&reason).map_err(|why| format!("a mute's reason: {why}"))? }
+            }
+            Step::SayRandom { to, texts } => {
+                if texts.len() < 2 || texts.len() > TURNS_MOST {
+                    return Err(format!("saying one at random needs 2 to {TURNS_MOST} messages, not {}", texts.len()));
+                }
+                Step::SayRandom { to, texts: texts.iter().map(|t| words::message(t)).collect::<Result<_, _>>()? }
+            }
+            Step::Note { text } => Step::Note { text: words::message(&text)? },
+            Step::Voice { voice, on, minutes } => {
+                if let Some(minutes) = minutes {
+                    within("a voice key's minutes", minutes, 1, 10_080)?;
+                }
+                Step::Voice { voice, on, minutes }
+            }
+            Step::Count { counter, change } => Step::Count { counter: counter.checked()?, change },
+            Step::Mark { mark, whom, seconds, here } => {
+                if let Some(seconds) = seconds {
+                    within("a mark's seconds", seconds, 1, LONGEST)?;
+                }
+                Step::Mark { mark: tidy_name("mark", &mark)?, whom, seconds, here }
+            }
+            Step::Unmark { mark, whom, here } => Step::Unmark { mark: tidy_name("mark", &mark)?, whom, here },
+            Step::Poll { seconds, question, answers } => {
+                within("a poll's seconds", seconds, play::POLL_SECONDS.0, play::POLL_SECONDS.1)?;
+                let question = words::message(&question).map_err(|why| format!("a poll's question: {why}"))?;
+                let (least, most) = play::POLL_ANSWERS;
+                if answers.len() < least || answers.len() > most {
+                    return Err(format!("a poll has {least} to {most} answers, not {}", answers.len()));
+                }
+                Step::Poll { seconds, question, answers: answers.iter().map(|a| play::poll_answer(a)).collect::<Result<_, _>>()? }
+            }
+            Step::Dm { text } => Step::Dm { text: words::message(&text)? },
+            Step::DenyVote { reason } => Step::DenyVote { reason: words::message(&reason).map_err(|why| format!("a denied call's reason: {why}"))? },
+            Step::StartVote { vote } => {
+                let vote = vote.trim().to_lowercase();
+                if !play::START_VOTES.contains(&vote.as_str()) {
+                    return Err(format!("a vote is one of {}, not `{vote}`", play::START_VOTES.join(", ")));
+                }
+                Step::StartVote { vote }
+            }
+            Step::NextMap { game } => Step::NextMap { game: game.map(Game::checked).transpose()? },
+            Step::QueueAdd { game } => Step::QueueAdd { game: game.checked()? },
+            Step::Load { game } => {
+                if game.mode.is_none() {
+                    return Err("load plays a map and a mode: write both (load Guardian Slayer)".to_owned());
+                }
+                Step::Load { game: game.checked()? }
+            }
+            Step::Forge { switch, value } => {
+                let switch = switch.trim().to_lowercase();
+                let value = play::forge_value(&switch, &value)?;
+                Step::Forge { switch, value }
+            }
+            Step::ServerName { text } => Step::ServerName { text: words::message(&text).map_err(|why| format!("a server's name: {why}"))? },
+            Step::MaxPing { ms } => {
+                if let Some(ms) = ms {
+                    within("a ping limit (ms)", ms, play::PING.0, play::PING.1)?;
+                }
+                Step::MaxPing { ms }
+            }
+            Step::TeamCount { teams } => {
+                within("teams", teams, play::TEAM_COUNT.0, play::TEAM_COUNT.1)?;
+                Step::TeamCount { teams }
+            }
+            Step::Weight { of, name, mode, weight } => {
+                let of = of.trim().to_lowercase();
+                if !play::WEIGHT_OF.contains(&of.as_str()) {
+                    return Err(format!("a weight is on a map, a gametype or a game (a map in a mode), not `{of}`"));
+                }
+                let what = if of == "gametype" { "a game type" } else { "a map" };
+                let name = play::name_of(what, &name)?;
+                let mode = match (of.as_str(), mode) {
+                    ("game", Some(mode)) => Some(play::name_of("a mode", &mode)?),
+                    ("game", None) => return Err("a game's weight names its map and its mode (weight game Guardian Slayer 5)".to_owned()),
+                    (_, _) => None,
+                };
+                if let Some(weight) = weight {
+                    within("a weight", weight, 0, play::WEIGHT_MOST)?;
+                }
+                Step::Weight { of, name, mode, weight }
+            }
+            Step::SaveForge { name } => {
+                let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+                if let Some(name) = &name {
+                    play::save_name(name)?;
+                }
+                Step::SaveForge { name }
+            }
             other => other,
         })
+    }
+}
+
+/// The longest a timed kick, mute or mark lasts: a year (a mark for good has no time at all).
+pub const LONGEST: u32 = 365 * 86_400;
+
+/// The steps' and the conditions' word for a rank given in a trigger, or none (any).
+mod rank_word_or_none {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use crate::rank::Rank;
+
+    pub fn serialize<S: Serializer>(rank: &Option<Rank>, serializer: S) -> Result<S::Ok, S::Error> {
+        match rank {
+            Some(rank) => serializer.serialize_str(rank.word()),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Rank>, D::Error> {
+        match Option::<String>::deserialize(deserializer)? {
+            None => Ok(None),
+            Some(word) => Rank::parse(&word).map(Some).ok_or_else(|| serde::de::Error::custom(format!("`{word}` isn't a rank"))),
+        }
     }
 }
 
@@ -647,8 +1637,8 @@ mod tests {
         let condition: Condition = serde_json::from_value(json!({"kind": "staff_on", "rank": "moderator", "on": false})).unwrap();
         assert_eq!(condition, Condition::StaffOn { rank: Rank::Moderator, place: Place::Any, on: false });
         let step: Step = serde_json::from_value(json!({"kind": "say", "to": 3, "text": "hi"})).unwrap();
-        assert_eq!(step, Step::Say { to: Where::Server(3), text: "hi".into() });
-        assert_eq!(serde_json::to_value(Step::Say { to: Where::Every, text: "x".into() }).unwrap(), json!({"kind": "say", "to": "every", "text": "x"}));
+        assert_eq!(step, Step::Say { to: Where::Server(3), text: "hi".into(), color: None });
+        assert_eq!(serde_json::to_value(Step::Say { to: Where::Every, text: "x".into(), color: None }).unwrap(), json!({"kind": "say", "to": "every", "text": "x"}));
         let days: Condition = serde_json::from_value(json!({"kind": "day", "days": ["sun", "fri", "fri"]})).unwrap();
         assert_eq!(days.checked().unwrap(), Condition::Day { days: vec![Day::Friday, Day::Sunday] });
         assert!(serde_json::from_value::<Trigger>(json!({"kind": "weapon_kill"})).is_err(), "not one Huragok has");
@@ -677,7 +1667,7 @@ mod tests {
         assert!(Step::Post { channel: "general".into(), text: "x".into() }.checked().unwrap_err().contains("its id, up to 20 digits"));
         assert!(Step::Post { channel: String::new(), text: "x".into() }.checked().unwrap_err().contains("needs its Discord channel"));
         assert!(Step::SayInTurn { to: Where::Here, texts: vec![] }.checked().is_err());
-        assert!(Step::Say { to: Where::Here, text: "{nope}".into() }.checked().is_err());
+        assert!(Step::Say { to: Where::Here, text: "{nope}".into(), color: None }.checked().is_err());
     }
 
     #[test]

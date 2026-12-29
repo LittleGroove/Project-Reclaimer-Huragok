@@ -63,8 +63,9 @@ pub fn event_fields(kind: &str, data: &Map<String, Value>) -> Option<&'static [&
     Some(match kind {
         "join" => &["admin", "id", "ip", "number", "name"],
         "leave" => &["id", "name", "number"],
-        // the server's own lines; a player's chat wasn't seen here
-        "chat" if data.get("channel").and_then(Value::as_str) == Some("server") => &["channel", "text"],
+        // the server's own lines (with `color` for one said in a colour, `say --color`: 0.10.15, research R7); a
+        // player's chat wasn't seen here
+        "chat" if data.get("channel").and_then(Value::as_str) == Some("server") => &["channel", "color", "text"],
         "kick" => &["by", "by_id", "id", "name", "reason", "seconds"],
         "ban" => &["by", "by_id", "expires", "id", "name", "reason"],
         "unban" => &["by", "by_id", "target", "name"],
@@ -74,7 +75,12 @@ pub fn event_fields(kind: &str, data: &Map<String, Value>) -> Option<&'static [&
         "admin_added" | "admin_removed" => &["by", "by_id", "id", "name"],
         "role_added" | "role_removed" => &["by", "by_id", "id", "role", "name"],
         "vote" => &["caller", "state", "subject"],
-        "control" => &["action", "ok", "text", "deal", "stage", "moved", "sizes"],
+        // `by` for `joins`, `waiting` for `launch_watchdog` (0.10.15, research R13 and R12)
+        "control" => &["action", "by", "ok", "text", "deal", "stage", "moved", "sizes", "waiting"],
+        // A player's call held at the vote gate (0.10.15, research R10): `caller` and `target` as `{id, name}`
+        "vote_gate" => &["call", "caller", "kind", "target"],
+        // A poll opened, cancelled or decided (0.10.15, research R5): `winner` and `command` once decided
+        "poll" => &["answers", "by", "command", "id", "question", "state", "winner"],
         "phase" => &["map", "mode", "phase"],
         "server_phase" => &["phase", "since"],
         "saved" | "save_failed" => &["by", "by_id", "kind", "result"],
@@ -89,6 +95,11 @@ pub fn event_fields(kind: &str, data: &Map<String, Value>) -> Option<&'static [&
         _ => return None,
     })
 }
+
+/// The actions of `control` events: `RCON.md` 0.10.15's list, `weight` (which it leaves out, seen on 0.10.15 in
+/// research R13) and `start_again` (the launch watchdog's, seen there too).
+pub const CONTROL_ACTIONS: [&str; 11] =
+    ["load", "playlist_vote", "reload", "reload_applied", "queue", "joins", "devs_as_vip", "teams", "launch_watchdog", "weight", "start_again"];
 
 /// The words of `phase` events and the `status` reply's `phase`.
 pub const PHASES: [&str; 3] = ["no_game", "playing", "finished"];
@@ -275,6 +286,7 @@ pub fn check_event(kind: &str, data: &Map<String, Value>) -> Vec<Unexpected> {
     match kind {
         "phase" => word(&mut found, data, "phase", &PHASES, "phase word"),
         "server_phase" => word(&mut found, data, "phase", &SERVER_PHASES, "server phase word"),
+        "control" => word(&mut found, data, "action", &CONTROL_ACTIONS, "control action"),
         "kill" if data.get("weapon").is_some_and(|v| !v.is_string() && !v.is_null()) => {
             found.push(Unexpected::shape("a kill event's weapon isn't words"));
         }

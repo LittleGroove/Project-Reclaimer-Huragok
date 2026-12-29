@@ -65,7 +65,7 @@ use crate::rules::RuleSet;
 pub use event_rules::{Down, Trial};
 pub use local::{AppealNote, Ask, BotAsk, BotCommand, Listed, Member, Reply as LocalReply, confirm_why};
 pub use roles::ServerRoles;
-pub use rule_editing::{RuleAnswer, RuleBy, RuleEdit, RuleShown, RulesView, RunShown, ServerShown, Tried, rules_view};
+pub use rule_editing::{CounterShown, GATE_LINES, MarkShown, RuleAnswer, RuleBy, RuleEdit, RuleShown, RulesView, RunShown, STORE_SHOWN, ServerShown, Tried, gate_note, rules_view, rules_view_at};
 pub use settings::{MESSAGES, Mode, Settings, server_mode};
 pub use findings::{AFTER as FINDING_AFTER, AROUND as FINDING_AROUND, BEFORE as FINDING_BEFORE, LISTED as FINDINGS_LISTED};
 pub use staff::{CommandRow, RankChange};
@@ -185,6 +185,8 @@ pub struct RestartAsk {
     pub server: i64,
     /// Once this game ends.
     pub after_game: bool,
+    /// Once nobody is on (an event rule's `restart_when_empty`).
+    pub when_empty: bool,
     /// A countdown this long, in place of the usual one.
     pub countdown: Option<u64>,
     /// Why, as players read it.
@@ -256,6 +258,24 @@ pub enum Effect {
         /// Each placeholder's value, as it came.
         values: BTreeMap<String, String>,
     },
+    /// An event rule's Discord direct message to a player's linked account (E9's tier B `dm`): the service hands it to
+    /// the bot, which fills it in as it fills a post, and says how that went ([`Vergil::rule_posted`]).
+    Dm {
+        /// The run it's part of.
+        run: u64,
+        /// Its step.
+        step: usize,
+        /// The rule's name.
+        rule: String,
+        /// The server it fired on.
+        server: i64,
+        /// The Discord member's id their link names.
+        member: String,
+        /// The rule's own words, placeholders and all.
+        template: String,
+        /// Each placeholder's value, as it came.
+        values: BTreeMap<String, String>,
+    },
     /// How a `[Server]` line asked with [`Vergil::say_as`] went (`huragok say`), by its ticket: said, or why not.
     Said {
         /// The ticket `say_as` gave.
@@ -315,6 +335,12 @@ pub trait ServerFiles {
     fn put_roles(&self, _server: i64, _blocks: &[crate::rank::RoleBlock]) -> Result<RolesPut, String> {
         Err("Huragok doesn't know where this server's dedicated.toml is".to_owned())
     }
+    /// Whether the file has Project Reclaimer's vote gate on (`[defaults.votes.gate]`, or the server's own `votes.gate`,
+    /// `enabled = true`: research R10). Only read: the host adds the gate by hand, and Huragok never writes it (the host,
+    /// 29 December 2026).
+    fn vote_gate(&self, _server: i64) -> Result<bool, String> {
+        Err("Huragok doesn't know where this server's dedicated.toml is".to_owned())
+    }
 }
 
 /// No files: a server with none of its own to toggle.
@@ -356,6 +382,8 @@ pub struct Player {
     pub team: Option<String>,
     /// Their service tag, as `players` gives it (searched by `tag:`, P11).
     pub service_tag: Option<String>,
+    /// Their device's fingerprint, as `players` gives it (the event rules' `device`); none: the server has none.
+    pub device: Option<String>,
     /// `players`' `alive` (0.10.12): `Some(false)` down, `Some(true)` alive, `None` not in a game (team balance's dead
     /// players first).
     pub alive: Option<bool>,
@@ -462,6 +490,11 @@ enum Then {
     Staff { action: i64, caller: Option<(i64, String)>, what: String, done: Option<String> },
     /// An event rule's step (E9): what it came to goes into its run; `action`, when not 0, is its row on the ledger.
     Rule { run: u64, step: usize, action: i64 },
+    /// An event rule's live setting, sent after the console was asked what it was: that answer kept to put back at the
+    /// server's next restart, the rest the step's.
+    RuleLive { run: u64, step: usize, setting: String },
+    /// An event rule's tier B or C step: what the server said goes into its run, done or not.
+    RuleSaid { run: u64, step: usize },
 }
 
 /// A let-back (`pardon`) sent to every server, its answers gathered: it went through if any server let them back. 0.10.12
@@ -766,7 +799,7 @@ impl Vergil {
         self.link_since.insert(server, cx.clock.wall);
         self.findings_break(server, cx.clock.wall);
         self.balance_break(server);
-        self.rules_connected(server);
+        self.rules_connected(cx, server);
         self.ask_players(server);
         self.check_lists(cx, server);
     }
@@ -823,6 +856,7 @@ impl Vergil {
                 muted: entry.get("muted").and_then(Value::as_bool).unwrap_or(false),
                 team: entry.get("team").and_then(Value::as_str).map(str::to_owned),
                 service_tag: entry.get("service_tag").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_owned),
+                device: entry.get("device").and_then(Value::as_str).map(str::trim).filter(|d| !d.is_empty() && !d.eq_ignore_ascii_case("unavailable")).map(str::to_owned),
                 alive: entry.get("alive").and_then(Value::as_bool),
                 admin: entry.get("admin").and_then(Value::as_bool).unwrap_or(false),
                 joined: old.as_ref().map_or(cx.clock.wall, |p| p.joined),
@@ -1028,6 +1062,8 @@ impl Vergil {
                 self.out.push(Effect::Said { ticket, ok, why });
             }
             Then::Rule { run, step, action } => self.rule_answered(cx, run, step, action, &answers),
+            Then::RuleLive { run, step, setting } => self.rule_live_answered(cx, pending.server, run, step, &setting, &answers),
+            Then::RuleSaid { run, step } => self.rule_answered_with(cx, run, step, 0, &answers, true),
         }
     }
 

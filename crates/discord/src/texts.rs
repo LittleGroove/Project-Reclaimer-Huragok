@@ -15,6 +15,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("moderation.unban", "{by} unbanned {player}{reason}"),
     ("moderation.pardon", "{by} let {player} back{reason}"),
     ("moderation.warn", "{by} warned {player}{reason}"),
+    // An event rule's kick or mute: its reason says it whole ("removed by rule “…”: …"), never worded as staff's
+    ("moderation.rule", "{player} {reason}{lasting}"),
     ("moderation.failed", "Didn't work: {what}{why}"),
     ("moderation.case", "case"),
     ("moderation.picked", " · picked as {handle}"),

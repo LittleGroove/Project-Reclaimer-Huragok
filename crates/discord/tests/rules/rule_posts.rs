@@ -62,6 +62,34 @@ fn past_twenty_rule_posts_waiting_the_rest_are_dropped_and_said_in_their_runs() 
     assert!(self::results(&w).last().unwrap().ends_with("not posted (the Discord bot isn't on)"), "{:?}", self::results(&w));
 }
 
+/// A rule's Discord direct message (E9's tier B `dm`) goes to the member a player linked, through the bot's outbox, filled
+/// in and cleaned as a post is, nobody pinged; a player who hasn't linked gets nothing, and the run says so.
+#[test]
+fn a_rules_direct_message_reaches_the_member_a_player_linked_and_nobody_else() {
+    let mut w = World::new();
+    let guild = w.fake.guild_create();
+    w.dispatch("GUILD_CREATE", guild);
+    let member = "300000000000000001";
+    let key = Book::new(w.db.conn()).player_key(&id('b'), "Bob", w.now()).unwrap();
+    w.db.conn().execute("INSERT INTO links (player, member, time) VALUES (?1, ?2, 0)", db::rusqlite::params![key, member]).unwrap();
+    let rule = EventRule::new("Thanks", Trigger::Join, vec![Step::Dm { text: "Thanks for playing on {server}, {player} @everyone".into() }]);
+    Book::new(w.db.conn()).save_event_rule(&rule, "Host", w.now()).unwrap().unwrap();
+    let clock = w.clock();
+    let cx = vergil::Cx { book: Book::new(w.db.conn()), clock, files: &vergil::NoFiles };
+    w.vergil.reload(&cx);
+    w.settle_vergil();
+    w.join(ALPHA, 4, "Bob", &id('b'));
+    w.join(ALPHA, 5, "Cy", &id('c'));
+    w.advance(2);
+    let channel = w.fake.dms.get(member).cloned().expect("a DM channel with the linked member");
+    let sent = w.last(&channel);
+    assert_eq!(Fake::text_of(&sent), "Thanks for playing on Alpha, Bob @everyone");
+    assert_eq!(sent.body["allowed_mentions"], json!({"parse": []}), "nobody pinged");
+    assert_eq!(w.fake.dms.len(), 1, "nobody else messaged");
+    assert_eq!(results(&w), ["message Bob on Discord: handed to the Discord bot", "message Cy on Discord: not sent: Cy hasn't linked their Discord"]);
+    w.nothing_refused();
+}
+
 /// A rule's post fills its placeholders with each value cleaned as a player's words are: a name can't head the post,
 /// hide a link behind words or show an address, while the host's own words keep their formatting (audit 2026-12-07,
 /// D3).

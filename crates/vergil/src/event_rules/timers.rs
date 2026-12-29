@@ -43,6 +43,26 @@ pub struct Firing {
     pub kills: Option<u32>,
     /// How long the server's been down, seconds.
     pub down: Option<u64>,
+    /// A kill's or a death's killer.
+    pub killer: Option<Who>,
+    /// What a chat trigger caught: the words, as listed.
+    pub words: Option<String>,
+    /// A reason the trigger carries (the anti-cheat's words).
+    pub reason: Option<String>,
+    /// How many days a player was away (`back_after`).
+    pub away: Option<u64>,
+    /// A rank given or taken.
+    pub rank: Option<crate::rank::Rank>,
+    /// Fired by a rule's count step: its own count steps fire no counter trigger (counters can't loop rules).
+    pub from_count: bool,
+    /// A vote's target's player ID, when the event names them by it (the vote gate's, R10).
+    pub target_id: Option<String>,
+    /// A vote gate's call, for its answer.
+    pub call: Option<u64>,
+    /// The team a moment is about (`team_score`): `{team}` when there's no player.
+    pub team: Option<String>,
+    /// The answer that won a poll (`{answer}`).
+    pub answer: Option<String>,
 }
 
 impl Firing {
@@ -51,12 +71,35 @@ impl Firing {
         let mut firing = Firing { rule, server, player: moment.player().cloned(), ..Firing::default() };
         match moment {
             Moment::Medal { medal, .. } => firing.medal = Some(medal.clone()),
-            Moment::FirstKill { victim, .. } | Moment::Betrayal { victim, .. } => firing.victim = Some(victim.clone()),
-            Moment::Kills { victim, kills, .. } => {
+            Moment::FirstKill { player, victim } | Moment::Betrayal { player, victim } => {
                 firing.victim = Some(victim.clone());
+                firing.killer = Some(player.clone());
+            }
+            Moment::Kills { player, victim, kills } => {
+                firing.victim = Some(victim.clone());
+                firing.killer = Some(player.clone());
                 firing.kills = Some(*kills);
             }
             Moment::Vote { target, .. } => firing.target = Some(target.clone()),
+            Moment::Death { victim, killer } => {
+                firing.victim = Some(victim.clone());
+                firing.killer = killer.clone();
+            }
+            // By their own hand or the world's: no killer to name or count
+            Moment::Suicide { player } => firing.victim = Some(player.clone()),
+            Moment::BackAfter { days, .. } => firing.away = Some(*days),
+            Moment::RankGiven { rank, .. } | Moment::RankTaken { was: rank, .. } => firing.rank = Some(*rank),
+            Moment::Cheat { detail, .. } => firing.reason = Some(detail.clone()),
+            Moment::Counter { .. } => firing.from_count = true,
+            Moment::VoteGate { target, call, .. } => {
+                firing.target = target.as_ref().map(|t| t.name.clone());
+                firing.target_id = target.as_ref().map(|t| t.id.clone()).filter(|id| !id.is_empty());
+                firing.call = Some(*call);
+            }
+            Moment::VoteEnded { target, .. } => firing.target = (!target.is_empty()).then(|| target.clone()),
+            Moment::Refused { reason, .. } => firing.reason = Some(reason.clone()),
+            Moment::TeamScore { team, .. } => firing.team = Some(team.clone()),
+            Moment::PollDecided { winner, .. } => firing.answer = winner.clone(),
             _ => {}
         }
         firing
@@ -76,7 +119,7 @@ pub fn held(rule: &EventRule, last: Option<i64>, in_hour: u32, now: i64) -> Opti
     {
         return Some(format!("its cooldown of {} s isn't over", rule.cooldown));
     }
-    if in_hour >= rule.per_hour {
+    if rule.per_hour > 0 && in_hour >= rule.per_hour {
         return Some(format!("it fired {in_hour} times in the last hour on this server, its most"));
     }
     None
@@ -272,7 +315,7 @@ mod tests {
     use crate::event_rules::{Scope, Step, Where};
 
     fn rule(id: i64, when: Trigger) -> EventRule {
-        let mut rule = EventRule::new("r", when, vec![Step::Say { to: Where::Here, text: "x".into() }]);
+        let mut rule = EventRule::new("r", when, vec![Step::Say { to: Where::Here, text: "x".into(), color: None }]);
         rule.id = id;
         rule
     }

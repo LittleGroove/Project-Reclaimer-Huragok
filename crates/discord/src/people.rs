@@ -251,7 +251,8 @@ impl Bot {
     }
 
     /// A moderator dealt with a reported player some other way (in game, say): on the report's card, which counts as
-    /// acted on, and it's still theirs to close. Whether there was one.
+    /// acted on, and it's still theirs to close. Whether there was one. An event rule's act is never staff dealing
+    /// with them: it upholds no report, and isn't taken for their latest act.
     pub(crate) fn report_case(&mut self, cx: &Cx<'_>, player: &str, pressed: Option<i64>) -> bool {
         if player.is_empty() {
             return false;
@@ -263,7 +264,8 @@ impl Bot {
         let last: Option<(String, Option<i64>, String, bool, String)> = cx
             .db
             .query_row(
-                "SELECT a.kind, a.duration, a.by_name, a.ok, a.source FROM actions a JOIN players p ON p.id = a.player WHERE p.player_id = ?1 ORDER BY a.id DESC LIMIT 1",
+                "SELECT a.kind, a.duration, a.by_name, a.ok, a.source FROM actions a JOIN players p ON p.id = a.player WHERE p.player_id = ?1 AND a.source <> 'rule'
+                 ORDER BY a.id DESC LIMIT 1",
                 [player],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0, r.get(4)?)),
             )
@@ -509,7 +511,8 @@ impl Bot {
 
     /// When they can appeal this again (`None`: now; `Some(NEVER)`: no more). What it waits on is whoever appealed,
     /// for that player; only what came with the code counts against the player, as only they have it: a stranger's
-    /// appeal with only a name can't lock them out. Something new against them starts it over.
+    /// appeal with only a name can't lock them out. Something new against them starts it over: never an event rule's
+    /// act, which nothing in moderation acts on (nothing of it is in force to appeal).
     fn next_allowed(&self, cx: &Cx<'_>, member: &str, player: &str, about: &str) -> Option<i64> {
         let key = vergil::Book::new(cx.db).player(player).ok().flatten()?.key;
         let last: Option<(Option<i64>, i64)> = cx
@@ -522,7 +525,11 @@ impl Bot {
             )
             .ok();
         let (again, at) = last?;
-        let newest: Option<i64> = cx.db.query_row("SELECT MAX(time) FROM actions WHERE player = ?1 AND kind IN ('ban', 'kick', 'mute') AND ok = 1 AND dry_run = 0", [key], |r| r.get(0)).ok().flatten();
+        let newest: Option<i64> = cx
+            .db
+            .query_row("SELECT MAX(time) FROM actions WHERE player = ?1 AND kind IN ('ban', 'kick', 'mute') AND ok = 1 AND dry_run = 0 AND source <> 'rule'", [key], |r| r.get(0))
+            .ok()
+            .flatten();
         if newest.is_some_and(|n| n > at) {
             return None;
         }
@@ -672,10 +679,12 @@ impl Bot {
             }
             let _ = store::set_problem(cx.db, open, ""); // decided, and brought back: an ordinary card by now
         }
+        // The case appealed: their latest ban or mute, never an event rule's (nothing of it is in force to appeal)
         let case: Option<AppealedCase> = key.and_then(|key| {
             cx.db
                 .query_row(
-                    "SELECT id, kind, duration, by_name, by_member, reason, time, server FROM actions WHERE player = ?1 AND kind IN ('ban', 'mute') AND ok = 1 AND dry_run = 0 ORDER BY id DESC LIMIT 1",
+                    "SELECT id, kind, duration, by_name, by_member, reason, time, server FROM actions WHERE player = ?1 AND kind IN ('ban', 'mute') AND ok = 1 AND dry_run = 0
+                     AND source <> 'rule' ORDER BY id DESC LIMIT 1",
                     [key],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
                 )
@@ -815,11 +824,11 @@ impl Bot {
         else {
             return;
         };
-        // What was appealed: their latest mute or ban (never a note the ledger keeps for itself)
+        // What was appealed: their latest mute or ban (never a note the ledger keeps for itself, nor an event rule's)
         let source: Option<String> = cx
             .db
             .query_row(
-                "SELECT source FROM actions WHERE player = ?1 AND kind IN ('ban', 'mute') AND ok = 1 AND dry_run = 0
+                "SELECT source FROM actions WHERE player = ?1 AND kind IN ('ban', 'mute') AND ok = 1 AND dry_run = 0 AND source <> 'rule'
                  AND (evidence IS NULL OR (evidence NOT LIKE 'still muted:%' AND evidence NOT LIKE 'kicked on %')) ORDER BY id DESC LIMIT 1",
                 [key],
                 |r| r.get(0),
@@ -984,7 +993,8 @@ impl Bot {
         }
     }
 
-    /// What they appealed lifted some other way (in game, say): that decides it. Whether it did.
+    /// What they appealed lifted some other way (in game, say): that decides it. Whether it did. An event rule's act
+    /// is never taken for their latest: it lifts nothing, and decides nothing here.
     pub(crate) fn appeal_case(&mut self, cx: &Cx<'_>, player: &str, pressed: Option<i64>) -> bool {
         if player.is_empty() {
             return false;
@@ -993,7 +1003,14 @@ impl Bot {
         if Some(number) == pressed || !self.appeal_undecided(cx, number) || !self.what_stands(cx, player).is_empty() {
             return false;
         }
-        let last: Option<(String, String)> = cx.db.query_row("SELECT a.kind, a.by_name FROM actions a JOIN players p ON p.id = a.player WHERE p.player_id = ?1 ORDER BY a.id DESC LIMIT 1", [player], |r| Ok((r.get(0)?, r.get(1)?))).ok();
+        let last: Option<(String, String)> = cx
+            .db
+            .query_row(
+                "SELECT a.kind, a.by_name FROM actions a JOIN players p ON p.id = a.player WHERE p.player_id = ?1 AND a.source <> 'rule' ORDER BY a.id DESC LIMIT 1",
+                [player],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
         let Some((kind, by)) = last else { return false };
         if !matches!(kind.as_str(), "unban" | "pardon" | "unmute") {
             return false;

@@ -92,9 +92,9 @@ fn faculty_make_a_rule_from_a_template_or_from_scratch_and_change_it_from_setup(
     let form = w.fake.press_answer(fake::OWNER, "huragok:s:rules:new", &[]);
     let form = w.interact(form);
     assert_eq!(w.fake.answer_to(&form).unwrap()["type"], 9, "a form");
-    let fields = [("name", "Server full"), ("when", "full"), ("only_if", "players 2-128"), ("then", "say: {server} is full\nkick: nobody"), ("limits", "")];
+    let fields = [("name", "Server full"), ("when", "full"), ("only_if", "players 2-128"), ("then", "say: {server} is full\nban: nobody"), ("limits", "")];
     let refused = send_form(&mut w, "huragok:s:rules:form", &fields);
-    assert!(described(&refused).starts_with("✗ Not saved: THEN, line 2:") && described(&refused).contains(r"kick\` isn't a THEN Huragok has"), "{}", described(&refused));
+    assert!(described(&refused).starts_with("✗ Not saved: THEN, line 2:") && described(&refused).contains(r"ban\` isn't a THEN Huragok has"), "{}", described(&refused));
     assert_eq!(rules(&w).len(), 2);
     let fields = [("name", "Server full"), ("when", "full"), ("only_if", "players 2-128"), ("then", "say: {server} is full"), ("limits", "")];
     let made = send_form(&mut w, "huragok:s:rules:form", &fields);
@@ -218,6 +218,7 @@ fn a_rule_is_tried_privately_sent_once_and_removed_only_after_a_yes_and_only_by_
     let rule = vergil::event_rules::EventRule::new("Full", vergil::event_rules::Trigger::Full, vec![vergil::event_rules::Step::Say {
         to: vergil::event_rules::Where::Here,
         text: "{server} is full".into(),
+        color: None,
     }]);
     vergil::Book::new(w.db.conn()).save_event_rule(&rule, "Host", 0).unwrap().unwrap();
     let page = press(&mut w, "huragok:s:rules:pick:0", &["1"]);
@@ -248,4 +249,69 @@ fn a_rule_is_tried_privately_sent_once_and_removed_only_after_a_yes_and_only_by_
     assert!(w.fake.answer_text(&form).contains("for faculty"));
     assert!(rules(&w).is_empty());
     w.nothing_refused();
+}
+
+#[test]
+fn a_rule_from_scratch_takes_any_of_and_otherwise_lines_and_its_marks_are_listed_and_lifted_after_a_yes() {
+    let mut w = World::with(&[]);
+    let opened = w.fake.slash(fake::OWNER, "huragok", Some("setup"), &[]);
+    w.interact(opened);
+    press(&mut w, "huragok:s:rules", &[]);
+    let fields = [
+        ("name", "Kick vote wars"),
+        ("when", "vote kick"),
+        ("only_if", "any_of\nor marked kick_voted_by player+target\nor marked kick_voted player+target"),
+        ("then", "cancel_vote\ntell_player: Not yet: {left} left.\notherwise: mark kick_voted player+target 1h\notherwise: mark kick_voted_by target+player 30m"),
+        ("limits", "cooldown 0"),
+    ];
+    let made = send_form(&mut w, "huragok:s:rules:form", &fields);
+    assert!(described(&made).starts_with("✓ The event rule “Kick vote wars” is made"), "{}", described(&made));
+    let (otherwise, conditions): (String, String) = w.db.conn().query_row("SELECT otherwise, conditions FROM event_rules", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert!(otherwise.contains("kick_voted_by") && conditions.contains("any_of"), "{otherwise} {conditions}");
+    // Its lines, read back in the form as they were written
+    let id: i64 = w.db.conn().query_row("SELECT id FROM event_rules", [], |r| r.get(0)).unwrap();
+    let page = press(&mut w, "huragok:s:rules:pick:0", &[&id.to_string()]);
+    assert!(described(&page).contains(r"OTHERWISE mark the player kick\_voted about the vote's target for 1 hour"), "{}", described(&page));
+    // A mark, listed with whom it's on and how long it has left; lifted only after a yes
+    let now = jiff::Timestamp::now().as_second();
+    let book = vergil::Book::new(w.db.conn());
+    book.record_join(&"a".repeat(64), "Ann", None, now).unwrap();
+    book.record_join(&"b".repeat(64), "Bo", None, now).unwrap();
+    w.db.conn().execute("INSERT INTO rule_marks (name, player, about, server, until, made) VALUES ('kick_voted', ?1, ?2, 0, ?3, ?4)", db::rusqlite::params!["a".repeat(64), "b".repeat(64), now + 1800, now]).unwrap();
+    let marks = press(&mut w, "huragok:s:marks", &[]);
+    assert!(described(&marks).contains("`kick_voted` on **Ann** about **Bo**, every server, 30 minutes left"), "{}", described(&marks));
+    let asked = press(&mut w, "huragok:s:marks:pick", &["0"]);
+    assert!(described(&asked).contains("Lift `kick_voted` on **Ann** about **Bo**?") && ids(&asked).contains(&"huragok:s:marks:lift:0".to_owned()), "{}", described(&asked));
+    assert_eq!(w.db.conn().query_row("SELECT count(*) FROM rule_marks", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "not before the yes");
+    let lifted = press(&mut w, "huragok:s:marks:lift:0", &[]);
+    assert!(described(&lifted).starts_with(r"✓ The mark kick\_voted is lifted."), "{}", described(&lifted));
+    assert_eq!(w.db.conn().query_row("SELECT count(*) FROM rule_marks", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
+
+/// A rule on the vote gate, made from its lines: made off (a tier C step), its restart switch read from the limits, and
+/// its page says where the gate isn't known to be on, as the host adds it by hand (decided 29 December 2026).
+#[test]
+fn a_rule_on_the_vote_gate_is_made_off_and_its_page_says_the_gate_is_added_by_hand() {
+    let mut w = World::with(&[]);
+    let opened = w.fake.slash(fake::OWNER, "huragok", Some("setup"), &[]);
+    w.interact(opened);
+    press(&mut w, "huragok:s:rules", &[]);
+    let fields = [
+        ("name", "No revenge votes"),
+        ("when", "vote_gate kick"),
+        ("only_if", "marked kick_voted_by player+target"),
+        ("then", "deny_vote: Not yet: {left} left.\notherwise: allow_vote\notherwise: mark kick_voted_by target+player 30m"),
+        ("limits", "cooldown 0"),
+    ];
+    let made = send_form(&mut w, "huragok:s:rules:form", &fields);
+    assert!(described(&made).contains("off: a rule that changes what plays, the server's live settings, its votes, or restarts it always starts off"), "{}", described(&made));
+    let id: i64 = w.db.conn().query_row("SELECT id FROM event_rules", [], |r| r.get(0)).unwrap();
+    w.roster(); // the fleet's roster, each tick: where the gate isn't known to be on
+    let page = press(&mut w, "huragok:s:rules:pick:0", &[&id.to_string()]);
+    assert!(described(&page).contains("Huragok couldn't read whether the dedicated.toml of Alpha and Bravo has the vote gate on"), "{}", described(&page));
+    // A live setting's rule: its restart switch from the limits line
+    let fields = [("name", "Night name"), ("when", "every 30"), ("only_if", ""), ("then", "server_name: {server} by night"), ("limits", "restart keep")];
+    send_form(&mut w, "huragok:s:rules:form", &fields);
+    let kept: i64 = w.db.conn().query_row("SELECT reset_at_restart FROM event_rules WHERE name = 'Night name'", [], |r| r.get(0)).unwrap();
+    assert_eq!(kept, 0, "kept through restarts, as the limits line says");
 }

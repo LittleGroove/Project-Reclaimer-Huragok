@@ -566,9 +566,9 @@ fn the_commands_edit_what_the_window_edits_through_the_running_service() {
     assert!(String::from_utf8_lossy(&needs.stderr).contains("posts to Discord: say where with --channel"), "{needs:?}");
     let lines = install.ok(&["event-rules", "add", "Server", "full", "--when", "full", "--if", "players 2-16", "--then", "say: {server} is full", "--limits", "cooldown 600"]);
     assert!(lines.contains("“Server full” is made (rule 3), on"), "{lines}");
-    let refused = install.run(&["event-rules", "add", "Bad", "--when", "full", "--then", "kick: everyone"]);
+    let refused = install.run(&["event-rules", "add", "Bad", "--when", "full", "--then", "ban: everyone"]);
     assert_eq!(refused.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("THEN, line 1: `kick` isn't a THEN Huragok has"), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("THEN, line 1: `ban` isn't a THEN Huragok has"), "a rule never bans: {refused:?}");
     let listed = install.ok(&["event-rules"]);
     assert!(listed.contains("[on ] Server full (rule 3)") && listed.contains("WHEN the server fills up, on every server"), "{listed}");
     let shown = install.ok(&["event-rules", "show", "Server full"]);
@@ -1463,8 +1463,8 @@ fn event_rules_fire_through_the_service_on_joins_medals_the_frame_rate_and_a_gam
             Trigger::Join,
             vec![Step::TellPlayer { text: "Welcome to {server}, {player}: {players} on now.".into() }, Step::Post { channel: "123456789012345678".into(), text: "{player} joined".into() }],
         );
-        let medal = EventRule::new("Doubles", Trigger::Medal { medals: vec!["Double Kill".into()] }, vec![Step::Say { to: Where::Here, text: "{medal} for {player}!".into() }]);
-        let lag = EventRule::new("Lag", Trigger::FrameRateUnder { fps: 50 }, vec![Step::Say { to: Where::Every, text: "{server} is behind: {fps} fps".into() }]);
+        let medal = EventRule::new("Doubles", Trigger::Medal { medals: vec!["Double Kill".into()] }, vec![Step::Say { to: Where::Here, text: "{medal} for {player}!".into(), color: None }]);
+        let lag = EventRule::new("Lag", Trigger::FrameRateUnder { fps: 50 }, vec![Step::Say { to: Where::Every, text: "{server} is behind: {fps} fps".into(), color: None }]);
         let shuffle = EventRule::new("Shuffle", Trigger::GameStart, vec![Step::Shuffle]);
         for rule in [welcome, medal, lag, shuffle] {
             book.save_event_rule(&rule, "Host", 0).unwrap().unwrap();

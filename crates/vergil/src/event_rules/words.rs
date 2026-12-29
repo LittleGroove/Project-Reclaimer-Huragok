@@ -9,9 +9,18 @@ pub const MESSAGE_MOST: usize = 240;
 pub const NAME_MOST: usize = 80;
 
 /// Every placeholder a message may name. Always filled: `server`, `players`, `slots`, `map`, `mode`, `staff`,
-/// `time`, `fps`; by trigger: `player`, `target`, `victim`, `medal`, `kills`, `down`; and `rule`, the rule's name.
-pub const PLACEHOLDERS: [&str; 15] =
-    ["server", "players", "slots", "map", "mode", "staff", "time", "fps", "player", "target", "victim", "medal", "kills", "down", "rule"];
+/// `time`, `fps`, `date`; by trigger: `player`, `target`, `victim`, `killer`, `medal`, `kills`, `down`, `reason`,
+/// `words`, `answer` (the answer that won a poll); the player's: `player_id`, `team` (a `team_score`'s team when there's
+/// no player), `rank`, `deaths`, `kd`, `visits`, `first_seen`; `next` (the next game, once `status` has said it); `left`
+/// (how long the mark that matched has left); and `rule`, the rule's name. Besides these, `{count:<name>}` is a
+/// counter's value ([`COUNT_PREFIX`]).
+pub const PLACEHOLDERS: [&str; 29] = [
+    "server", "players", "slots", "map", "mode", "staff", "time", "fps", "player", "target", "victim", "medal", "kills", "down", "rule", "date", "killer",
+    "reason", "words", "player_id", "team", "rank", "deaths", "kd", "visits", "first_seen", "next", "left", "answer",
+];
+
+/// What starts a counter's placeholder: `{count:kills_today}`.
+pub const COUNT_PREFIX: &str = "count:";
 
 /// Whether a character can't be in a rule's words: a control, format (invisible), private-use or unassigned one.
 pub fn hidden(ch: char) -> bool {
@@ -50,8 +59,15 @@ pub fn message(text: &str) -> Result<String, String> {
         return Err("a message is one line, with no control or invisible characters".to_owned());
     }
     for name in placeholders(text)? {
+        if let Some(counter) = name.strip_prefix(COUNT_PREFIX) {
+            super::parts::tidy_name("counter", counter).map_err(|why| format!("{{{name}}}: {why}"))?;
+            continue;
+        }
         if !PLACEHOLDERS.contains(&name) {
-            return Err(format!("{{{name}}} isn't a placeholder Huragok knows (it knows {})", PLACEHOLDERS.map(|p| format!("{{{p}}}")).join(", ")));
+            return Err(format!(
+                "{{{name}}} isn't a placeholder Huragok knows (it knows {}, and {{count:<a counter's name>}})",
+                PLACEHOLDERS.map(|p| format!("{{{p}}}")).join(", ")
+            ));
         }
     }
     Ok(text.to_owned())
@@ -88,6 +104,8 @@ mod tests {
         assert!(message("hi {}").unwrap_err().contains("{} isn't a placeholder"));
         assert!(message("hi {player").unwrap_err().contains("isn't closed"));
         assert!(message("a } alone is fine").is_ok());
+        assert!(message("{count:kills_today} kills today, {left} left, {player_id}").is_ok());
+        assert!(message("{count:Kills Today}").unwrap_err().contains("letters, digits or _"));
         assert_eq!(placeholders("{fps} and {fps} {time}").unwrap(), ["fps", "fps", "time"]);
     }
 

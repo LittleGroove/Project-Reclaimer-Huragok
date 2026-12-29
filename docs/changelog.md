@@ -1,7 +1,43 @@
 # Changelog
 
 ## 0.8.1
-Not released yet.
+
+### Event rules do much more
+**A rule can kick and mute now, and it isn't moderation.** `kick: <reason>` takes a player off and lets them straight
+back (`kick_for 10m: …` keeps them out a while); `mute voice 10m: …` silences their voice, text or both on that
+server. Each is logged ("removed by rule …", in their record and the feeds) and moderation never acts on it: no
+strike, no ladder step, nothing kept off or in force, nothing later harder because of it. The server counts even a kick
+that keeps nobody out on its own kick timer, so Huragok pardons it straight after, unless someone else's kick there
+still counts. A rule never bans.
+
+**Safeties, never limits.** A rule never kicks, mutes or moves staff; one that kicks or mutes needs a condition about
+the player (`WHEN join THEN kick` alone is refused); a new one starts off; and **Try it** names who on that server it
+would hit now. A rule's limits are its own: per hour may be none.
+
+**Many more blocks.** WHEN: a chat line's words (disguises undone, never a strike), a first visit, back after days
+away, a new name, on so long, a death or a suicide, a team change, a rank given or taken, a Discord link, the
+anti-cheat, a start, a restart, an update waiting, a vote's end, a player turned away, a team's score, a poll's
+answer. ONLY IF: `not`, `any_of`, the player's name, ID, visits, team, numbers this game, strikes, a link, a mark, a
+counter, a chance, the date, the phase, a team's size or score, the next game, a vote's target's rank. THEN: kick,
+mute, a note on their record, balance once, a voice key, say one at random, say in colour, a poll, a Discord message
+to a linked player, and the rest below.
+
+**The rules make the limits: marks, counters and OTHERWISE.** A mark goes on a player or a pair (who tried to kick
+whom) for a time or for good; a counter counts per player, server or all, back to 0 daily or each game; OTHERWISE steps
+run when the conditions don't hold. The `kick-vote-wars` template uses them: no kick vote on whoever tried to kick you
+for half an hour, nor on the same player twice in an hour. Marks and counters carry on across restarts, go with an
+export, and are listed (and a mark lifted) in the window, Discord and `huragok event-rules marks`.
+
+**What plays and the live settings, from a rule** (the one exception to Huragok never changing them, and only through
+the console, never a file): votes (call, pass, and with the vote gate a server's own file turns on, allow or deny a
+player's call before anyone sees it), the next map and the queue, ending a round or a game, Forge switches, the
+server's name, ping limit, teams, joins and playlist weights, saves, and a restart through Huragok's own safe
+restart. Each is sent only to a Project Reclaimer version it was checked on (0.10.15 so far); on another it's skipped
+and said. Each rule that changes a live setting has a restart switch: on, the setting goes back at the next restart;
+off, it's set again after each restart.
+
+**The window's event rule form is tidy.** Picking a block's kind no longer jumbles its drop-downs and buttons: each
+block is two lines, its kind and buttons first, its fields under it, every label with its field.
 
 ### On a Mac
 **Huragok keeps the Mac awake while it runs** (decided 26 December 2026), as the Python Huragok did: a Mac that
@@ -73,6 +109,10 @@ now, as the computer's name always was (`$HOSTNAME`).
 otherwise; macOS lets only root read which ports are taken, so Huragok tries each port, now on IPv6 as well.
 
 ### Everywhere
+**Two players with one name are told apart in a vote.** Project Reclaimer 0.10.15 names a vote's player as "Name
+(ABC)", the tag the start of their engine number; Huragok read it as the start of their player ID, so a vote on one of
+two players sharing a name couldn't say which.
+
 **A server whose folder goes while it waits to try again is forgotten at once.** It was said to be still running
 and started again from the folder that wasn't there, five times over, until it was FAULTED.
 

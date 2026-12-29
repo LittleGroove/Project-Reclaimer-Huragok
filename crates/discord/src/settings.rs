@@ -127,7 +127,7 @@ const NAMES: [(&str, &[&str]); 7] = [
     ("reports.from", &["game", "discord"]),
     ("appeals.for", &["ban", "kick", "mute"]),
     ("commands.power_buttons", &["start", "stop", "restart", "restart-after-game", "restart-when-empty", "cancel", "updates"]),
-    ("feed.moderation.sources", &["*", "!", "/", "vergil", "vote", "console", "window", "discord", "huragok"]),
+    ("feed.moderation.sources", &["*", "!", "/", "vergil", "vote", "console", "window", "discord", "huragok", "rule"]),
 ];
 /// Keys that were settings in the Python version and aren't here, said once each (nothing reads them).
 const GONE: [(&str, &str); 11] = [

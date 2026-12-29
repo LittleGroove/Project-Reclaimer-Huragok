@@ -11,6 +11,8 @@ db = { path = "../db" }
 lore = { path = "../lore" }
 # `!stats`, `!season`, `!newseason` and `!endseason`: the stats' own queries.
 stats = { path = "../stats" }
+# Project Reclaimer's versions: an event rule's tier C step is sent only to a version it was checked on (D31).
+surfaces = { path = "../surfaces" }
 # The console's events and replies, and the tickets' cards.
 serde_json = "1.0.154"
 # Event rules' blocks kept as JSON (E9).

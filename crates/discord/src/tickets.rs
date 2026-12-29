@@ -118,22 +118,24 @@ impl Bot {
 
     /// What's on their record before this case (or before `until`): "2 strikes, 1 kick". A strike counts once, as a
     /// strike: what it did isn't counted again; a ticket's own action isn't on the record it shows (the scope audit of
-    /// 20 November 2026, A6).
+    /// 20 November 2026, A6). An event rule's kick or mute is counted apart, as a rule's ("1 rule kick"), never as
+    /// staff's.
     pub(crate) fn record_of(&self, cx: &Cx<'_>, player: &str, case: i64, until: Option<i64>) -> String {
         let Some(key) = vergil::Book::new(cx.db).player(player).ok().flatten().map(|p| p.key) else { return String::new() };
         let before = if case > 0 { case } else { i64::MAX };
         let cutoff = until.unwrap_or(i64::MAX);
         let mut counts: Vec<(String, i64)> = Vec::new();
-        let rows: Vec<(String, Option<i64>)> = cx
+        let rows: Vec<(String, Option<i64>, String)> = cx
             .db
             .prepare(
-                "SELECT kind, duration FROM actions WHERE player = ?1 AND dry_run = 0 AND ok = 1 AND id < ?2 AND time < ?3
+                "SELECT kind, duration, source FROM actions WHERE player = ?1 AND dry_run = 0 AND ok = 1 AND id < ?2 AND time < ?3
                  AND kind IN ('mute', 'ban', 'kick', 'warn') AND source != 'vergil'",
             )
-            .and_then(|mut s| s.query_map(db::rusqlite::params![key, before, cutoff], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+            .and_then(|mut s| s.query_map(db::rusqlite::params![key, before, cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect())
             .unwrap_or_default();
-        for (kind, duration) in rows {
+        for (kind, duration, source) in rows {
             let shown = if kind == "ban" && duration.is_some() { "kick".to_owned() } else { kind };
+            let shown = if source == vergil::action::RULE_SOURCE { format!("rule {shown}") } else { shown };
             match counts.iter_mut().find(|(k, _)| *k == shown) {
                 Some((_, n)) => *n += 1,
                 None => counts.push((shown, 1)),

@@ -14,7 +14,7 @@ fn db_with_servers() -> Db {
 }
 
 fn reminder(name: &str) -> EventRule {
-    let mut rule = EventRule::new(name, Trigger::Every { minutes: 30 }, vec![Step::Say { to: Where::Here, text: "Be kind.".into() }]);
+    let mut rule = EventRule::new(name, Trigger::Every { minutes: 30 }, vec![Step::Say { to: Where::Here, text: "Be kind.".into(), color: None }]);
     rule.only_if.push(Condition::Players { server: None, at_least: 1, at_most: 128 });
     rule
 }
@@ -42,10 +42,10 @@ fn a_rule_is_kept_checked_and_read_back_in_order_with_its_servers() {
     assert_eq!((rules[1].name.as_str(), &rules[1].servers), ("Hello", &Scope::Some(vec![2])));
     // A server Huragok doesn't have, a rule that's wrong, one that's gone
     let mut elsewhere = reminder("Elsewhere");
-    elsewhere.then.push(Step::Say { to: Where::Server(9), text: "hi".into() });
+    elsewhere.then.push(Step::Say { to: Where::Server(9), text: "hi".into(), color: None });
     assert_eq!(book.save_event_rule(&elsewhere, "Host", 103).unwrap(), Err("there's no server 9".to_owned()));
     let mut wrong = reminder("Wrong");
-    wrong.per_hour = 0;
+    wrong.per_hour = 601;
     assert!(book.save_event_rule(&wrong, "Host", 103).unwrap().is_err());
     let mut gone = reminder("Gone");
     gone.id = 999;

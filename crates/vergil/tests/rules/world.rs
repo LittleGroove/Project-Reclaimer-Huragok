@@ -60,6 +60,28 @@ pub struct Console {
     pub lobby: bool,
     /// Players the server's own admin list names: `players` says `admin: true`.
     pub admin_flag: Vec<String>,
+    // ---- the event rules' tiers B and C, as research R5-R14 saw 0.10.15 answer (29 December 2026)
+    /// Each player's service tag and device fingerprint, by player ID, as `players` gives them.
+    pub tags: HashMap<String, (String, Option<String>)>,
+    /// Its live name (`servername`), once one's set; its file's is "Alpha's own name".
+    pub live_name: Option<String>,
+    /// Its ping limit (0: none).
+    pub max_ping: u32,
+    /// Its teams dealt (`teamcount`; none: "Teams: unavailable").
+    pub team_count: Option<u32>,
+    /// Joins closed.
+    pub joins_closed: bool,
+    /// Its live weights: (`map`/`gametype`/`game`, name) and the weight.
+    pub weights: Vec<((String, String), u32)>,
+    /// A Forge game is being played (`mapswitch`, `forge save`).
+    pub forge: bool,
+    /// Its next game, once `nextmap` set one.
+    pub next: Option<String>,
+    /// Its next-game queue.
+    pub queue: Vec<String>,
+    /// The calls waiting at its vote gate, and those answered: (call, `allow`/`deny`, reason).
+    pub gate_waiting: Vec<u64>,
+    pub gate_answers: Vec<(u64, String, String)>,
 }
 
 impl Console {
@@ -82,6 +104,8 @@ pub struct Files {
     pub roles: RefCell<HashMap<i64, Vec<RoleInFile>>>,
     /// How many times a role block was written.
     pub role_writes: RefCell<u32>,
+    /// Each server's vote gate, as its file has it (none listed: off).
+    pub gates: RefCell<HashMap<i64, bool>>,
 }
 
 /// A `[roles.<name>]` block of a server's file: (name, Huragok's own, its rank).
@@ -142,6 +166,13 @@ impl ServerFiles for Files {
         *self.role_writes.borrow_mut() += put.written.len() as u32;
         Ok(put)
     }
+
+    fn vote_gate(&self, server: i64) -> Result<bool, String> {
+        if *self.broken.borrow() {
+            return Err("dedicated.toml couldn't be read".to_owned());
+        }
+        Ok(self.gates.borrow().get(&server).copied().unwrap_or(false))
+    }
 }
 
 /// The world.
@@ -173,6 +204,8 @@ pub struct World {
     pub post_answer: Result<(), String>,
     /// The keep list's changes asked of the service (`!keepteam`): (player ID, on it).
     pub kept: Vec<(String, bool)>,
+    /// Event rules' Discord direct messages, as the bot fills them in: (member, text).
+    pub dms: Vec<(String, String)>,
 }
 
 pub const WALL0: i64 = 1_800_000_000;
@@ -211,6 +244,7 @@ impl World {
             posts: Vec::new(),
             post_answer: Ok(()),
             kept: Vec::new(),
+            dms: Vec::new(),
         };
         world.boot();
         world
@@ -274,6 +308,27 @@ impl World {
     pub fn disconnect(&mut self, server: i64) {
         self.consoles.get_mut(&server).unwrap().connected = false;
         self.vergil.disconnected(server);
+    }
+
+    /// The Project Reclaimer version a server runs, as the service tells Vergil each tick (the tier C steps' guard).
+    pub fn version(&mut self, server: i64, version: Option<&str>) {
+        self.vergil.server_version(server, version);
+    }
+
+    /// The Superintendent started (or restarted, on purpose) a server: the event rules hear it.
+    pub fn started(&mut self, server: i64, restarted: bool) {
+        let clock = self.clock();
+        let cx = Cx { book: Book::new(self.db.conn()), clock, files: &self.files };
+        self.vergil.rules_server_news(&cx, server, restarted);
+        self.settle();
+    }
+
+    /// A player's call held at the server's vote gate (R10: caller and target by player ID), waiting for an answer.
+    pub fn gate(&mut self, server: i64, call: u64, caller: &str, kind: &str, target: &str) {
+        self.consoles.get_mut(&server).unwrap().gate_waiting.push(call);
+        let name = |id: &str| self.consoles[&server].players.iter().find(|p| p.1 == id).map(|p| p.2.clone()).unwrap_or_default();
+        let data = json!({"call": call, "caller": {"id": caller, "name": name(caller)}, "kind": kind, "target": {"id": target, "name": name(target)}});
+        self.event(server, "vote_gate", data);
     }
 
     /// The server announces something.
@@ -427,6 +482,13 @@ impl World {
                     Effect::Said { ticket, ok, why } => self.said.push((ticket, ok, why)),
                     Effect::Post { run, step, channel, text, .. } => {
                         self.posts.push((channel, text));
+                        let clock = self.clock();
+                        let cx = Cx { book: Book::new(self.db.conn()), clock, files: &self.files };
+                        self.vergil.rule_posted(&cx, run, step, self.post_answer.clone());
+                    }
+                    // As the bot fills a rule's words in (its own cleaning aside)
+                    Effect::Dm { run, step, member, template, values, .. } => {
+                        self.dms.push((member, vergil::event_rules::fill(&template, |name| values.get(name).cloned())));
                         let clock = self.clock();
                         let cx = Cx { book: Book::new(self.db.conn()), clock, files: &self.files };
                         self.vergil.rule_posted(&cx, run, step, self.post_answer.clone());
@@ -619,7 +681,8 @@ fn run_line(console: &mut Console, line: &Line, now: i64) -> (Answer, Vec<(Strin
                 .map(|p| {
                     let alive = if console.lobby { Value::Null } else { json!(!console.down.contains(&p.1)) };
                     let team = if p.3.is_empty() { Value::Null } else { json!(p.3) };
-                    json!({"number": p.0, "id": p.1, "name": p.2, "team": team, "muted": p.4, "engine_id": p.0.to_string(), "alive": alive, "admin": console.admin_flag.contains(&p.1)})
+                    let (tag, device) = console.tags.get(&p.1).cloned().unwrap_or_default();
+                    json!({"number": p.0, "id": p.1, "name": p.2, "team": team, "muted": p.4, "engine_id": p.0.to_string(), "alive": alive, "admin": console.admin_flag.contains(&p.1), "service_tag": tag, "device": device})
                 })
                 .collect();
             Answer::Reply { ok: true, text: format!("{} players", players.len()), data: json!({"players": players, "max_players": 16}) }
@@ -854,6 +917,137 @@ fn run_line(console: &mut Console, line: &Line, now: i64) -> (Answer, Vec<(Strin
             let result = "Saved the server's state in data/alpha/state.json.".to_owned();
             events.push(("saved".to_owned(), json!({"by": by(line), "kind": "state", "result": result})));
             ok(&result)
+        }
+        // ---- tiers B and C, as research R5-R14 saw 0.10.15 answer them
+        "say" if args.first().is_some_and(|a| a == "--color") => {
+            let color = args.get(1).map(|c| c.to_lowercase()).unwrap_or_default();
+            if ["#000000", "#404040", "#0000ff"].contains(&color.as_str()) {
+                Answer::Reply { ok: false, text: "That color is too dark to read in chat.".to_owned(), data: Value::Null }
+            } else if ["#ff0000", "#ffa500", "#ff4400"].contains(&color.as_str()) {
+                Answer::Reply { ok: false, text: "Reds, oranges and golds look like the game's own warnings: choose another color.".to_owned(), data: Value::Null }
+            } else {
+                events.push(("chat".to_owned(), json!({"channel": "server", "color": color.to_uppercase(), "text": args.get(2).cloned().unwrap_or_default()})));
+                ok("Said.")
+            }
+        }
+        "votegate" => {
+            let call: u64 = args.first().and_then(|c| c.parse().ok()).unwrap_or(0);
+            match console.gate_waiting.iter().position(|c| *c == call) {
+                Some(at) => {
+                    console.gate_waiting.remove(at);
+                    let how = args.get(1).cloned().unwrap_or_default();
+                    console.gate_answers.push((call, how.clone(), args.get(2).cloned().unwrap_or_default()));
+                    ok(&format!("Call {call} {}.", if how == "allow" { "allowed" } else { "denied" }))
+                }
+                None => Answer::Reply { ok: false, text: format!("No call {call} waits for the gate."), data: Value::Null },
+            }
+        }
+        "startvote" if args.first().is_some_and(|a| a == "balance") => {
+            Answer::Reply { ok: false, text: "This server doesn't take votes to balance the teams during a round.".to_owned(), data: Value::Null }
+        }
+        "startvote" => {
+            let subject = match args.first().map(String::as_str) {
+                Some("endround") => "end the round".to_owned(),
+                Some("endgame") => "end the game".to_owned(),
+                Some("kick") => format!("kick {}", console.player(args.get(1).map_or("", String::as_str)).map(|p| p.2).unwrap_or_default()),
+                Some(other) => other.to_owned(),
+                None => String::new(),
+            };
+            events.push(("vote".to_owned(), json!({"caller": "the server", "state": "called", "subject": subject})));
+            ok("Vote opened.")
+        }
+        "passvote" => ok("Vote passed."),
+        "nextmap" | "queue" if args.iter().any(|a| a == "Nowhere") => Answer::Reply {
+            ok: false,
+            text: "no multiplayer map \"Nowhere\" is installed; as a variant: Map 'Nowhere' was not found.".to_owned(),
+            data: Value::Null,
+        },
+        "nextmap" if args.first().is_some_and(|a| a == "clear") => {
+            console.next = None;
+            ok("Took the next game off the queue.")
+        }
+        "nextmap" => {
+            let game = match args.get(1) {
+                Some(mode) => format!("{mode} on {}", args[0]),
+                None => args[0].clone(),
+            };
+            console.next = Some(game.clone());
+            events.push(("control".to_owned(), json!({"action": "queue", "text": format!("Queued {game} at 1.")})));
+            ok(&format!("Queued {game} at 1."))
+        }
+        "queue" if args.first().is_some_and(|a| a == "clear") => {
+            console.queue.clear();
+            ok("Cleared the queue.")
+        }
+        "queue" if args.first().is_some_and(|a| a == "add") => {
+            console.queue.push(args[1..].join(" · "));
+            ok(&format!("Queued {} at {}.", args[1..].join(" "), console.queue.len()))
+        }
+        "endgame" => ok("Ending the game."),
+        "endround" => ok("Ending the round."),
+        "next" | "replay" => ok("Next Slayer on Guardian."),
+        "mapswitch" if !console.forge => Answer::Reply { ok: false, text: "No Forge game is being played: there is no map to change.".to_owned(), data: Value::Null },
+        "mapswitch" => ok(&format!("The map is changed for everyone: {}.", args.join(" "))),
+        "forge" if !console.forge => Answer::Reply { ok: false, text: "No Forge game is being played: there is no map to save.".to_owned(), data: Value::Null },
+        "forge" => {
+            let name = args.get(1).cloned().unwrap_or_default();
+            events.push(("saved".to_owned(), json!({"by": by(line), "kind": "map", "result": format!("Saved the map as content/Maps/{name}.json.")})));
+            ok(&format!("Saved the map as content/Maps/{name}.json."))
+        }
+        "servername" => {
+            if let Some(name) = args.first() {
+                console.live_name = Some(name.clone());
+            }
+            let name = console.live_name.clone().unwrap_or_else(|| "Alpha's own name".to_owned());
+            Answer::Reply { ok: true, text: name.clone(), data: json!({"name": name}) }
+        }
+        "maxping" => {
+            match args.first().map(String::as_str) {
+                Some("off") => console.max_ping = 0,
+                Some(ms) => console.max_ping = ms.parse().unwrap_or(0),
+                None => {}
+            }
+            Answer::Reply { ok: true, text: format!("Players join with a ping up to {} ms.", console.max_ping), data: json!({"max_ping": console.max_ping}) }
+        }
+        "teamcount" => match args.first().map(|n| n.parse::<u32>()) {
+            Some(Ok(n)) if (2..=64).contains(&n) => {
+                console.team_count = Some(n);
+                Answer::Reply { ok: true, text: format!("Teams: {n} (redistribution queued)"), data: json!({"team_count": n}) }
+            }
+            Some(_) => Answer::Reply { ok: false, text: "Usage: teamcount [2-64]".to_owned(), data: Value::Null },
+            None => Answer::Reply { ok: true, text: "Teams".to_owned(), data: json!({"team_count": console.team_count}) },
+        },
+        "joins" => {
+            match args.first().map(String::as_str) {
+                Some("closed") => console.joins_closed = true,
+                Some("open") => console.joins_closed = false,
+                _ => {}
+            }
+            let word = if console.joins_closed { "closed" } else { "open" };
+            if !args.is_empty() {
+                events.push(("control".to_owned(), json!({"action": "joins", "by": by(line), "text": format!("joins {word}")})));
+            }
+            Answer::Reply { ok: true, text: format!("Joins {word}"), data: json!({"joins": word, "open_now": !console.joins_closed}) }
+        }
+        "weight" => {
+            let (of, value) = (args.first().cloned().unwrap_or_default(), args.last().cloned().unwrap_or_default());
+            let name = args[1..args.len() - 1].join(" ");
+            console.weights.retain(|((o, n), _)| !(*o == of && *n == name));
+            match value.parse::<u32>() {
+                Ok(w) if w > 10 => return (Answer::Reply { ok: false, text: format!("A weight is 0 through 10, not {w}."), data: Value::Null }, events),
+                Ok(w) => console.weights.push(((of.clone(), name.clone()), w)),
+                Err(_) => {}
+            }
+            events.push(("control".to_owned(), json!({"action": "weight", "text": format!("{of} {name} weighs {value}")})));
+            ok(&format!("{of} {name} weighs {value}, from the next ballot."))
+        }
+        "poll" => {
+            let (question, answers) = (args.first().cloned().unwrap_or_default(), &args[1..args.len().saturating_sub(1)]);
+            if answers.len() < 2 || answers.len() > 6 {
+                return (Answer::Reply { ok: false, text: "A poll has 2 to 6 answers.".to_owned(), data: Value::Null }, events);
+            }
+            events.push(("poll".to_owned(), json!({"answers": answers, "by": line.by.clone().unwrap_or_default(), "id": 1, "question": question, "state": "opened"})));
+            ok(&format!("Poll opened: {question}"))
         }
         _ => ok("sent"),
     };

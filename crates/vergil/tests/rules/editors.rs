@@ -138,10 +138,10 @@ fn a_rule_is_made_changed_turned_off_moved_and_removed_each_said_and_read_back()
     let mut bad = EventRule::new("Bad", Trigger::Every { minutes: 5 }, vec![Step::TellPlayer { text: "x".into() }]);
     let refused = edit(&mut w, RuleEdit::Save { rule: bad.clone() });
     assert!(!refused.ok && refused.message == "Not saved: THEN: tell_player needs a player, and a every trigger has none.", "{}", refused.message);
-    bad.then = vec![Step::Say { to: Where::Server(99), text: "x".into() }];
+    bad.then = vec![Step::Say { to: Where::Server(99), text: "x".into(), color: None }];
     assert_eq!(edit(&mut w, RuleEdit::Save { rule: bad }).message, "Not saved: there's no server 99.");
     // A second, changed in place keeping its id
-    let other = edit(&mut w, RuleEdit::Save { rule: EventRule::new("Second", Trigger::GameEnd, vec![Step::Say { to: Where::Here, text: "gg".into() }]) }).saved.unwrap();
+    let other = edit(&mut w, RuleEdit::Save { rule: EventRule::new("Second", Trigger::GameEnd, vec![Step::Say { to: Where::Here, text: "gg".into(), color: None }]) }).saved.unwrap();
     let mut changed = edit(&mut w, RuleEdit::List).view.unwrap().rules[1].rule.clone();
     changed.name = "Good game".into();
     changed.only_if.push(Condition::Players { server: None, at_least: 2, at_most: 16 });
@@ -187,7 +187,7 @@ fn a_dry_run_is_sent_once_as_a_test_run_and_is_gone_after() {
     let mut w = World::new();
     w.server(ALPHA);
     w.server(BRAVO);
-    let mut rule = EventRule::new("Full", Trigger::Full, vec![Step::Say { to: Where::Every, text: "{server} is full".into() }, Step::Post { channel: STAFF.into(), text: "{server} full".into() }]);
+    let mut rule = EventRule::new("Full", Trigger::Full, vec![Step::Say { to: Where::Every, text: "{server} is full".into(), color: None }, Step::Post { channel: STAFF.into(), text: "{server} full".into() }]);
     rule.servers = Scope::Some(vec![ALPHA]);
     rule.per_hour = 1;
     let id = edit(&mut w, RuleEdit::Save { rule }).saved.unwrap();

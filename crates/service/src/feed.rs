@@ -191,7 +191,7 @@ pub struct LedgerRow {
     pub name: String,
     /// The server it ran on (empty: every server, or none).
     pub server: String,
-    /// Who did it.
+    /// Who did it: "a rule" for an event rule's act.
     pub by: String,
     /// Why.
     pub reason: String,
@@ -763,7 +763,7 @@ pub fn moderation(conn: &Connection, now: i64) -> rusqlite::Result<Moderation> {
     let mut statement = conn.prepare(
         "SELECT a.id, a.time, CASE WHEN a.kind = 'ban' AND a.duration IS NOT NULL THEN 'kick' ELSE a.kind END,
                 coalesce(p.player_id, ''), coalesce(nullif(p.name, ''), a.target_ip, ''),
-                coalesce(s.name, ''), a.by_name, a.reason, a.duration, a.ok, a.dry_run
+                coalesce(s.name, ''), a.by_name, a.reason, a.duration, a.ok, a.dry_run, a.source
          FROM actions a LEFT JOIN players p ON p.id = a.player LEFT JOIN servers s ON s.id = a.server
          ORDER BY a.time DESC, a.id DESC LIMIT ?1",
     )?;
@@ -776,7 +776,8 @@ pub fn moderation(conn: &Connection, now: i64) -> rusqlite::Result<Moderation> {
                 player_id: row.get(3)?,
                 name: row.get(4)?,
                 server: row.get(5)?,
-                by: row.get(6)?,
+                // An event rule's act is said as a rule's ("by a rule"; its reason names the rule), never Huragok's name
+                by: vergil::action::shown_by(&row.get::<_, String>(11)?, &row.get::<_, String>(6)?),
                 reason: row.get(7)?,
                 duration: row.get(8)?,
                 ok: row.get::<_, i64>(9)? != 0,
@@ -1049,6 +1050,27 @@ mod tests {
 
     fn in_force_of(db: &db::Db, now: i64) -> Vec<InForce> {
         in_force(db.conn(), now).unwrap()
+    }
+
+    #[test]
+    fn an_event_rules_act_on_the_ledger_is_said_as_a_rules_and_nothing_of_it_is_in_force() {
+        // As a rule's step writes it (design/event-rules-next.md): source rule, Huragok's own name, its reason whole
+        let db = records();
+        db.conn()
+            .execute(
+                "INSERT INTO actions (id, time, kind, player, server, reach, by_name, source, reason) VALUES (5, 90, 'kick', 2, 1, 'one', 'Vergil', 'rule', ?1)",
+                ["removed by rule “Not the real John Halo”: change your name"],
+            )
+            .unwrap();
+        let shown = moderation(db.conn(), 1000).unwrap();
+        let row = &shown.ledger[0];
+        assert_eq!(
+            (row.id, row.kind.as_str(), row.by.as_str(), row.reason.as_str()),
+            (5, "kick", "a rule", "removed by rule “Not the real John Halo”: change your name"),
+            "by a rule, never Huragok's own name as if a person acted"
+        );
+        assert_eq!(shown.ledger[1].by, "Host", "staff's as the ledger has them");
+        assert_eq!(shown.in_force, in_force_of(&records(), 1000), "nothing of a rule's is in force");
     }
 
     #[test]

@@ -829,7 +829,12 @@ impl Bot {
         let shown = if kind == "ban" && duration.is_some() { "kick" } else { kind.as_str() };
         let player = player.unwrap_or_default();
         let mut lines = vec![format!("**Case {number}**: {shown} of {} <t:{time}:R>", self.tag(cx, &player, "", false))];
-        lines.push(format!("By {}{}", self.actor(cx, &by, member.as_deref()), if source.is_empty() { String::new() } else { format!(" ({source})") }));
+        if source == vergil::action::RULE_SOURCE {
+            // An event rule's: said as a rule's (its reason names the rule), never Huragok's name as if a person acted
+            lines.push(format!("By {}", vergil::action::BY_A_RULE));
+        } else {
+            lines.push(format!("By {}{}", self.actor(cx, &by, member.as_deref()), if source.is_empty() { String::new() } else { format!(" ({source})") }));
+        }
         if let Some(d) = duration {
             lines.push(format!("For {}", vergil::time::describe_time(d as u64)));
         }

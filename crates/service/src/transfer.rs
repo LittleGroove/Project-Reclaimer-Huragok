@@ -221,6 +221,26 @@ const fn spec(name: &'static str, part: Part, how: How) -> Spec {
     Spec { name, part, how, rows: None }
 }
 
+/// Each block's `key` naming a server (an integer) given the number that server has here, at any depth (a condition
+/// within `not` and `any_of`). False when one names a server that didn't come.
+fn follow_servers(value: &mut serde_json::Value, key: &str, servers: Option<&HashMap<i64, i64>>) -> bool {
+    match value {
+        serde_json::Value::Array(items) => items.iter_mut().all(|item| follow_servers(item, key, servers)),
+        serde_json::Value::Object(fields) => {
+            if let Some(id) = fields.get(key).and_then(serde_json::Value::as_i64) {
+                match servers.and_then(|m| m.get(&id)) {
+                    Some(to) => {
+                        fields.insert(key.to_owned(), serde_json::Value::from(*to));
+                    }
+                    None => return false,
+                }
+            }
+            fields.iter_mut().filter(|(k, _)| k.as_str() != key).all(|(_, v)| follow_servers(v, key, servers))
+        }
+        _ => true,
+    }
+}
+
 /// Every table that can be exported, what's named before what names it. `players` and `servers` come first, apart.
 const TABLES: &[Spec] = &[
     // Players and their records
@@ -251,6 +271,10 @@ const TABLES: &[Spec] = &[
     // them (`mapped`); what they did (`event_rule_runs`) stays with this Huragok
     spec("event_rules", Part::Settings, How::Numbered(&["name", "trigger", "conditions", "steps"])),
     spec("event_rule_servers", Part::Settings, How::Kept),
+    // The rules' marks and counters (schema 14), kept by players' IDs: one here already stays; one made for a server
+    // follows it, and is left out without it
+    spec("rule_marks", Part::Settings, How::Kept),
+    spec("rule_counters", Part::Settings, How::Kept),
     spec("art", Part::Settings, How::Art),
     // Discord
     Spec { name: "settings", part: Part::Discord, how: How::Settings, rows: Some("scope = 'discord'") },
@@ -307,6 +331,8 @@ fn said_table(table: &str) -> &str {
         "settings" => "settings",
         "event_rules" => "event rules",
         "event_rule_servers" => "event rules' servers",
+        "rule_marks" => "the rules' marks",
+        "rule_counters" => "the rules' counters",
         "art" => "pictures and sounds",
         "discord_kinds" => "Discord's message kinds",
         "server_feeds" => "server feeds",
@@ -503,6 +529,10 @@ fn build(database: &Path, parts: &[Part], secrets: &[Secret], making: &Path, now
             // The servers a rule's blocks name, beside those of its scope
             server_ids.push("SELECT j.value FROM src.event_rules r, json_tree(r.conditions) j WHERE j.key = 'server' AND j.type = 'integer'".to_owned());
             server_ids.push("SELECT j.value FROM src.event_rules r, json_tree(r.steps) j WHERE j.key = 'to' AND j.type = 'integer'".to_owned());
+            server_ids.push("SELECT j.value FROM src.event_rules r, json_tree(r.otherwise) j WHERE j.key = 'to' AND j.type = 'integer'".to_owned());
+        }
+        if matches!(spec.name, "rule_marks" | "rule_counters") {
+            server_ids.push(format!("SELECT server FROM src.{} WHERE server != 0", spec.name));
         }
         if spec.name == "settings" {
             server_ids.push(format!("SELECT CAST(substr(scope, 8) AS INTEGER) FROM src.settings WHERE scope LIKE 'server:%'{}", spec.rows.map(|r| format!(" AND ({r})")).unwrap_or_default()));
@@ -1020,19 +1050,32 @@ impl Merger<'_> {
             let to = self.maps.get("servers").and_then(|m| m.get(&id))?;
             row[at] = Value::Text(format!("server:{to}"));
         }
-        // The servers an event rule's blocks name follow it: a condition's `server`, a step's `to` that names one
+        // The servers an event rule's blocks name follow it: a condition's `server` (within `not` and `any_of` too), a
+        // step's `to` that names one (OTHERWISE's too)
         if table == "event_rules" {
             let servers = self.maps.get("servers");
-            for (column, key) in [("conditions", "server"), ("steps", "to")] {
+            for (column, key) in [("conditions", "server"), ("steps", "to"), ("otherwise", "to")] {
                 let Some(at) = columns.iter().position(|c| c == column) else { continue };
                 let Value::Text(text) = &row[at] else { continue };
-                let Ok(serde_json::Value::Array(mut blocks)) = serde_json::from_str::<serde_json::Value>(text) else { continue };
-                for block in &mut blocks {
-                    if let Some(id) = block.get(key).and_then(serde_json::Value::as_i64) {
-                        block[key] = serde_json::Value::from(*servers.and_then(|m| m.get(&id))?);
-                    }
+                let Ok(mut blocks) = serde_json::from_str::<serde_json::Value>(text) else { continue };
+                if !follow_servers(&mut blocks, key, servers) {
+                    return None;
                 }
-                row[at] = Value::Text(serde_json::Value::Array(blocks).to_string());
+                row[at] = Value::Text(blocks.to_string());
+            }
+        }
+        // A mark or a counter made for one server follows it (0: every server, or none); the rule that made a mark too
+        if matches!(table, "rule_marks" | "rule_counters") {
+            if let Some(at) = columns.iter().position(|c| c == "server")
+                && let Value::Integer(id) = row[at]
+                && id != 0
+            {
+                row[at] = Value::Integer(*self.maps.get("servers").and_then(|m| m.get(&id))?);
+            }
+            if let Some(at) = columns.iter().position(|c| c == "rule")
+                && let Value::Integer(id) = row[at]
+            {
+                row[at] = self.maps.get("event_rules").and_then(|m| m.get(&id)).map_or(Value::Null, |to| Value::Integer(*to));
             }
         }
         Some(row)

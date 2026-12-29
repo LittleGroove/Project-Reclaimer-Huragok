@@ -188,6 +188,9 @@ pub struct ServerNow {
     pub unverified: String,
     /// The reader that tells its game is one of them: its game is marked `(unverified)`, as the window marks it.
     pub game_unverified: bool,
+    /// Its `dedicated.toml` has the vote gate on, as Vergil last read it (none: not known): the rules editor says when a
+    /// rule on the gate runs where it isn't.
+    pub gate: Option<bool>,
 }
 
 /// What to carry out.

@@ -523,7 +523,7 @@ impl Bot {
             return;
         }
         // The Event rules pages (E9 stage 6, P20): their own module
-        if parts.first().is_some_and(|p| *p == "rules" || p.starts_with("rule=") || p.starts_with("rt=")) {
+        if parts.first().is_some_and(|p| *p == "rules" || *p == "marks" || p.starts_with("rule=") || p.starts_with("rt=")) {
             self.rules_press(cx, i, parts);
             return;
         }

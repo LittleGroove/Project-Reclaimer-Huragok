@@ -564,7 +564,7 @@ fn an_import_moves_this_huragoks_own_event_rules_with_their_runs_and_keeps_to_12
     let mut back = vergil::event_rules::EventRule::new("Members back", vergil::event_rules::Trigger::Join, vec![vergil::event_rules::Step::TellPlayer { text: "Welcome back".into() }]);
     back.cooldown = 600;
     let ours = book.save_event_rule(&back, "Host", 1).unwrap().unwrap();
-    let gone = book.save_event_rule(&vergil::event_rules::EventRule::new("Gone", vergil::event_rules::Trigger::Leave, vec![vergil::event_rules::Step::Say { to: vergil::event_rules::Where::Here, text: "Bye".into() }]), "Host", 1).unwrap().unwrap();
+    let gone = book.save_event_rule(&vergil::event_rules::EventRule::new("Gone", vergil::event_rules::Trigger::Leave, vec![vergil::event_rules::Step::Say { to: vergil::event_rules::Where::Here, text: "Bye".into(), color: None }]), "Host", 1).unwrap().unwrap();
     assert_eq!((ours, gone), (1, 2));
     let run = |rule, name: &str| vergil::book::RunRow { time: NOW - 60, rule, name: name.into(), server: Some(1), player: ALICE.into(), how: vergil::book::RunHow::Ran, result: "said".into() };
     book.add_event_rule_run(&run(ours, "Members back")).unwrap();

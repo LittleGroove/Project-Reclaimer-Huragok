@@ -484,6 +484,9 @@ impl Fleet {
         };
         let level = if answer.ok { Level::Info } else { Level::Debug };
         self.say_updates(level, Some((server, &name)), "release.restart", &text);
+        if answer.ok {
+            self.vergil_do(|vergil, cx| vergil.rules_update_waiting(cx, server)); // the event rules' `update_waiting`
+        }
         answer.ok
     }
 
@@ -665,6 +668,8 @@ impl Fleet {
                     let answer = self.units[index].ask(Request::Restart(restart), &mut ctx);
                     if !answer.ok {
                         self.updates.workshop.not_restarted(server);
+                    } else {
+                        self.vergil_do(|vergil, cx| vergil.rules_update_waiting(cx, server)); // the event rules' `update_waiting`
                     }
                     let text = format!(
                         "the new version of {mods} was downloaded but can't go in while its map is in use: its game restarts {} ({})",

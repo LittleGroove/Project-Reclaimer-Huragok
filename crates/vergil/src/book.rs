@@ -16,6 +16,7 @@ use crate::text::casefold;
 
 mod event_rules;
 mod findings;
+mod rule_store;
 mod search;
 
 pub use event_rules::{MESSAGE_EVERY_MOST, RESULT_MOST as RUN_RESULT_MOST, RunHow, RunRow, interval_added, interval_shape};
@@ -680,9 +681,10 @@ impl<'c> Book<'c> {
         self.conn.query_row("SELECT (SELECT COALESCE(MAX(id), 0) FROM actions), (SELECT COALESCE(MAX(id), 0) FROM strikes)", [], |r| Ok((r.get(0)?, r.get(1)?)))
     }
 
-    /// What was done to a player since [`Book::marks`]: (the ledger's actions that weren't a dry run, strikes).
+    /// What was done to a player since [`Book::marks`]: (the ledger's actions that weren't a dry run, strikes). An
+    /// event rule's act meanwhile is no mark of a request's: it never confirms one ([`crate::action::RULE_SOURCE`]).
     pub fn marked_since(&self, key: i64, since: (i64, i64)) -> Result<(Vec<i64>, i64)> {
-        let mut statement = self.conn.prepare("SELECT id FROM actions WHERE id > ?1 AND player = ?2 AND dry_run = 0 ORDER BY id")?;
+        let mut statement = self.conn.prepare("SELECT id FROM actions WHERE id > ?1 AND player = ?2 AND dry_run = 0 AND source <> 'rule' ORDER BY id")?;
         let actions = statement.query_map(params![since.0, key], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
         let strikes = self.conn.query_row("SELECT COUNT(*) FROM strikes WHERE id > ?1 AND player = ?2", params![since.1, key], |r| r.get(0))?;
         Ok((actions, strikes))
@@ -696,7 +698,8 @@ impl<'c> Book<'c> {
     }
 
     /// Who gave their latest `kind` that's someone's decision (mute; kick: a plain one, or a ban with a time; ban: one
-    /// for good), and their rank: lifting it takes that rank (decided 2 November 2026).
+    /// for good), and their rank: lifting it takes that rank (decided 2 November 2026). A vote's, the server's own and
+    /// an event rule's are nobody's decision, and never in force to lift.
     pub fn latest_giver(&self, key: i64, kind: &str) -> Result<Option<(String, Option<String>)>> {
         let which = match kind {
             "kick" => "(kind = 'kick' OR (kind = 'ban' AND duration IS NOT NULL))",
@@ -708,7 +711,7 @@ impl<'c> Book<'c> {
             .query_row(
                 &format!(
                     "SELECT by_name, by_rank FROM actions WHERE player = ?1 AND {which} AND ok = 1 AND dry_run = 0
-                     AND source NOT IN ('vote', 'server') AND ?2 IS NOT NULL ORDER BY id DESC LIMIT 1"
+                     AND source NOT IN ('vote', 'server', 'rule') AND ?2 IS NOT NULL ORDER BY id DESC LIMIT 1"
                 ),
                 params![key, kind],
                 |r| Ok((r.get(0)?, r.get(1)?)),
@@ -742,10 +745,12 @@ impl<'c> Book<'c> {
             .collect()
     }
 
-    /// How many of each kind of action they have on the record (not dry runs).
+    /// How many of each kind of action they have on the record (not dry runs); an event rule's counted apart, as a
+    /// rule's ("rule kick"), never with staff's.
     pub fn counts_of(&self, key: i64) -> Result<Vec<(String, i64)>> {
         let mut statement = self.conn.prepare(
-            "SELECT CASE WHEN kind = 'ban' AND duration IS NOT NULL THEN 'kick' ELSE kind END AS shown, count(*)
+            "SELECT CASE WHEN source = 'rule' THEN 'rule ' ELSE '' END || CASE WHEN kind = 'ban' AND duration IS NOT NULL THEN 'kick' ELSE kind END AS shown,
+                    count(*)
              FROM actions WHERE player = ?1 AND dry_run = 0 GROUP BY shown ORDER BY shown",
         )?;
         statement.query_map(params![key], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
@@ -992,6 +997,17 @@ impl<'c> Book<'c> {
     /// When their last mute was lifted, if it was (not run out, nor still on).
     pub fn last_mute_lifted(&self, key: i64) -> Result<Option<i64>> {
         Ok(self.conn.query_row("SELECT lifted FROM mutes WHERE player = ?1 ORDER BY id DESC LIMIT 1", params![key], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// Whether an event rule muted them on a server at `since` or after (sent, and taken). The server keeps one mute a
+    /// player, so a mute it holds since then may be the rule's: the rule's own to run out, never Huragok's to lift or
+    /// put back (`design/event-rules-next.md`). A rule's mute is only on the ledger: never a row of `mutes`.
+    pub fn rule_muted_since(&self, key: i64, since: i64) -> Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM actions WHERE player = ?1 AND kind = 'mute' AND source = 'rule' AND ok = 1 AND dry_run = 0 AND time >= ?2)",
+            params![key, since],
+            |r| r.get(0),
+        )
     }
 
     /// Every mute of theirs lifted (in force or waiting). How many.

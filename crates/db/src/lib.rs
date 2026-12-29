@@ -39,6 +39,8 @@ pub const MIGRATIONS: &[(u32, &str)] = &[
     (11, include_str!("schema_11.sql")),
     (12, include_str!("schema_12.sql")),
     (13, include_str!("schema_13.sql")),
+    (14, include_str!("schema_14.sql")),
+    (15, include_str!("schema_15.sql")),
 ];
 
 /// The newest schema version this build knows.
@@ -648,7 +650,7 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         let c = db.conn();
         assert!(c.execute("INSERT INTO events (time, part, level, kind, text) VALUES (0, 'NOPE', 'info', 'x', 'y')", []).is_err());
-        assert!(c.execute("INSERT INTO event_rules (name, trigger, steps, cooldown, per_hour, position, made, made_by) VALUES ('x', '{}', '[]', 0, 0, 1, 0, 'x')", []).is_err(), "at least one an hour");
+        assert!(c.execute("INSERT INTO event_rules (name, trigger, steps, cooldown, per_hour, position, made, made_by) VALUES ('x', '{}', '[]', 0, 601, 1, 0, 'x')", []).is_err(), "600 an hour at most (0: none, schema 14)");
         assert!(c.execute("INSERT INTO standing (kind, since) VALUES ('ban', 0)", []).is_err(), "a ban needs a player or an IP");
         assert!(c.execute("INSERT INTO actions (time, kind, player, by_name, source) VALUES (0, 'ban', 42, 'x', 'y')", []).is_err(),
             "foreign keys are checked");
@@ -915,6 +917,43 @@ mod version_8 {
     }
 
     #[test]
+    fn version_14_makes_the_rules_table_again_keeping_its_servers_and_turns_and_adds_marks_and_counters() {
+        let mut conn = at_version(13);
+        conn.execute_batch(
+            "INSERT INTO servers (id, slug, folder, name, added) VALUES (1, 'alpha', 'A', 'Alpha', 0), (2, 'bravo', 'B', 'Bravo', 0);
+             INSERT INTO event_rules (id, name, enabled, every_server, trigger, steps, cooldown, per_hour, zone, position, made, made_by)
+               VALUES (7, 'Tips', 0, 0, '{\"kind\":\"every\",\"minutes\":60}', '[]', 30, 120, 'UTC', 3, 5, 'Host');
+             INSERT INTO event_rule_servers (rule, server) VALUES (7, 1), (7, 2);
+             INSERT INTO event_rule_turns (rule, step, server, next) VALUES (7, 0, 2, 4);",
+        )
+        .unwrap();
+        assert!(conn.execute("UPDATE event_rules SET per_hour = 0", []).is_err(), "13: 1 to 600");
+        migrate(&mut conn).unwrap();
+        assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+        let row: (String, bool, bool, i64, i64, String, i64, String) = conn
+            .query_row("SELECT name, enabled, every_server, cooldown, per_hour, zone, position, otherwise FROM event_rules WHERE id = 7", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+            })
+            .unwrap();
+        assert_eq!(row, ("Tips".into(), false, false, 30, 120, "UTC".into(), 3, "[]".into()));
+        let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT count(*) FROM event_rule_servers WHERE rule = 7"), 2, "its servers kept");
+        assert_eq!(count("SELECT next FROM event_rule_turns WHERE rule = 7 AND server = 2"), 4, "its turns kept");
+        conn.execute("UPDATE event_rules SET per_hour = 0", []).unwrap();
+        // Its children still go with it, and with their server
+        conn.execute("DELETE FROM servers WHERE id = 2", []).unwrap();
+        assert_eq!(count("SELECT count(*) FROM event_rule_turns"), 0);
+        conn.execute("DELETE FROM event_rules WHERE id = 7", []).unwrap();
+        assert_eq!(count("SELECT count(*) FROM event_rule_servers"), 0);
+        // Marks and counters, one of each by name and whom
+        conn.execute("INSERT INTO rule_marks (name, player, about, server, until, made, rule) VALUES ('kick_voted', 'a', 'b', 0, 100, 1, 7)", []).unwrap();
+        assert!(conn.execute("INSERT INTO rule_marks (name, player, about, server, until, made) VALUES ('kick_voted', 'a', 'b', 0, NULL, 2)", []).is_err());
+        conn.execute("INSERT INTO rule_counters (name, player, server, value, period, changed) VALUES ('kills', 'a', 0, 3, 'day:2026-12-29', 1)", []).unwrap();
+        assert!(conn.execute("INSERT INTO rule_counters (name, player, server, value, changed) VALUES ('kills', 'a', 0, 4, 1)", []).is_err());
+        assert_eq!(count("SELECT count(*) FROM pragma_foreign_key_check"), 0);
+    }
+
+    #[test]
     fn version_13_keeps_each_say_in_turns_place_by_rule_step_and_server_and_they_go_with_their_rule_or_server() {
         let mut conn = at_version(12);
         conn.execute_batch(
@@ -924,7 +963,7 @@ mod version_8 {
         )
         .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(version(&conn).unwrap(), 13);
+        assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
         conn.execute_batch("INSERT INTO event_rule_turns (rule, step, server, next) VALUES (1, 0, 1, 3), (1, 0, 2, 1);").unwrap();
         assert!(conn.execute("INSERT INTO event_rule_turns (rule, step, server, next) VALUES (1, 0, 1, 4)", []).is_err(), "one place each");
         assert!(conn.execute("INSERT INTO event_rule_turns (rule, step, server, next) VALUES (9, 0, 1, 0)", []).is_err(), "a rule there is");
@@ -1043,7 +1082,7 @@ mod version_10 {
                     VALUES (?1, 'r', 0, '{\"kind\":\"join\"}', '[]', ?2, ?3, 0, 0, 'host')";
         c.execute(rule, params![1, 0, 120]).unwrap();
         assert!(c.execute(rule, params![2, 86_401, 120]).is_err(), "a cooldown of a day at most");
-        assert!(c.execute(rule, params![3, 0, 0]).is_err(), "once an hour at least");
+        assert!(c.execute(rule, params![3, 0, 601]).is_err(), "600 an hour at most (0: none, schema 14)");
         c.execute("INSERT INTO event_rule_servers (rule, server) VALUES (1, 1), (1, 2)", []).unwrap();
         c.execute("INSERT INTO event_rule_runs (time, rule, name, server, how, result) VALUES (5, 1, 'r', 1, 'ran', 'said')", []).unwrap();
         assert!(c.execute("INSERT INTO event_rule_runs (time, rule, name, how, result) VALUES (5, 1, 'r', 'maybe', '')", []).is_err());

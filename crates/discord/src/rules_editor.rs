@@ -20,6 +20,11 @@ use crate::bot::{Bot, Cx, Effect};
 use crate::clean::{clean, cut};
 use crate::model::Interaction;
 
+/// The marks a page lists at most (Discord's 4000 characters).
+const MARKS_LISTED: usize = 40;
+/// An answer that goes back to the marks page (a rule's id is never negative).
+const MARKS_PAGE: i64 = -1;
+
 /// How many rules a page lists (Discord's most in one pick).
 const RULES_A_PAGE: usize = 25;
 /// The longest a form's box of lines may be.
@@ -66,7 +71,7 @@ fn rule_boxes(name: &str, when: &str, only_if: &str, then: &str, limits: &str) -
         text_box("name", "Name", "Welcome", true, false, er::words::NAME_MOST, name),
         text_box("when", "WHEN (one line)", "join, every 30, full, medal Killjoy…", true, false, 200, when),
         text_box("only_if", "ONLY IF (a line each, or none)", "players 1-16\nstaff_on moderator any", false, true, LINES_MOST, only_if),
-        text_box("then", "THEN (a line each, in order)", "tell_player: Hi {player}\nsay: {player} joined", true, true, LINES_MOST, then),
+        text_box("then", "THEN (a line each; otherwise: …)", "tell_player: Hi {player}\nsay: {player} joined\notherwise: …", true, true, LINES_MOST, then),
         text_box("limits", "Limits and clock", "cooldown 0, per_hour 120, zone local", false, false, 200, limits),
     ]
 }
@@ -82,7 +87,7 @@ fn step_for_form(step: &Step, names: &Names<'_>) -> String {
 impl Bot {
     /// Every server as the editor names and tries them: (id, name, its console connected).
     fn rule_servers(&self) -> Vec<ServerShown> {
-        self.servers.values().map(|s| ServerShown { id: s.id, name: s.name.clone(), up: s.connected }).collect()
+        self.servers.values().map(|s| ServerShown { id: s.id, name: s.name.clone(), up: s.connected, gate: s.gate }).collect()
     }
 
     /// The rules as they are now, read from the database (a page between requests).
@@ -137,7 +142,7 @@ impl Bot {
             let placeholder = if at == 0 { "Start one from a template" } else { "…or one of these templates" };
             rows.push(row(vec![json!({"type": 3, "custom_id": format!("huragok:s:rules:template:{at}"), "placeholder": placeholder, "options": options})]));
         }
-        let mut last = vec![button("Back", "huragok:s:home", 2), button("A rule from scratch", "huragok:s:rules:new", 1)];
+        let mut last = vec![button("Back", "huragok:s:home", 2), button("A rule from scratch", "huragok:s:rules:new", 1), button("Marks and counters", "huragok:s:marks", 2)];
         if page > 0 {
             last.push(button("Before", &format!("huragok:s:rules:page:{}", page - 1), 2));
         }
@@ -167,6 +172,10 @@ impl Bot {
         }
         lines.push(format!("**{}** · rule {}", if rule.on { "On" } else { "Off" }, rule.id));
         lines.extend(shown.read.iter().map(|l| clean(l)));
+        // A rule on the vote gate, where a server's file hasn't the gate on (the host adds it by hand)
+        if let Some(note) = vergil::gate_note(rule, &view.servers) {
+            lines.push(format!("⚠ {}", clean(&note)));
+        }
         let runs: Vec<String> = view.runs.iter().filter(|r| r.rule == id).take(3).map(|r| format!("• <t:{}:R> on {} ({}): {}", r.time, clean(&r.server), r.how, clean(&r.result))).collect();
         if !runs.is_empty() {
             lines.push("**Its last runs**".to_owned());
@@ -264,6 +273,61 @@ impl Bot {
     }
 
     /// A request on its way to Vergil, as the member who pressed: the panel says so until the answer comes.
+    /// The rules' marks (whom each is on and about, where, how long it has left) and counters, read from the view, with a
+    /// mark picked to lift (asked first). `lift`: the mark picked, by its place in the list.
+    pub(crate) fn marks_page(&self, view: &RulesView, said: &str, lift: Option<usize>) -> Value {
+        let mut lines = Vec::new();
+        if !said.is_empty() {
+            lines.push(said.to_owned());
+        }
+        let place = |server: i64| if server == 0 { "every server".to_owned() } else { view.servers.iter().find(|s| s.id == server).map_or_else(|| format!("server {server}"), |s| clean(&s.name)) };
+        let left = |left: Option<i64>| left.map_or_else(|| "for good".to_owned(), |s| format!("{} left", vergil::describe_time(u64::try_from(s).unwrap_or(0).max(1))));
+        let about = |m: &vergil::MarkShown| if m.about.is_empty() { String::new() } else { format!(" about **{}**", clean(&m.about_name)) };
+        if view.marks.is_empty() {
+            lines.push("No marks: the rules' mark steps put them on, and each holds for its time or for good.".to_owned());
+        } else {
+            lines.push(format!("**Marks** ({}):", view.marks_kept));
+            for (n, m) in view.marks.iter().enumerate().take(MARKS_LISTED) {
+                lines.push(format!("{}. `{}` on **{}**{}, {}, {}", n + 1, m.mark, clean(&m.player_name), about(m), place(m.server), left(m.left)));
+            }
+            let more = view.marks_kept.saturating_sub(view.marks.len().min(MARKS_LISTED));
+            if more > 0 {
+                lines.push(format!("…and {more} more (`huragok event-rules marks` lists them all)."));
+            }
+        }
+        if !view.counters.is_empty() {
+            lines.push(format!("**Counters** ({}):", view.counters_kept));
+            for c in view.counters.iter().take(MARKS_LISTED) {
+                let whose = match (c.player_name.as_str(), c.server) {
+                    ("", 0) => "all".to_owned(),
+                    ("", server) => place(server),
+                    (player, _) => clean(player),
+                };
+                lines.push(format!("`{}` ({whose}): {}", c.counter, c.value));
+            }
+        }
+        let mut rows = Vec::new();
+        match lift.and_then(|n| view.marks.get(n).map(|m| (n, m))) {
+            Some((n, m)) => {
+                lines.push(format!("Lift `{}` on **{}**{}?", m.mark, clean(&m.player_name), about(m)));
+                rows.push(row(vec![button("Lift it", &format!("huragok:s:marks:lift:{n}"), 4), button("Keep it", "huragok:s:marks", 2)]));
+            }
+            None if !view.marks.is_empty() => {
+                let options: Vec<Value> = view
+                    .marks
+                    .iter()
+                    .enumerate()
+                    .take(25)
+                    .map(|(n, m)| json!({"label": cut(&format!("{}. {} on {}", n + 1, m.mark, m.player_name), 100), "value": n.to_string(), "description": cut(&left(m.left), 100)}))
+                    .collect();
+                rows.push(row(vec![json!({"type": 3, "custom_id": "huragok:s:marks:pick", "placeholder": "Lift a mark", "options": options})]));
+            }
+            None => {}
+        }
+        rows.push(row(vec![button("Back", "huragok:s:rules", 2)]));
+        json!({"embeds": [{"title": "The rules' marks and counters", "description": cut(&lines.join("\n"), 4000), "color": 0x5865F2}], "components": rows})
+    }
+
     fn rules_ask(&mut self, cx: &Cx<'_>, i: &Interaction, edit: RuleEdit, after: Option<i64>, interim: Value) {
         self.next_ask += 1;
         let ask = self.next_ask;
@@ -304,6 +368,26 @@ impl Bot {
                 let body = self.template_page(&key, None, "");
                 self.update(cx, i, body);
             }
+            ["marks"] => {
+                let body = self.marks_page(&view, "", None);
+                self.update(cx, i, body);
+            }
+            ["marks", "pick"] => {
+                let picked = i.values().first().and_then(|v| v.parse().ok());
+                let body = self.marks_page(&view, "", picked);
+                self.update(cx, i, body);
+            }
+            ["marks", "lift", n] => match n.parse::<usize>().ok().and_then(|n| view.marks.get(n)) {
+                Some(m) => {
+                    let edit = RuleEdit::Unmark { mark: m.mark.clone(), player: m.player.clone(), about: m.about.clone(), server: m.server };
+                    let interim = self.marks_page(&view, "Lifting it…", None);
+                    self.rules_ask(cx, i, edit, Some(MARKS_PAGE), interim);
+                }
+                None => {
+                    let body = self.marks_page(&view, "That mark has gone already.", None);
+                    self.update(cx, i, body);
+                }
+            },
             ["rules", "new"] => {
                 let boxes = rule_boxes("", "", "", "", "");
                 self.form(cx, i, "huragok:s:rules:form", "A new event rule", boxes);
@@ -367,7 +451,12 @@ impl Bot {
         let servers: Vec<(i64, String)> = self.servers.values().map(|s| (s.id, s.name.clone())).collect();
         let names = Names { servers: &servers, channels: &channels };
         let only_if: Vec<String> = rule.only_if.iter().map(|c| lines::condition_line(c, &names)).collect();
-        let then: Vec<String> = rule.then.iter().map(|s| step_for_form(s, &names)).collect();
+        let then: Vec<String> = rule
+            .then
+            .iter()
+            .map(|s| step_for_form(s, &names))
+            .chain(rule.otherwise.iter().map(|s| format!("{} {}", lines::OTHERWISE, step_for_form(s, &names))))
+            .collect();
         rule_boxes(&rule.name, &lines::trigger_line(&rule.when), &only_if.join("\n"), &then.join("\n"), &lines::limits_line(rule))
     }
 
@@ -488,20 +577,21 @@ impl Bot {
             }
             rule.when = when;
             rule.only_if = lines::conditions(&i.field("only_if"), &names)?;
-            let mut then = lines::steps(&i.field("then"), &names)?;
+            let (mut then, mut otherwise) = lines::then_and_otherwise(&i.field("then"), &names)?;
             // A post written without its channel keeps the one this rule's posts go to
-            let kept = base.then.iter().find_map(|s| if let Step::Post { channel, .. } = s { Some(channel.clone()) } else { None }).unwrap_or_default();
-            for step in &mut then {
+            let kept = base.then.iter().chain(&base.otherwise).find_map(|s| if let Step::Post { channel, .. } = s { Some(channel.clone()) } else { None }).unwrap_or_default();
+            for step in then.iter_mut().chain(otherwise.iter_mut()) {
                 if let Step::Post { channel, .. } = step
                     && channel.is_empty()
                 {
                     channel.clone_from(&kept);
                 }
             }
-            if then.iter().any(|s| matches!(s, Step::Post { channel, .. } if channel.is_empty())) {
+            if then.iter().chain(&otherwise).any(|s| matches!(s, Step::Post { channel, .. } if channel.is_empty())) {
                 return Err("THEN: a post needs its channel: write it as post #channel: …, a channel the bot can post in".to_owned());
             }
             rule.then = then;
+            rule.otherwise = otherwise;
             lines::limits(&i.field("limits"), &mut rule)?;
             rule.checked()
         };
@@ -535,6 +625,7 @@ impl Bot {
         };
         let view = answer.view.clone().unwrap_or_else(|| self.rules_now(cx));
         let body = match asked.after {
+            Some(MARKS_PAGE) => self.marks_page(&view, &said, None),
             Some(0) => match answer.saved {
                 Some(id) => self.rule_page(&view, id, &said, None),
                 None => self.rules_page(&view, 0, &said),

@@ -152,6 +152,31 @@ impl ServerFiles for VoiceFiles {
         let (path, _) = self.of(server)?;
         crate::roles::put_roles(&path, blocks)
     }
+
+    /// The vote gate (research R10): the server's own `votes` if its block says anything of the gate, else
+    /// `[defaults.votes]`; `votes = false` (or `enabled = false`) is no votes at all, so no gate. Only read: the host adds
+    /// `[defaults.votes.gate]` by hand (decided 29 December 2026), and nothing here writes it.
+    fn vote_gate(&self, server: i64) -> Result<bool, String> {
+        let (path, name) = self.of(server)?;
+        let (mut doc, _) = read_toml(&path)?;
+        fn gate_of(votes: Option<&Item>) -> Option<bool> {
+            let votes = votes?;
+            if votes.as_bool() == Some(false) {
+                return Some(false);
+            }
+            let table = votes.as_table_like()?;
+            if table.get("enabled").and_then(Item::as_bool) == Some(false) {
+                return Some(false);
+            }
+            let gate = table.get("gate")?.as_table_like()?;
+            Some(gate.get("enabled").and_then(Item::as_bool).unwrap_or(false))
+        }
+        let defaults = doc.get("defaults").and_then(Item::as_table_like).and_then(|d| gate_of(d.get("votes")));
+        let Some(own) = block(&mut doc, &name) else {
+            return Err(format!("{} has no [[server]] block named {name} now", path.display()));
+        };
+        Ok(gate_of(own.get("votes")).or(defaults).unwrap_or(false))
+    }
 }
 
 #[cfg(test)]
@@ -180,6 +205,25 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "taken out again: the file as it was");
         files.set(2, path.clone(), "Charlie");
         assert!(files.set_voice(2, "voice", Some(false)).unwrap_err().contains("no [[server]] block named Charlie"), "never a new block");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_vote_gate_is_read_from_the_servers_own_votes_else_the_defaults_and_never_written() {
+        let dir = std::env::temp_dir().join(format!("huragok-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dedicated.toml");
+        let text = "[defaults.votes.gate]\nenabled = true\ntimeout_ms = 5000\ndefault_allow = true\n\n[[server]]\nname = \"Alpha\"\nport = 46200\n\n[[server]]\nname = \"Bravo\"\nport = 46201\nvotes = false\n\n[[server]]\nname = \"Charlie\"\nport = 46202\nvotes = { gate = { enabled = false } }\n";
+        std::fs::write(&path, text).unwrap();
+        let files = VoiceFiles::default();
+        for (id, name) in [(1, "Alpha"), (2, "Bravo"), (3, "Charlie")] {
+            files.set(id, path.clone(), name);
+        }
+        assert_eq!((files.vote_gate(1), files.vote_gate(2), files.vote_gate(3)), (Ok(true), Ok(false), Ok(false)), "the defaults', no votes at all, its own off");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "only read");
+        std::fs::write(&path, "[[server]]\nname = \"Alpha\"\nport = 46200\n").unwrap();
+        assert_eq!(files.vote_gate(1), Ok(false), "no gate in the file: off");
+        assert!(VoiceFiles::default().vote_gate(1).is_err(), "a server whose file isn't known");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

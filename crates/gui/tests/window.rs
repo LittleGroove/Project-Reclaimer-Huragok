@@ -5,8 +5,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use eframe::egui::{self, accesskit::Role};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use gui::Gui;
 use gui::link::{Connection, Incoming, Link};
 use lore::Page;
@@ -14,7 +15,7 @@ use service::feed::{ActRow, EventLine, EvidenceLine, FindingLine, FlagRow, InFor
 use service::ipc::{Action, DiscordChannel, DiscordView, Own, PlayerRow, Reply, Request, Row, Secret, Status, Warned, When};
 use service::output::{ConsoleLine, Tone};
 use vergil::event_rules::{EventRule, Step, Trigger, Where};
-use vergil::{RuleAnswer, RuleEdit, RuleShown, RulesView, RunShown, ServerShown, Tried};
+use vergil::{CounterShown, MarkShown, RuleAnswer, RuleEdit, RuleShown, RulesView, RunShown, ServerShown, Tried};
 
 /// What the window's connection was asked, and what the test hands in.
 #[derive(Default)]
@@ -156,6 +157,11 @@ fn window_answering(page: Page, replies: Vec<(Request, Reply)>) -> (Harness<'sta
 
 /// [`window_answering`], this tall.
 fn window_sized(page: Page, replies: Vec<(Request, Reply)>, height: f32) -> (Harness<'static, Gui>, Rc<RefCell<Wire>>) {
+    window_of(page, replies, [1180.0, height])
+}
+
+/// [`window_answering`], this wide and tall.
+fn window_of(page: Page, replies: Vec<(Request, Reply)>, size: [f32; 2]) -> (Harness<'static, Gui>, Rc<RefCell<Wire>>) {
     let wire = Rc::new(RefCell::new(Wire { replies, ..Wire::default() }));
     wire.borrow_mut().incoming = vec![
         Incoming::State(Connection::Up),
@@ -169,7 +175,7 @@ fn window_sized(page: Page, replies: Vec<(Request, Reply)>, height: f32) -> (Har
         }),
     ];
     let gui = Gui::new(Box::new(FakeLink(Rc::clone(&wire))), page, "C:/huragok-data");
-    let mut harness = Harness::builder().with_size([1180.0, height]).build_ui_state(|ui, gui: &mut Gui| gui.ui(ui), gui);
+    let mut harness = Harness::builder().with_size(size).build_ui_state(|ui, gui: &mut Gui| gui.ui(ui), gui);
     harness.run();
     (harness, wire)
 }
@@ -828,14 +834,14 @@ fn names_are_banned_and_lifted_with_a_yes_and_interval_messages_are_only_event_r
 
 fn rules_view() -> RulesView {
     let welcome = EventRule { id: 1, ..EventRule::new("Welcome", Trigger::Join, vec![Step::TellPlayer { text: "Hi {player}".into() }]) };
-    let full = EventRule { id: 2, on: false, ..EventRule::new("Full", Trigger::Full, vec![Step::Say { to: Where::Here, text: "{server} is full".into() }]) };
+    let full = EventRule { id: 2, on: false, ..EventRule::new("Full", Trigger::Full, vec![Step::Say { to: Where::Here, text: "{server} is full".into(), color: None }]) };
     RulesView {
         rules: vec![
             RuleShown { rule: welcome, read: vec!["WHEN a player joins, on every server".into(), "THEN tell the player: “Hi {player}”".into()] },
             RuleShown { rule: full, read: vec!["WHEN the server fills up, on every server".into()] },
         ],
         runs: vec![RunShown { time: 1_796_040_000, rule: 1, name: "Welcome".into(), server: "Alpha".into(), player: String::new(), how: "test".into(), result: "tell Example Player on Alpha: refused (no such player)".into() }],
-        servers: vec![ServerShown { id: 1, name: "Alpha".into(), up: true }, ServerShown { id: 2, name: "Bravo".into(), up: false }],
+        servers: vec![ServerShown { id: 1, name: "Alpha".into(), up: true, gate: None }, ServerShown { id: 2, name: "Bravo".into(), up: false, gate: None }],
         channels: vec![("123456789012345678".into(), "staff".into())],
         most: 128,
         ..RulesView::default()
@@ -923,7 +929,7 @@ fn an_event_rule_is_made_from_a_template_or_from_scratch_in_plain_forms_and_chec
     harness.get_by_label("AND THEN say on this server: “{player} joined”");
     click(&mut harness, "Save the rule");
     let template = vergil::event_rules::templates::find("welcome").unwrap().rule(None);
-    let mut made = EventRule::new("Hello there", Trigger::Join, vec![Step::TellPlayer { text: "Hi {player}, {players} on".into() }, Step::Say { to: Where::Here, text: "{player} joined".into() }]);
+    let mut made = EventRule::new("Hello there", Trigger::Join, vec![Step::TellPlayer { text: "Hi {player}, {players} on".into() }, Step::Say { to: Where::Here, text: "{player} joined".into(), color: None }]);
     made.only_if.push(vergil::event_rules::Condition::Players { server: None, at_least: 1, at_most: 128 });
     assert_eq!(edits(&wire), [Request::EventRule { edit: RuleEdit::Save { rule: template } }, Request::EventRule { edit: RuleEdit::Save { rule: made } }]);
 }
@@ -960,6 +966,588 @@ fn a_template_that_starts_off_says_so_in_the_picker_and_opens_switched_off() {
     let template = vergil::event_rules::templates::find("staff-on-duty").unwrap().rule(None);
     assert!(!template.on);
     assert_eq!(edits(&wire), [Request::EventRule { edit: RuleEdit::Save { rule: template } }]);
+}
+
+// ---- the event rule form's layout (the host saw it jumbled, 26 December 2026) ------------------------------------------
+
+/// A narrow window (about as narrow as it goes) and the tests' usual.
+const NARROW: f32 = 700.0;
+const WIDE: f32 = 1180.0;
+
+/// Tall enough to have the whole form in sight, 8 conditions, 8 steps and 8 OTHERWISE steps at the narrowest, an
+/// `any_of` among them (a widget out of sight takes no click).
+const FORM_HEIGHT: f32 = 4000.0;
+
+/// What the form shows, by role: what's read, pressed, ticked, picked, typed into or dragged.
+const SHOWN: [Role; 7] = [Role::Label, Role::Button, Role::CheckBox, Role::ComboBox, Role::TextInput, Role::MultilineTextInput, Role::SpinButton];
+
+/// A widget's words: a label's are its value (AccessKit's way), anything else's its label (its own, or what labels it).
+fn said(node: &egui_kittest::Node<'_>) -> String {
+    let node = node.accesskit_node();
+    if node.role() == Role::Label { node.value() } else { node.label() }.unwrap_or_default()
+}
+
+/// A widget of the form as a screen reader has it: what it is, its words, where it's drawn, and where what labels it is.
+struct Widget {
+    role: Role,
+    said: String,
+    value: String,
+    rect: egui::Rect,
+    /// The labels it's read by: their words and where they're drawn.
+    labels: Vec<(String, egui::Rect)>,
+}
+
+impl Widget {
+    fn is(&self, role: Role, words: &str) -> bool {
+        self.role == role && self.said == words
+    }
+
+    /// Itself, named in a sentence.
+    fn named(&self) -> String {
+        format!("{:?} “{}”", self.role, self.said)
+    }
+
+    /// Whether its middle is on the line `line` spans.
+    fn on_line(&self, line: egui::Rect) -> bool {
+        (line.top()..=line.bottom()).contains(&self.rect.center().y)
+    }
+}
+
+/// The form open on a new rule, with as many conditions, steps and OTHERWISE steps as a rule may have.
+fn full_form(width: f32) -> Harness<'static, Gui> {
+    let (mut harness, _) = window_of(Page::Moderation, vec![lists_reply(), rules_reply()], [width, FORM_HEIGHT]);
+    click(&mut harness, "Event rules (2, 1 on)");
+    click(&mut harness, "New rule");
+    for _ in 0..vergil::event_rules::CONDITIONS_MOST {
+        click(&mut harness, "Add a condition");
+    }
+    // A new rule starts with a step
+    for _ in 1..vergil::event_rules::STEPS_MOST {
+        click(&mut harness, "Add a step");
+    }
+    for _ in 0..vergil::event_rules::STEPS_MOST {
+        click(&mut harness, "Add an OTHERWISE step");
+    }
+    harness.get_by_label(&format!("Condition {}", vergil::event_rules::CONDITIONS_MOST));
+    harness.get_by_label(&format!("Step {}", vergil::event_rules::STEPS_MOST));
+    harness.get_by_label(&format!("Otherwise {}", vergil::event_rules::STEPS_MOST));
+    assert!(harness.get_by_label("Add an OTHERWISE step").accesskit_node().is_disabled(), "8 at most");
+    harness
+}
+
+/// The words of every item the drop-down labelled `combo` offers, in its order; then it's closed again.
+fn offered(harness: &mut Harness<'static, Gui>, combo: &str) -> Vec<String> {
+    click(harness, combo);
+    let items: Vec<String> = harness.get_by_role(Role::ListBox).query_all_by_role(Role::Button).map(|item| said(&item)).collect();
+    click(harness, combo);
+    assert!(harness.query_by_role(Role::ListBox).is_none(), "{combo}'s drop-down closes again");
+    items
+}
+
+/// Picks `kind` from the drop-down labelled `combo` with the pointer: opened, scrolled to (a drop-down shows its first
+/// few), clicked.
+fn pick(harness: &mut Harness<'static, Gui>, combo: &str, kind: &str) {
+    harness.get_by_label(combo).click();
+    harness.run();
+    assert!(harness.query_by_role(Role::ListBox).is_some(), "{combo}'s drop-down opens (to pick {kind})");
+    harness.get_by_role(Role::ListBox).get_by_label(kind).scroll_to_me();
+    harness.run();
+    harness.get_by_role(Role::ListBox).get_by_label(kind).click();
+    harness.run();
+    assert!(harness.query_by_role(Role::ListBox).is_none(), "{combo}'s drop-down closes as {kind} is picked");
+    assert_eq!(harness.get_by_label(combo).accesskit_node().value().as_deref(), Some(kind), "{combo} shows what was picked");
+}
+
+/// The form's widgets, from its title to its Save button, top to bottom, but the empty label egui holds a drop-down in
+/// when it's given an empty one of its own (the shared `combo` helper's), which holds the drop-down itself.
+fn form_widgets(harness: &Harness<'static, Gui>) -> Vec<Widget> {
+    let top = harness.get_by_label("A new event rule").rect().top();
+    let bottom = harness.get_by_label("Save the rule").rect().bottom();
+    let shown: Vec<Widget> = harness
+        .query_all(By::new().predicate(|n| SHOWN.contains(&n.role())))
+        .map(|n| Widget {
+            role: n.accesskit_node().role(),
+            said: said(&n),
+            value: n.accesskit_node().value().unwrap_or_default(),
+            rect: n.rect(),
+            labels: n.accesskit_node().labelled_by().map(|l| n.new_related(l)).map(|l| (said(&l), l.rect())).collect(),
+        })
+        .filter(|w| w.rect.top() >= top - 0.5 && w.rect.bottom() <= bottom + 0.5)
+        .collect();
+    let combos: Vec<egui::Rect> = shown.iter().filter(|w| w.role == Role::ComboBox).map(|w| w.rect).collect();
+    shown.into_iter().filter(|w| !(w.role == Role::Label && w.said.is_empty() && combos.iter().any(|c| w.rect.contains_rect(*c)))).collect()
+}
+
+/// Every widget of the form as it's drawn: its role, words, value and place, to the point.
+fn drawn(harness: &Harness<'static, Gui>) -> Vec<(String, String, String, [i32; 4])> {
+    form_widgets(harness)
+        .into_iter()
+        .map(|w| {
+            let place = [w.rect.left(), w.rect.top(), w.rect.right(), w.rect.bottom()].map(|v| v.round() as i32);
+            (format!("{:?}", w.role), w.said, w.value, place)
+        })
+        .collect()
+}
+
+/// How far apart the furthest of these are.
+fn spread(xs: &[f32]) -> f32 {
+    xs.iter().copied().fold(f32::MIN, f32::max) - xs.iter().copied().fold(f32::MAX, f32::min)
+}
+
+/// What's wrong with the form's layout as it's drawn: widgets overlapping or past the window's edge, an empty label, a
+/// label parted from its field, something on a block's first line that isn't its number, kind or buttons, its fields not
+/// indented under it, a row's buttons out of line with the others'.
+fn jumbled(harness: &Harness<'static, Gui>, width: f32) -> Vec<String> {
+    let widgets = form_widgets(harness);
+    let mut wrong = Vec::new();
+    for (i, a) in widgets.iter().enumerate() {
+        let ra = a.rect;
+        if ra.right() > width + 0.5 {
+            wrong.push(format!("{} runs past the window's edge ({:.0} > {width})", a.named(), ra.right()));
+        }
+        if a.role == Role::Label && a.said.is_empty() {
+            wrong.push(format!("an empty label at x {:.0}, y {:.0}", ra.left(), ra.top()));
+        }
+        for b in &widgets[i + 1..] {
+            let both = ra.intersect(b.rect);
+            if both.width() > 0.5 && both.height() > 0.5 {
+                wrong.push(format!("{} overlaps {}", a.named(), b.named()));
+            }
+        }
+        for (words, rl) in &a.labels {
+            if words.is_empty() {
+                wrong.push(format!("{} is read by an empty label", a.named()));
+            } else if !(ra.top()..=ra.bottom()).contains(&rl.center().y) {
+                wrong.push(format!("“{words}” is on another line from its {}", a.named()));
+            } else if rl.right() > ra.left() + 0.5 || ra.left() - rl.right() > 24.0 {
+                wrong.push(format!("“{words}” isn't just before its {} (it ends at {:.0}, the field starts at {:.0})", a.named(), rl.right(), ra.left()));
+            }
+        }
+    }
+    // WHEN, then each condition, step and OTHERWISE step: a first line, its fields indented under it; and within a
+    // `not` or an `any_of`, each of its blocks ("not", "or 1"…) the same
+    let nested = |w: &Widget| w.said == "not" || w.said.strip_prefix("or ").is_some_and(|n| n.parse::<u32>().is_ok());
+    let starts = |w: &Widget| {
+        w.role == Role::ComboBox && (w.said == "Trigger" || w.said.starts_with("Condition ") || w.said.starts_with("Step ") || w.said.starts_with("Otherwise ") || nested(w))
+    };
+    let ends: Vec<f32> = widgets
+        .iter()
+        .filter(|w| {
+            starts(w)
+                || w.is(Role::Label, "ONLY IF (all of them)")
+                || ["Add a condition", "Add a step", "Add an OTHERWISE step", "Add an alternative"].iter().any(|words| w.is(Role::Button, words))
+        })
+        .map(|w| w.rect.top())
+        .collect();
+    let mut first_at = Vec::new();
+    let mut lined: std::collections::BTreeMap<String, Vec<f32>> = std::collections::BTreeMap::new();
+    for head in widgets.iter().filter(|w| starts(w)) {
+        let (rh, title) = (head.rect, head.said.as_str());
+        let mut buttons: Vec<&Widget> = widgets.iter().filter(|w| w.role == Role::Button && w.on_line(rh) && w.rect.left() >= rh.right()).collect();
+        buttons.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+        let words: Vec<&str> = buttons.iter().map(|b| b.said.as_str()).collect();
+        let want: &[&str] = if title.starts_with("Step ") || title.starts_with("Otherwise ") {
+            &["Up", "Down", "Remove"]
+        } else if title.starts_with("Condition ") || title.starts_with("or ") {
+            &["Remove"]
+        } else {
+            &[]
+        };
+        if words != want {
+            wrong.push(format!("{title}'s line has the buttons {words:?}, not {want:?}"));
+        }
+        if title != "Trigger" {
+            if let Some(first) = buttons.first() {
+                first_at.push(first.rect.left());
+            }
+            // A list's blocks line up with each other; blocks within others, with those as deep (their words start at
+            // the same place)
+            let section = if nested(head) {
+                let words = head.labels.first().map_or(0.0, |(_, r)| r.left());
+                format!("blocks within others (at {words:.0})")
+            } else {
+                format!("{}s", title.split(' ').next().unwrap_or_default())
+            };
+            lined.entry(format!("{section}' kind drop-downs")).or_default().push(rh.left());
+            for button in &buttons {
+                lined.entry(format!("{section}' {} buttons", button.said)).or_default().push(button.rect.left());
+            }
+        }
+        let own = |w: &Widget| w.rect == rh || head.labels.iter().any(|(_, r)| *r == w.rect) || buttons.iter().any(|b| b.rect == w.rect) || w.is(Role::Label, "WHEN");
+        let end = ends.iter().copied().filter(|top| *top > rh.bottom()).fold(f32::MAX, f32::min);
+        let left = widgets.iter().filter(|w| w.on_line(rh)).map(|w| w.rect.left()).fold(f32::MAX, f32::min);
+        for w in widgets.iter().filter(|w| !own(w)) {
+            let middle = w.rect.center().y;
+            if w.on_line(rh) {
+                wrong.push(format!("{} is on {title}'s first line", w.named()));
+            } else if middle > rh.bottom() && middle < end && w.rect.left() < left + 8.0 {
+                wrong.push(format!("{} of {title} isn't indented under it", w.named()));
+            }
+        }
+    }
+    for (what, xs) in &lined {
+        if spread(xs) > 0.5 {
+            wrong.push(format!("the {what} aren't in line: {xs:?}"));
+        }
+    }
+    if spread(&first_at) > 0.5 {
+        wrong.push(format!("the rows' first buttons aren't in line: {first_at:?}"));
+    }
+    wrong
+}
+
+/// Problems found, each said once, with what had just been picked when it was first seen.
+#[derive(Default)]
+struct Found {
+    seen: std::collections::HashSet<String>,
+    said: Vec<String>,
+}
+
+impl Found {
+    fn add(&mut self, after: &str, wrong: Vec<String>) {
+        for problem in wrong {
+            if self.seen.insert(problem.clone()) {
+                self.said.push(format!("{after}: {problem}"));
+            }
+        }
+    }
+}
+
+/// Every trigger, condition and step kind picked in turn on a form with 8 conditions and 8 steps, `width` wide, the
+/// layout checked after each: nothing overlaps or runs past the window, each label sits just before its own field on
+/// its line, each block's fields are indented under its first line, and its buttons line up with every other block's.
+fn every_kind_laid_out(width: f32) {
+    let mut harness = full_form(width);
+    let mut found = Found::default();
+    found.add("opened", jumbled(&harness, width));
+    let triggers = offered(&mut harness, "Trigger");
+    let conditions = offered(&mut harness, "Condition 1");
+    let steps = offered(&mut harness, "Step 1");
+    // Every kind the engine has: its lines' kinds (staff_off is staff_on's "nobody")
+    let lines = (vergil::event_rules::lines::TRIGGERS.len(), vergil::event_rules::lines::CONDITIONS.len() - 1, vergil::event_rules::lines::STEPS.len());
+    assert_eq!((triggers.len(), conditions.len(), steps.len()), lines, "every kind is offered: {triggers:?} {conditions:?} {steps:?}");
+    assert_eq!(offered(&mut harness, "Otherwise 1"), steps, "OTHERWISE offers THEN's steps");
+    // Each in the next row along, so the rows end up holding different kinds
+    for (at, kind) in conditions.iter().enumerate() {
+        let combo = format!("Condition {}", at % vergil::event_rules::CONDITIONS_MOST + 1);
+        pick(&mut harness, &combo, kind);
+        found.add(&format!("{combo} {kind}"), jumbled(&harness, width));
+    }
+    for (at, kind) in steps.iter().enumerate() {
+        for list in ["Step", "Otherwise"] {
+            let combo = format!("{list} {}", at % vergil::event_rules::STEPS_MOST + 1);
+            pick(&mut harness, &combo, kind);
+            found.add(&format!("{combo} {kind}"), jumbled(&harness, width));
+        }
+    }
+    for kind in &triggers {
+        pick(&mut harness, "Trigger", kind);
+        found.add(&format!("Trigger {kind}"), jumbled(&harness, width));
+    }
+    assert!(found.said.is_empty(), "{width} points wide, {} problems:\n{}", found.said.len(), found.said.join("\n"));
+}
+
+#[test]
+fn the_event_rule_form_keeps_each_label_with_its_field_and_the_rows_buttons_in_line_for_every_kind_in_a_narrow_window() {
+    every_kind_laid_out(NARROW);
+}
+
+#[test]
+fn the_event_rule_form_keeps_each_label_with_its_field_and_the_rows_buttons_in_line_for_every_kind_in_a_wide_window() {
+    every_kind_laid_out(WIDE);
+}
+
+#[test]
+fn a_kind_changed_and_changed_back_leaves_nothing_behind_from_the_kind_between() {
+    for width in [NARROW, WIDE] {
+        let mut harness = full_form(width);
+        let blocks = [
+            ("Trigger", "a player earns a medal", "at set times"),
+            ("Condition 1", "staff are on (or aren't)", "the player's kills for each death"),
+            ("Step 1", "tell the staff, privately", "post to Discord"),
+        ];
+        for (combo, kind, between) in blocks {
+            pick(&mut harness, combo, kind);
+            let before = drawn(&harness);
+            pick(&mut harness, combo, between);
+            assert_ne!(drawn(&harness), before, "{combo}: {between} shows its own fields");
+            pick(&mut harness, combo, kind);
+            assert_eq!(drawn(&harness), before, "{width} wide, {combo}: {kind}, then {between}, then {kind} again");
+        }
+    }
+}
+
+/// Every condition kind picked in turn within an `any_of` (its "or 1") and within a `not` (the one in its "or 2"), on the
+/// full form `width` wide, the layout checked after each as [`every_kind_laid_out`] checks it: blocks within blocks keep
+/// the same rules, their buttons in line with every other block's.
+fn every_nested_kind_laid_out(width: f32) {
+    let mut harness = full_form(width);
+    let conditions = offered(&mut harness, "Condition 2");
+    pick(&mut harness, "Condition 1", "any of several holds (or)");
+    pick(&mut harness, "or 2", "not: a condition doesn't hold");
+    let mut found = Found::default();
+    found.add("an any_of with a not in it", jumbled(&harness, width));
+    let alternatives = offered(&mut harness, "or 1");
+    let negated = offered(&mut harness, "not");
+    let but = |left_out: &[&str]| conditions.iter().filter(|kind| !left_out.contains(&kind.as_str())).cloned().collect::<Vec<_>>();
+    assert_eq!(alternatives, but(&["any of several holds (or)"]), "an alternative is any condition but another any_of");
+    assert_eq!(negated, but(&["any of several holds (or)", "not: a condition doesn't hold"]), "a not's is any but not and any_of");
+    for kind in &negated {
+        pick(&mut harness, "not", kind);
+        found.add(&format!("not {kind}"), jumbled(&harness, width));
+    }
+    for kind in &alternatives {
+        pick(&mut harness, "or 1", kind);
+        found.add(&format!("or 1 {kind}"), jumbled(&harness, width));
+    }
+    assert!(found.said.is_empty(), "{width} points wide, {} problems:\n{}", found.said.len(), found.said.join("\n"));
+}
+
+#[test]
+fn blocks_within_a_not_or_an_any_of_keep_the_layout_for_every_kind_in_a_narrow_window() {
+    every_nested_kind_laid_out(NARROW);
+}
+
+#[test]
+fn blocks_within_a_not_or_an_any_of_keep_the_layout_for_every_kind_in_a_wide_window() {
+    every_nested_kind_laid_out(WIDE);
+}
+
+/// [`type_into`] the `n`th field labelled `label` (from the top), what's in it selected first, so the text takes its
+/// place.
+fn type_over(harness: &mut Harness<'static, Gui>, label: &str, n: usize, text: &str) {
+    harness.get_all_by_label(label).nth(n).unwrap().focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.run();
+    harness.get_all_by_label(label).nth(n).unwrap().type_text(text);
+    harness.run();
+}
+
+/// [`pick`] from the `n`th drop-down labelled `combo` (from the top).
+fn pick_nth(harness: &mut Harness<'static, Gui>, combo: &str, n: usize, kind: &str) {
+    harness.get_all_by_label(combo).nth(n).unwrap().click();
+    harness.run();
+    harness.get_by_role(Role::ListBox).get_by_label(kind).scroll_to_me();
+    harness.run();
+    harness.get_by_role(Role::ListBox).get_by_label(kind).click();
+    harness.run();
+    assert_eq!(harness.get_all_by_label(combo).nth(n).unwrap().accesskit_node().value().as_deref(), Some(kind), "{combo} {n} shows what was picked");
+}
+
+/// The servers and channels the rules' view names, as the lines read them.
+fn view_names<T>(read: impl FnOnce(&vergil::event_rules::Names<'_>) -> T) -> T {
+    let view = rules_view();
+    let servers = view.server_names();
+    read(&vergil::event_rules::Names { servers: &servers, channels: &view.channels })
+}
+
+#[test]
+fn a_rule_with_an_any_of_a_not_a_counter_a_mark_and_otherwise_is_sent_as_its_lines_read() {
+    // The plan's kick vote wars, with a counter: written in the window, sent as the same rule its lines make
+    let (mut harness, wire) = window_of(Page::Moderation, vec![lists_reply(), rules_reply()], [WIDE, FORM_HEIGHT]);
+    let id = "ab".repeat(32);
+    click(&mut harness, "Event rules (2, 1 on)");
+    click(&mut harness, "New rule");
+    type_into(&mut harness, "Rule name", "Kick vote wars");
+    pick(&mut harness, "Trigger", "a player calls a vote");
+    type_into(&mut harness, "Vote", "kick");
+    type_into(&mut harness, "Message", "You can't call a kick vote on {target} yet ({left} left).");
+    click(&mut harness, "Add a step");
+    pick(&mut harness, "Step 2", "cancel the vote");
+    // ONLY IF: an any_of, a not in it; a counter
+    click(&mut harness, "Add a condition");
+    click(&mut harness, "Add a condition");
+    pick(&mut harness, "Condition 2", "a counter is in a range");
+    type_into(&mut harness, "Counter", "kick_votes");
+    pick(&mut harness, "Back to 0", "each day");
+    type_over(&mut harness, "In range", 0, "3-");
+    pick(&mut harness, "Condition 1", "any of several holds (or)");
+    pick(&mut harness, "or 2", "not: a condition doesn't hold");
+    type_into(&mut harness, "IDs", &id);
+    pick(&mut harness, "or 1", "someone has a mark");
+    type_into(&mut harness, "Mark", "kick_voted_by");
+    pick(&mut harness, "On", "the player about the vote's target");
+    // An any_of holds two at least: neither alternative can go
+    let removes = harness.get_all_by_label("Remove").filter(|r| r.accesskit_node().is_disabled()).count();
+    assert_eq!(removes, 2, "the two alternatives' Remove, and nothing else's, are off");
+    // OTHERWISE: a mark for an hour, and the counter counted
+    click(&mut harness, "Add an OTHERWISE step");
+    pick(&mut harness, "Otherwise 1", "mark someone");
+    type_over(&mut harness, "Mark", 1, "kick_voted");
+    pick_nth(&mut harness, "On", 1, "the player about the vote's target");
+    click(&mut harness, "Add an OTHERWISE step");
+    pick(&mut harness, "Otherwise 2", "change a counter");
+    type_over(&mut harness, "Counter", 1, "kick_votes");
+    pick_nth(&mut harness, "Back to 0", 1, "each day");
+    type_over(&mut harness, "Change", 0, "+2");
+    // Read back as it's written
+    harness.get_by_label(&format!("ONLY IF any of these: the player has the mark kick_voted_by about the vote's target; or it isn't so that the player's ID is {id}"));
+    harness.get_by_label("OTHERWISE mark the player kick_voted about the vote's target for 1 hour");
+    harness.get_by_label("AND OTHERWISE add 2 to the counter kick_votes (the player's, back to 0 each day)");
+    click(&mut harness, "Save the rule");
+    let rule = view_names(|names| {
+        use vergil::event_rules::lines;
+        let (then, otherwise) = lines::then_and_otherwise(
+            "tell_player: You can't call a kick vote on {target} yet ({left} left).\ncancel_vote\notherwise: mark kick_voted player+target 1h\notherwise: count kick_votes player daily +2",
+            names,
+        )
+        .unwrap();
+        let mut rule = EventRule::new("Kick vote wars", lines::trigger("vote kick").unwrap(), then);
+        rule.only_if = lines::conditions(&format!("any_of\nor marked kick_voted_by player+target\nor not player_id {id}\ncounter kick_votes player daily 3-"), names).unwrap();
+        rule.otherwise = otherwise;
+        rule
+    });
+    assert_eq!(edits(&wire), [Request::EventRule { edit: RuleEdit::Save { rule } }]);
+}
+
+#[test]
+fn a_rule_on_the_vote_gate_says_the_gate_is_added_by_hand_and_a_live_settings_restart_switch_is_a_tick_box() {
+    let (mut harness, wire) = window_of(Page::Moderation, vec![lists_reply(), rules_reply()], [WIDE, FORM_HEIGHT]);
+    click(&mut harness, "Event rules (2, 1 on)");
+    click(&mut harness, "New rule");
+    type_into(&mut harness, "Rule name", "Quiet night");
+    pick(&mut harness, "Trigger", "a vote call waits at the vote gate");
+    pick(&mut harness, "Step 1", "turn the call down at the gate");
+    type_into(&mut harness, "Reason", "Not tonight, {player}");
+    // Neither server's file is known to have the gate on: the form says the host adds it, by hand
+    harness.get_by_label("Huragok couldn't read whether the dedicated.toml of Alpha and Bravo has the vote gate on ([defaults.votes.gate] with enabled = true, timeout_ms = 5000 and default_allow = true, added by hand).");
+    // A live setting: its rule's restart switch, on as it starts, a tick box
+    assert!(harness.query_by_label("Put the live settings it changed back at the server's next restart").is_none(), "only for a rule that changes a live setting");
+    click(&mut harness, "Add a step");
+    pick(&mut harness, "Step 2", "weigh a ballot entry (live)");
+    harness.get_by_label("At the server's next start or restart, the live settings it changed go back to what they were before it changed them.");
+    click(&mut harness, "Put the live settings it changed back at the server's next restart");
+    harness.get_by_label("The live settings it changes are kept through a restart on a server that saves its state (restore_state); one that doesn't reads its own file again.");
+    harness.get_by_label("A rule that changes what plays, a live setting or a vote, or restarts the server starts off, so it's tried before it fires: keep it, try it on a server, then turn it on in the list.");
+    click(&mut harness, "Save the rule");
+    let rule = view_names(|names| {
+        use vergil::event_rules::lines;
+        let then = lines::steps("deny_vote: Not tonight, {player}\nweight map Guardian 5", names).unwrap();
+        let mut rule = EventRule::new("Quiet night", lines::trigger("vote_gate kick").unwrap(), then);
+        rule.on = false;
+        rule.reset_at_restart = false;
+        rule
+    });
+    assert_eq!(edits(&wire), [Request::EventRule { edit: RuleEdit::Save { rule } }]);
+}
+
+#[test]
+fn a_range_or_a_time_that_doesnt_read_says_why_and_the_rule_cant_be_saved_till_it_does() {
+    let (mut harness, wire) = window_of(Page::Moderation, vec![lists_reply(), rules_reply()], [WIDE, FORM_HEIGHT]);
+    click(&mut harness, "Event rules (2, 1 on)");
+    click(&mut harness, "New rule");
+    type_into(&mut harness, "Rule name", "Hot hands");
+    type_into(&mut harness, "Message", "Easy, {player}");
+    click(&mut harness, "Add a condition");
+    pick(&mut harness, "Condition 1", "the player's kills this game");
+    // A range: what's typed stays as typed, and says why it doesn't read
+    type_into(&mut harness, "Kills", "x");
+    assert_eq!(harness.get_by_label("Kills").accesskit_node().value().as_deref(), Some("10-x"));
+    harness.get_by_label("ONLY IF, condition 1: kills is a number or a range (10-, -5, 3-8), not `10-x`");
+    assert!(harness.get_by_label("Save the rule").accesskit_node().is_disabled(), "never sent while it doesn't read");
+    harness.get_by_label("ONLY IF the player's kills this game are 10 or more");
+    type_over(&mut harness, "Kills", 0, "25-");
+    assert!(harness.query_by_label_contains("is a number or a range").is_none());
+    harness.get_by_label("ONLY IF the player's kills this game are 25 or more");
+    assert!(!harness.get_by_label("Save the rule").accesskit_node().is_disabled());
+    // A time
+    click(&mut harness, "Add a step");
+    pick(&mut harness, "Step 2", "kick the player for a while");
+    type_into(&mut harness, "Reason", "Cool off, {player}");
+    type_into(&mut harness, "For", " soon");
+    harness.get_by_label("THEN, step 2: a kick's time is a time such as 30s, 10m, 2h or 1d, not `10m soon`");
+    assert!(harness.get_by_label("Save the rule").accesskit_node().is_disabled());
+    type_over(&mut harness, "For", 0, "2h");
+    harness.get_by_label("AND THEN kick the player and keep them out 2 hours (never staff): “Cool off, {player}”");
+    // A rule that kicks starts off, and says why
+    harness.get_by_label("A rule that kicks players starts off, so it's tried before it fires: keep it, try it on a server, then turn it on in the list.");
+    assert!(harness.get_by_label("On: it fires").accesskit_node().is_disabled(), "never on as it's made");
+    click(&mut harness, "Save the rule");
+    let mut made = EventRule::new("Hot hands", Trigger::Join, vec![Step::TellPlayer { text: "Easy, {player}".into() }, Step::KickFor { seconds: 7200, reason: "Cool off, {player}".into() }]);
+    made.only_if.push(vergil::event_rules::Condition::Kills { span: vergil::event_rules::Span::at_least(25) });
+    made.on = false;
+    assert_eq!(edits(&wire), [Request::EventRule { edit: RuleEdit::Save { rule: made } }]);
+}
+
+#[test]
+fn the_rules_marks_and_counters_are_listed_and_a_mark_is_lifted_only_with_a_yes() {
+    let mut view = rules_view();
+    view.marks = vec![
+        MarkShown { mark: "kick_voted".into(), player: BRAVO.into(), player_name: "Bravo Player".into(), about: "c".repeat(64), about_name: "Charlie".into(), server: 0, left: Some(720) },
+        MarkShown { mark: "regulars".into(), player: "d".repeat(64), player_name: String::new(), about: String::new(), about_name: String::new(), server: 1, left: None },
+    ];
+    view.marks_kept = 5;
+    view.counters = vec![
+        CounterShown { counter: "kills_today".into(), player_name: "Bravo Player".into(), server: 0, value: 12 },
+        CounterShown { counter: "games_tonight".into(), player_name: String::new(), server: 1, value: 3 },
+        CounterShown { counter: "visits_ever".into(), player_name: String::new(), server: 0, value: 4_000 },
+    ];
+    view.counters_kept = 4;
+    let answer = RuleAnswer { ok: true, message: "The mark kick_voted is lifted.".into(), view: Some(view), ..RuleAnswer::default() };
+    let reply = (Request::EventRule { edit: RuleEdit::List }, Reply { ok: true, message: answer.message.clone(), event_rules: Some(answer), ..Reply::default() });
+    let (mut harness, wire) = window_answering(Page::Moderation, vec![lists_reply(), reply]);
+    click(&mut harness, "Event rules (2, 1 on)");
+    click(&mut harness, "Their marks and counters (5 marks, 4 counters)");
+    // Each mark: whom it's on and about, by name (or the start of the ID), where, and how long it has left
+    harness.get_by_label("on Bravo Player, about Charlie");
+    harness.get_by_label("on every server · 12 minutes left");
+    harness.get_by_label("on dddddddd");
+    harness.get_by_label("made for Alpha · for good");
+    harness.get_by_label("and 3 more");
+    // Each counter: whose, and its value
+    harness.get_by_label("kills_today");
+    harness.get_by_label("4000");
+    harness.get_by_label("for all");
+    harness.get_by_label("and 1 more");
+    // Lifted only with a yes, by its key
+    click_first(&mut harness, "Lift");
+    harness.get_by_label("Lift the mark kick_voted on Bravo Player, about Charlie? The rules read it as gone at once.");
+    click(&mut harness, "No");
+    assert!(edits(&wire).is_empty(), "nothing before the yes");
+    click_first(&mut harness, "Lift");
+    click(&mut harness, "Yes");
+    harness.get_by_label("The mark kick_voted is lifted.");
+    assert_eq!(edits(&wire), [Request::EventRule { edit: RuleEdit::Unmark { mark: "kick_voted".into(), player: BRAVO.into(), about: "c".repeat(64), server: 0 } }]);
+}
+
+/// The event rule form as the host sees it, written as pictures to look at (`HURAGOK_SHOTS=<folder>`; by hand: it needs
+/// a GPU adapter): 8 conditions (an any_of with a not in it among them), 8 steps and 8 OTHERWISE steps of different
+/// kinds, narrow and wide.
+#[test]
+#[ignore]
+fn screenshots_of_the_event_rule_form() {
+    let Some(folder) = std::env::var_os("HURAGOK_SHOTS").map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&folder).unwrap();
+    for width in [NARROW, WIDE] {
+        let mut harness = full_form(width);
+        let conditions = offered(&mut harness, "Condition 1");
+        let steps = offered(&mut harness, "Step 1");
+        pick(&mut harness, "Trigger", "a player earns a medal");
+        for (at, kind) in conditions.iter().take(vergil::event_rules::CONDITIONS_MOST).enumerate() {
+            pick(&mut harness, &format!("Condition {}", at + 1), kind);
+        }
+        for (at, kind) in steps.iter().take(vergil::event_rules::STEPS_MOST).enumerate() {
+            pick(&mut harness, &format!("Step {}", at + 1), kind);
+        }
+        // The next round's: an any_of with a not in it, the new conditions and steps
+        pick(&mut harness, "Condition 1", "any of several holds (or)");
+        pick(&mut harness, "or 1", "someone has a mark");
+        pick(&mut harness, "or 2", "not: a condition doesn't hold");
+        for (at, kind) in conditions.iter().skip(vergil::event_rules::CONDITIONS_MOST + 3).take(vergil::event_rules::CONDITIONS_MOST - 1).enumerate() {
+            pick(&mut harness, &format!("Condition {}", at + 2), kind);
+        }
+        for (at, kind) in steps.iter().skip(vergil::event_rules::STEPS_MOST + 1).take(vergil::event_rules::STEPS_MOST).enumerate() {
+            pick(&mut harness, &format!("Otherwise {}", at + 1), kind);
+        }
+        harness.get_by_label("A new event rule").hover();
+        harness.run();
+        let (top, bottom) = (harness.get_by_label("A new event rule").rect().top(), harness.get_by_label("Save the rule").rect().bottom());
+        let image = harness.render().unwrap();
+        let (y, height) = ((top - 12.0).max(0.0) as u32, (bottom - top + 24.0) as u32);
+        let form = image::imageops::crop_imm(&image, 0, y, image.width(), height.min(image.height() - y)).to_image();
+        form.save(folder.join(format!("rules-form-{width}.png"))).unwrap();
+    }
 }
 
 fn card() -> PlayerCard {

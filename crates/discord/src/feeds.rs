@@ -57,6 +57,7 @@ fn source_name(source: &str, member: bool) -> &'static str {
         "console" | "server" => "console",
         "huragok" => "window",
         "discord" => "discord",
+        "rule" => "rule",
         _ => "",
     }
 }
@@ -196,9 +197,12 @@ impl Bot {
             // person or a ticket (nobody's in trouble)
             if matches!(kind.as_str(), "team" | "shuffle" | "save") {
                 if let Some(server) = on_server.or(server) {
-                    let by = clean(&by_name);
+                    // An event rule's said as a rule's, its reason naming the rule ("to red team (rule: …)", "rule: …")
+                    let rule = source == vergil::action::RULE_SOURCE;
+                    let by = if rule { "A rule".to_owned() } else { clean(&by_name) };
                     let line = match kind.as_str() {
                         "team" => format!("{by} moved {} {}", clean(&self.name_of(cx, &player, "")), clean(&reason)),
+                        "shuffle" if rule => format!("{by} shuffled the teams ({})", clean(&reason)),
                         "shuffle" => format!("{by} shuffled the teams"),
                         _ => format!("{by} saved the game"),
                     };
@@ -211,10 +215,20 @@ impl Bot {
             // someone whose last mute was a shadow one would tell them of the mute (decided 22 December
             // 2026; the audit of 7 December's design question 2, A)
             let how = how.map(|(kind, shadow)| vergil::MuteHow { kind: vergil::MuteKind::parse(&kind).unwrap_or_default(), shadow }).unwrap_or_default();
+            // An event rule's kick or mute (the host, 26 December 2026; `design/event-rules-next.md`): shown, as a
+            // rule's, never worded as staff's; and it decides nothing here (no report upheld, no appeal decided, no
+            // incident of staff's joined)
+            let rule = source == vergil::action::RULE_SOURCE;
+            let rule_lasting = duration.map(|d| format!(" (for {})", vergil::time::describe_time(d as u64))).unwrap_or_default();
             // The server's feed channel hears of it too
             let shown_kind = if kind == "ban" && duration.is_some() { "kick" } else { kind.as_str() };
             if let Some(server) = on_server.or(server).filter(|_| !how.shadow && !shadow_lifted) {
-                let line = format!("{} {} {}", clean(&by_name), crate::serverfeed::verb(shown_kind), clean(&self.name_of(cx, &player, "")));
+                let line = if rule {
+                    // Its reason says it whole: "removed by rule “Not the real John Halo”: change your name"
+                    format!("{} {}{rule_lasting}", clean(&self.name_of(cx, &player, "")), clean(&reason))
+                } else {
+                    format!("{} {} {}", clean(&by_name), crate::serverfeed::verb(shown_kind), clean(&self.name_of(cx, &player, "")))
+                };
                 self.feed_line(cx, server, "moderation", &line);
             }
             if source == "vergil" && evidence.as_deref().is_some_and(|e| e.starts_with("name: ")) {
@@ -235,10 +249,12 @@ impl Bot {
             let member = by_member.clone().unwrap_or_default();
             let pressed = if member.is_empty() { None } else { self.take_expected(cx, &player, &member) };
             self.of_player(cx, &player, pressed);
-            let on_report = self.report_case(cx, &player, pressed);
-            let on_appeal = self.appeal_case(cx, &player, pressed);
-            if pressed.is_some() || on_report || on_appeal {
-                continue; // that card's: the one incident
+            if !rule {
+                let on_report = self.report_case(cx, &player, pressed);
+                let on_appeal = self.appeal_case(cx, &player, pressed);
+                if pressed.is_some() || on_report || on_appeal {
+                    continue; // that card's: the one incident
+                }
             }
             let verb = match shown_kind {
                 "warn" | "mute" | "unmute" | "kick" | "ban" | "unban" | "pardon" => shown_kind,
@@ -252,12 +268,20 @@ impl Bot {
                 _ => String::new(),
             };
             let shown_reason = vergil::action::plain_kick_reason(&reason);
-            let mut line = say(&self.settings, &format!("moderation.{verb}"), &[
-                ("by", by.as_str()),
-                ("player", tagged(&name, &player, &where_on, "", true).as_str()),
-                ("lasting", &lasting),
-                ("reason", &if shown_reason.is_empty() { String::new() } else { format!(" ({})", clean(&shown_reason)) }),
-            ]);
+            let mut line = if rule {
+                say(&self.settings, "moderation.rule", &[
+                    ("player", tagged(&name, &player, &where_on, "", true).as_str()),
+                    ("reason", &clean(&reason)),
+                    ("lasting", &rule_lasting),
+                ])
+            } else {
+                say(&self.settings, &format!("moderation.{verb}"), &[
+                    ("by", by.as_str()),
+                    ("player", tagged(&name, &player, &where_on, "", true).as_str()),
+                    ("lasting", &lasting),
+                    ("reason", &if shown_reason.is_empty() { String::new() } else { format!(" ({})", clean(&shown_reason)) }),
+                ])
+            };
             if verb == "mute" && !how.plain() {
                 let mut said = Vec::new();
                 if how.kind != vergil::MuteKind::All {
@@ -282,6 +306,7 @@ impl Bot {
             };
             let title = match verb {
                 "pardon" => "Let back".to_owned(),
+                other if rule => format!("{}{} by a rule", other[..1].to_uppercase(), &other[1..]),
                 other => format!("{}{}", other[..1].to_uppercase(), &other[1..]),
             };
             let kind_name = format!("moderation-{verb}");
@@ -297,7 +322,9 @@ impl Bot {
             }
             card.source = source_name(&source, !member.is_empty()).to_owned();
             card.merge = true;
-            card.owner = Owner::People;
+            // A rule's act is Huragok's, never a person's doing: on the record all the same, but no incident a member of
+            // staff's later act joins (`latest_of` takes people's)
+            card.owner = if rule { Owner::Huragok } else { Owner::People };
             card.decided = true;
             let lines = self.settings.number("tickets.evidence_lines") as usize;
             if !player.is_empty() && lines > 0 {
@@ -1333,12 +1360,17 @@ impl Bot {
         }
     }
 
-    /// Their last kick, if the server's block ended under `seconds` ago, or hasn't yet: (when, by whom, why).
+    /// Their last kick, if the server's block ended under `seconds` ago, or hasn't yet: (when, by whom, why). An event
+    /// rule's kick is never one, timed or not: it's logged, and nothing in moderation acts on it
+    /// (`design/event-rules-next.md`).
     fn kicked_lately(&self, cx: &Cx<'_>, player: &str, seconds: i64) -> Option<(i64, String, String)> {
         let key = vergil::Book::new(cx.db).player(player).ok().flatten()?.key;
         let rows: Vec<(String, i64, String, String, Option<i64>)> = cx
             .db
-            .prepare("SELECT kind, time, by_name, reason, duration FROM actions WHERE player = ?1 AND kind IN ('kick', 'pardon', 'ban', 'unban') AND ok = 1 AND dry_run = 0 ORDER BY id DESC LIMIT 8")
+            .prepare(
+                "SELECT kind, time, by_name, reason, duration FROM actions WHERE player = ?1 AND kind IN ('kick', 'pardon', 'ban', 'unban') AND ok = 1 AND dry_run = 0
+                 AND source <> 'rule' ORDER BY id DESC LIMIT 8",
+            )
             .and_then(|mut s| s.query_map([key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect())
             .unwrap_or_default();
         let (kind, time, by, reason, duration) = rows.first()?.clone();

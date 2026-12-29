@@ -74,6 +74,21 @@ pub fn shown_kind(kind: Kind, duration: Option<i64>) -> &'static str {
     }
 }
 
+/// How the ledger keeps an event rule's act (`actions.source`): its kick, mute, team move or shuffle. **Logged, and
+/// moderation never acts on it** (the host, 26 December 2026; `design/event-rules-next.md`, "Logged, but moderation
+/// takes no extra action"): whatever decides something from past kicks or mutes leaves it out, and whatever only
+/// shows them keeps it, said as a rule's. Its `reason` is already the words to show ("removed by rule “…”: …"), its
+/// `by_name` Huragok's own; nothing of it is in force (no `strikes`, `standing` or `mutes` row).
+pub const RULE_SOURCE: &str = "rule";
+
+/// Who acted, wherever a rule's act is shown: a rule, never a person (nor Huragok's own name, which its row keeps).
+pub const BY_A_RULE: &str = "a rule";
+
+/// Who acted, as a list shows it: [`BY_A_RULE`] for a rule's act, else as the ledger has them.
+pub fn shown_by(source: &str, by_name: &str) -> String {
+    if source == RULE_SOURCE { BY_A_RULE.to_owned() } else { by_name.to_owned() }
+}
+
 /// What a player reads after the reason for a mute, kick or ban that reaches every server (decided 21
 /// November 2026).
 pub const EVERY_SERVER_NOTE: &str = "(every server)";

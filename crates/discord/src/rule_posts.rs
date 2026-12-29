@@ -16,6 +16,8 @@ use crate::rest::{Call, Method};
 pub const MOST_WAITING: usize = 20;
 /// What a rule's post is, in the outbox (and the log).
 const WHAT: &str = "a rule's post";
+/// What a rule's direct message is, in the outbox (and the log): at most [`MOST_WAITING`] wait, as posts do.
+const DM_WHAT: &str = "a rule's direct message";
 
 impl Bot {
     /// A rule's post put in the outbox for its channel: whether it was taken, or why not. `template` is the rule's
@@ -43,6 +45,28 @@ impl Bot {
         let body = json!({"content": text, "allowed_mentions": {"parse": []}});
         let call = Call::new(Method::Post, format!("channels/{id}/messages"), Some(body));
         self.put(cx, Queued::new(call, Priority::Chat, format!("channel:{id}"), WHAT, Then::Nothing).tagged(format!("channel:{id}")));
+        Ok(())
+    }
+
+    /// A rule's Discord direct message (E9's tier B `dm`) to the member a player linked, filled in and cleaned as a post
+    /// is, nobody pinged: whether it was taken, or why not. They may not take DMs from the server; Discord's refusal is
+    /// the bot's to log, as any DM's.
+    pub fn rule_dm(&mut self, cx: &Cx<'_>, member: &str, template: &str, values: &BTreeMap<String, String>) -> Result<(), String> {
+        if self.settings.mode() != "bot" || matches!(self.phase, Phase::Off) {
+            return Err("the Discord bot isn't on".to_owned());
+        }
+        if member.is_empty() || !member.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("their link names no Discord member".to_owned());
+        }
+        if self.waiting_as(DM_WHAT) >= MOST_WAITING {
+            return Err(format!("{MOST_WAITING} rule messages are waiting already"));
+        }
+        let text = vergil::event_rules::fill(template, |name| values.get(name).map(|value| crate::clean::clean(value)));
+        let text = crate::clean::cut(text.trim(), 1900);
+        if text.is_empty() {
+            return Err("there was nothing to send".to_owned());
+        }
+        self.dm(cx, member, json!({"content": text, "allowed_mentions": {"parse": []}}), DM_WHAT, None);
         Ok(())
     }
 }

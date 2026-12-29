@@ -10,7 +10,7 @@ use vergil::event_rules::{EventRule, Step, Trigger, Where};
 use vergil::{RuleAnswer, RuleEdit, RuleShown, RulesView};
 
 fn rule(id: i64, name: &str, on: bool, read: &[&str]) -> RuleShown {
-    let say = Step::Say { to: Where::default(), text: "Hi {player}".into() };
+    let say = Step::Say { to: Where::default(), text: "Hi {player}".into(), color: None };
     let rule = EventRule { id, on, ..EventRule::new(name, Trigger::Join, vec![say]) };
     RuleShown { rule, read: read.iter().map(|line| (*line).to_owned()).collect() }
 }

@@ -3,8 +3,9 @@
 //! starting point, to change before or after it's saved. A template that posts to Discord takes the channel picked
 //! (any channel the bot can post in, as decided); without one, its posts wait for one to be picked.
 //!
-//! ONI RCON had 63; these are Huragok's own, across the triggers, and none of them kicks, bans or mutes (rules never
-//! do). None changes what plays (D28): a shuffle is a step rules have (D32).
+//! ONI RCON had 63; these are Huragok's own, across the triggers. The next round's (`design/event-rules-next.md`) may
+//! kick (`name-guard`), answer the vote gate (`kick-vote-wars-gate`) or change live settings (`full-server-name`,
+//! `late-night-weights`: D28 is lifted for rules alone), and each such one starts off; none bans (rules never do).
 //!
 //! **Each carries its own start** (picked 22 December 2026: 19 on, 9 off), and the
 //! pickers say which; its line says what it does once on. One that reads the teams' sizes (`teams_uneven`) starts off
@@ -12,6 +13,7 @@
 //! by itself until it's turned on), and the database's writer keeps it so.
 
 use super::blocks::{Condition, Day, Place, Step, Trigger, Where};
+use super::parts::{Change, Counter, CounterOf, Reset, Someone, Span, Whom};
 use super::{EventRule, Scope};
 use crate::rank::Rank;
 
@@ -36,7 +38,7 @@ impl Template {
         let mut rule = (self.build)();
         rule.name = self.name.to_owned();
         rule.servers = Scope::Every;
-        rule.on = self.starts_on && !rule.reads_teams();
+        rule.on = self.starts_on && !rule.starts_off();
         for step in &mut rule.then {
             if let Step::Post { channel: to, .. } = step {
                 *to = channel.unwrap_or_default().trim().to_owned();
@@ -48,7 +50,7 @@ impl Template {
     /// Whether it starts switched off (as picked, or it reads the teams' sizes): an editor offers to add it off
     /// only.
     pub fn starts_off(&self) -> bool {
-        !self.starts_on || (self.build)().reads_teams()
+        !self.starts_on || (self.build)().starts_off()
     }
 
     /// Whether it posts to Discord (and so wants a channel).
@@ -73,7 +75,7 @@ pub fn starts(template: &Template) -> &'static str {
 }
 
 fn say(text: &str) -> Step {
-    Step::Say { to: Where::Here, text: text.to_owned() }
+    Step::Say { to: Where::Here, text: text.to_owned(), color: None }
 }
 
 fn tell_staff(text: &str) -> Step {
@@ -102,7 +104,7 @@ fn rule(when: Trigger, only_if: Vec<Condition>, then: Vec<Step>, cooldown: Optio
 
 /// Every template, grouped by what starts them: players coming and going, the game, timers, the server's health and
 /// its count, and Discord.
-pub const TEMPLATES: [Template; 28] = [
+pub const TEMPLATES: [Template; 38] = [
     // ---- players coming and going
     Template {
         key: "welcome",
@@ -215,7 +217,7 @@ pub const TEMPLATES: [Template; 28] = [
         about: "When someone finishes a game without dying, every server hears about it.",
         starts_on: true,
         build: || {
-            rule(Trigger::Medal { medals: vec!["Perfection".into()] }, vec![], vec![Step::Say { to: Where::Every, text: "{player} just won a game on {server} without dying once: Perfection!".into() }], None, Some(60))
+            rule(Trigger::Medal { medals: vec!["Perfection".into()] }, vec![], vec![Step::Say { to: Where::Every, text: "{player} just won a game on {server} without dying once: Perfection!".into(), color: None }], None, Some(60))
         },
     },
     // ---- staff
@@ -354,6 +356,142 @@ pub const TEMPLATES: [Template; 28] = [
         starts_on: false,
         build: || rule(Trigger::Every { minutes: 60 }, vec![], vec![post("{server}: {players} of {slots} on, {mode} on {map}.")], None, None),
     },
+    // ---- the next round (design/event-rules-next.md): rules that kick, mark and count
+    Template {
+        key: "name-guard",
+        name: "Name guard: one name, one player",
+        about: "Kicks anyone who joins under a name that belongs to someone else (nobody is kept out: they can come back under another name). Put the name and its owner's player ID in.",
+        starts_on: false,
+        build: || {
+            rule(
+                Trigger::Join,
+                vec![Condition::NameIs { name: "Their Name".into() }, Condition::Not { condition: Box::new(Condition::PlayerId { ids: vec![super::plan::EXAMPLE_ID.to_owned()] }) }],
+                vec![Step::Kick { reason: "That name belongs to someone else here: please change it and come back.".into() }],
+                Some(0),
+                None,
+            )
+        },
+    },
+    Template {
+        key: "kick-vote-wars",
+        name: "No kick vote wars",
+        about: "No kick vote on whoever tried to kick you, for half an hour, and no second kick vote on the same player for an hour: the vote is cancelled and its caller told how long is left.",
+        starts_on: false,
+        build: || {
+            let pair = |on, about| Whom::pair(on, about);
+            let mut rule = rule(
+                Trigger::Vote { subject: Some("kick".into()) },
+                vec![Condition::AnyOf {
+                    conditions: vec![
+                        Condition::Marked { mark: "kick_voted_by".into(), whom: pair(Someone::Player, Someone::Target), here: false },
+                        Condition::Marked { mark: "kick_voted".into(), whom: pair(Someone::Player, Someone::Target), here: false },
+                    ],
+                }],
+                vec![Step::CancelVote, Step::TellPlayer { text: "You can't call a kick vote on {target} yet ({left} left).".into() }],
+                Some(0),
+                None,
+            );
+            rule.otherwise = vec![
+                Step::Mark { mark: "kick_voted".into(), whom: pair(Someone::Player, Someone::Target), seconds: Some(3600), here: false },
+                Step::Mark { mark: "kick_voted_by".into(), whom: pair(Someone::Target, Someone::Player), seconds: Some(1800), here: false },
+            ];
+            rule
+        },
+    },
+    Template {
+        key: "first-time-hello",
+        name: "A first-timer welcomed by everyone",
+        about: "Says in chat when someone joins any of the servers for the first time ever, so the regulars say hello.",
+        starts_on: true,
+        build: || rule(Trigger::FirstJoin, vec![], vec![say("It's {player}'s first time here: say hello!")], None, None),
+    },
+    Template {
+        key: "hundredth-visit",
+        name: "A hundredth visit marked",
+        about: "Says in chat when a player joins for the hundredth time.",
+        starts_on: true,
+        build: || rule(Trigger::Join, vec![Condition::Visits { span: Span::between(100, 100) }], vec![say("{player} is here for the 100th time. Thanks for sticking around!")], None, None),
+    },
+    Template {
+        key: "gg-back",
+        name: "GG said back",
+        about: "Says gg back when a player says gg or good game, at most once a minute on each server.",
+        starts_on: false,
+        build: || {
+            rule(Trigger::Chat { words: vec!["gg".into(), "good game".into()], channel: None }, vec![], vec![say("gg {player}!")], Some(60), Some(30))
+        },
+    },
+    Template {
+        key: "holiday-hello",
+        name: "A holiday hello",
+        about: "From 24 to 26 December, tells each player who joins, privately, happy holidays.",
+        starts_on: false,
+        build: || rule(Trigger::Join, vec![Condition::Date { from: "12-24".into(), to: "12-26".into() }], vec![Step::TellPlayer { text: "Happy holidays, {player}!".into() }], None, None),
+    },
+    Template {
+        key: "kills-today",
+        name: "Each player's kills today, counted",
+        about: "Counts each player's kills today (back to 0 at midnight) for other rules to read: {count:kills_today}, or a counter trigger such as counter kills_today killer daily 50.",
+        starts_on: true,
+        build: || {
+            let kills_today = Counter { name: "kills_today".into(), of: CounterOf::Each(Someone::Killer), reset: Reset::Daily };
+            rule(Trigger::Death, vec![], vec![Step::Count { counter: kills_today, change: Change::By(1) }], None, None)
+        },
+    },
+    // ---- tiers B and C (design/event-rules-next.md): rules that answer the vote gate and change live settings, each
+    // starting off
+    Template {
+        key: "kick-vote-wars-gate",
+        name: "No kick vote wars, at the vote gate",
+        about: "As No kick vote wars, but the call is turned down at the vote gate before anyone sees it, and its caller can call again. Needs the gate in the server's dedicated.toml, added by hand: [defaults.votes.gate] with enabled = true, timeout_ms = 5000 and default_allow = true.",
+        starts_on: false,
+        build: || {
+            let pair = |on, about| Whom::pair(on, about);
+            let mut rule = rule(
+                Trigger::VoteGate { subject: Some("kick".into()) },
+                vec![Condition::AnyOf {
+                    conditions: vec![
+                        Condition::Marked { mark: "kick_voted_by".into(), whom: pair(Someone::Player, Someone::Target), here: false },
+                        Condition::Marked { mark: "kick_voted".into(), whom: pair(Someone::Player, Someone::Target), here: false },
+                    ],
+                }],
+                vec![Step::DenyVote { reason: "You can't call a kick vote on {target} yet ({left} left).".into() }],
+                Some(0),
+                None,
+            );
+            rule.otherwise = vec![
+                Step::AllowVote,
+                Step::Mark { mark: "kick_voted".into(), whom: pair(Someone::Player, Someone::Target), seconds: Some(3600), here: false },
+                Step::Mark { mark: "kick_voted_by".into(), whom: pair(Someone::Target, Someone::Player), seconds: Some(1800), here: false },
+            ];
+            rule
+        },
+    },
+    Template {
+        key: "full-server-name",
+        name: "The server's name says how many are on",
+        about: "Every minute, renames the server live to say how many are on, as the server list shows it. Its own name goes back at the server's next restart.",
+        starts_on: false,
+        build: || rule(Trigger::Every { minutes: 1 }, vec![], vec![Step::ServerName { text: "{server} ({players}/{slots} on)".into() }], None, None),
+    },
+    Template {
+        key: "late-night-weights",
+        name: "Late-night playlist weights",
+        about: "From 23:00 to 06:59 on a playlist server, Slayer weighs 10 on the ballot and Infection 0; the rest of the day both go back to the file's weights. Put your own game types in.",
+        starts_on: false,
+        build: || {
+            let weigh = |name: &str, weight: Option<u32>| Step::Weight { of: "gametype".into(), name: name.into(), mode: None, weight };
+            let mut rule = rule(
+                Trigger::Every { minutes: 30 },
+                vec![Condition::Time { from: "23:00".into(), to: "06:59".into() }],
+                vec![weigh("Slayer", Some(10)), weigh("Infection", Some(0))],
+                None,
+                None,
+            );
+            rule.otherwise = vec![weigh("Slayer", None), weigh("Infection", None)];
+            rule
+        },
+    },
 ];
 
 #[cfg(test)]
@@ -382,15 +520,39 @@ mod tests {
     }
 
     #[test]
-    fn the_library_covers_the_triggers_and_none_acts_on_a_player_beyond_a_shuffle() {
+    fn the_library_covers_the_triggers_and_one_that_acts_on_a_player_starts_off() {
         let kinds: std::collections::HashSet<&str> = TEMPLATES.iter().map(|t| t.rule(Some("123456789012345678")).when.kind()).collect();
         for kind in ["join", "game_start", "game_end", "ballot", "first_kill", "kills_reached", "medal", "betrayal", "vote", "every", "at", "frame_rate_under", "frame_rate_back", "full", "empty", "players_up_to", "players_under", "down", "back"] {
             assert!(kinds.contains(kind), "a template for {kind}");
         }
+        for kind in ["first_join", "death", "chat"] {
+            assert!(kinds.contains(kind), "a template for {kind}");
+        }
         for template in &TEMPLATES {
             let rule = template.rule(Some("123456789012345678"));
-            assert!(!rule.then.iter().any(|s| matches!(s, Step::MovePlayer { .. } | Step::CancelVote)), "{}", template.key);
+            let acts = rule.then.iter().chain(&rule.otherwise).any(|s| s.acts_on_player() || matches!(s, Step::CancelVote));
+            assert!(!acts || template.starts_off(), "{}: kicks, mutes, moves or cancels, so it's tried first", template.key);
         }
+    }
+
+    #[test]
+    fn the_name_guard_and_kick_vote_wars_are_the_plans_own() {
+        let guard = find("name-guard").unwrap().rule(None);
+        assert!(!guard.on && guard.only_if.iter().any(Condition::about_player));
+        let wars = find("kick-vote-wars").unwrap().rule(None);
+        assert_eq!(wars.otherwise.len(), 2);
+        assert!(!wars.on);
+    }
+
+    #[test]
+    fn the_tier_c_templates_start_off_and_the_gates_answers_without_waiting() {
+        let gate = find("kick-vote-wars-gate").unwrap().rule(None).checked().unwrap();
+        assert!(!gate.on && gate.when == Trigger::VoteGate { subject: Some("kick".into()) });
+        assert_eq!((gate.then[0].kind(), gate.otherwise[0].kind()), ("deny_vote", "allow_vote"), "a call at the gate answered at once, either way");
+        let name = find("full-server-name").unwrap().rule(None);
+        assert!(!name.on && name.changes_live() && name.reset_at_restart, "its own name back at the next restart");
+        let weights = find("late-night-weights").unwrap().rule(None);
+        assert!(!weights.on && weights.otherwise.iter().all(|s| matches!(s, Step::Weight { weight: None, .. })), "back by morning");
     }
 
     #[test]
@@ -404,7 +566,7 @@ mod tests {
 
     #[test]
     fn each_template_starts_on_or_off_as_picked_and_the_pickers_say_which() {
-        // Picked 22 December 2026: 19 on, 9 off
+        // Picked 22 December 2026: 19 on, 9 off; the next round's (29 December 2026): 3 on, 4 off
         let starting_off: Vec<&str> = TEMPLATES.iter().filter(|t| t.starts_off()).map(|t| t.key).collect();
         assert_eq!(starting_off, [
             "staff-on-duty",
@@ -415,9 +577,16 @@ mod tests {
             "discord-invite",
             "game-night",
             "empty-to-discord",
-            "hourly-status"
+            "hourly-status",
+            "name-guard",
+            "kick-vote-wars",
+            "gg-back",
+            "holiday-hello",
+            "kick-vote-wars-gate",
+            "full-server-name",
+            "late-night-weights"
         ]);
-        assert_eq!(TEMPLATES.iter().filter(|t| t.rule(Some("123456789012345678")).on).count(), 19);
+        assert_eq!(TEMPLATES.iter().filter(|t| t.rule(Some("123456789012345678")).on).count(), 22);
         let game_night = find("game-night").unwrap();
         assert_eq!((label(game_night), starts(game_night)), ("Friday game night (starts off)".to_owned(), "Starts switched off when added: turn it on in the list once it's as you want it."));
         let welcome = find("welcome").unwrap();

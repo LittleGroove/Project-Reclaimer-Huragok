@@ -5,7 +5,7 @@
 use db::rusqlite::{OptionalExtension, params};
 
 use super::{Book, Result};
-use crate::event_rules::{Condition, EventRule, LeftOut, RULES_MOST, Scope, Step, TURNS_MOST, Trigger, Where, words};
+use crate::event_rules::{self as er, Condition, EventRule, LeftOut, RULES_MOST, Scope, Step, TURNS_MOST, Trigger, Where, words};
 
 /// How a run went out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,17 +129,17 @@ impl Book<'_> {
             }
         }
         let mut statement = self.conn.prepare(
-            "SELECT id, name, enabled, every_server, trigger, conditions, steps, cooldown, per_hour, zone
+            "SELECT id, name, enabled, every_server, trigger, conditions, steps, cooldown, per_hour, zone, otherwise, reset_at_restart
              FROM event_rules ORDER BY position, id",
         )?;
-        type Raw = (i64, String, bool, bool, String, String, String, i64, i64, Option<String>);
+        type Raw = (i64, String, bool, bool, String, String, String, i64, i64, Option<String>, String, bool);
         let rows: Vec<Raw> = statement
             .query_map([], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?))
             })?
             .collect::<Result<_>>()?;
         let (mut kept, mut left) = (Vec::new(), Vec::new());
-        for (id, name, on, every, trigger, conditions, steps, cooldown, per_hour, zone) in rows {
+        for (id, name, on, every, trigger, conditions, steps, cooldown, per_hour, zone, otherwise, reset_at_restart) in rows {
             let read = || -> std::result::Result<EventRule, String> {
                 let rule = EventRule {
                     id,
@@ -149,9 +149,11 @@ impl Book<'_> {
                     when: serde_json::from_str(&trigger).map_err(|e| format!("its trigger can't be read ({e})"))?,
                     only_if: serde_json::from_str(&conditions).map_err(|e| format!("its conditions can't be read ({e})"))?,
                     then: serde_json::from_str(&steps).map_err(|e| format!("its steps can't be read ({e})"))?,
+                    otherwise: serde_json::from_str(&otherwise).map_err(|e| format!("its OTHERWISE steps can't be read ({e})"))?,
                     cooldown: u32::try_from(cooldown).unwrap_or(u32::MAX),
                     per_hour: u32::try_from(per_hour).unwrap_or(0),
                     zone,
+                    reset_at_restart,
                 };
                 rule.checked()
             };
@@ -164,14 +166,24 @@ impl Book<'_> {
     }
 
     /// A rule kept: a new one (`id` 0) last in the order, or one changed in place keeping its id, place, limits'
-    /// history and on or off. A new one that reads the teams' sizes is kept off whatever it says
-    /// ([`EventRule::reads_teams`]: the host turns it on). Its id, or why it wasn't kept: what's wrong with it, a server
-    /// it names that Huragok doesn't have, [`RULES_MOST`] rules already, or no rule of that id.
+    /// history and on or off. A new one that reads the teams' sizes, kicks or mutes is kept off whatever it says
+    /// ([`EventRule::starts_off`]: tried, then turned on by the host). Its id, or why it wasn't kept: what's wrong with
+    /// it, what a rule kept from now on is refused for ([`EventRule::refused_as_kept`]), a counter it names that
+    /// another rule counts another way, a server it names that Huragok doesn't have, [`RULES_MOST`] rules already, or
+    /// no rule of that id.
     pub fn save_event_rule(&self, rule: &EventRule, by: &str, now: i64) -> Result<std::result::Result<i64, String>> {
         let rule = match rule.clone().checked() {
             Ok(rule) => rule,
             Err(why) => return Ok(Err(why)),
         };
+        if let Some(why) = rule.refused_as_kept() {
+            return Ok(Err(why));
+        }
+        let (others, _) = self.event_rules()?;
+        let others: Vec<EventRule> = others.into_iter().filter(|other| other.id != rule.id).collect();
+        if let Some(why) = er::counters_disagree(&rule, &others) {
+            return Ok(Err(why));
+        }
         for server in rule.servers_named() {
             let known: bool = self.conn.query_row("SELECT count(*) > 0 FROM servers WHERE id = ?1", [server], |r| r.get(0))?;
             if !known {
@@ -180,6 +192,7 @@ impl Book<'_> {
         }
         let json = |value: serde_json::Result<String>| value.unwrap_or_else(|_| "null".to_owned());
         let (trigger, conditions, steps) = (json(serde_json::to_string(&rule.when)), json(serde_json::to_string(&rule.only_if)), json(serde_json::to_string(&rule.then)));
+        let otherwise = json(serde_json::to_string(&rule.otherwise));
         let every = rule.servers == Scope::Every;
         let tx = self.conn.unchecked_transaction()?;
         let id = if rule.id == 0 {
@@ -190,17 +203,18 @@ impl Book<'_> {
             // A number no rule has had while its runs are kept: SQLite would give a removed last rule's number again,
             // and with it that rule's runs, its cooldowns and its last runs
             tx.execute(
-                "INSERT INTO event_rules (id, name, enabled, every_server, trigger, conditions, steps, cooldown, per_hour, zone, position, made, made_by)
+                "INSERT INTO event_rules (id, name, enabled, every_server, trigger, conditions, steps, cooldown, per_hour, zone, position, made, made_by, otherwise,
+                                          reset_at_restart)
                  VALUES (max(coalesce((SELECT max(id) FROM event_rules), 0), coalesce((SELECT max(rule) FROM event_rule_runs), 0)) + 1,
-                         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT coalesce(max(position), 0) + 1 FROM event_rules), ?10, ?11)",
-                params![rule.name, rule.on && !rule.reads_teams(), every, trigger, conditions, steps, rule.cooldown, rule.per_hour, rule.zone, now, by],
+                         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT coalesce(max(position), 0) + 1 FROM event_rules), ?10, ?11, ?12, ?13)",
+                params![rule.name, rule.on && !rule.starts_off(), every, trigger, conditions, steps, rule.cooldown, rule.per_hour, rule.zone, now, by, otherwise, rule.reset_at_restart],
             )?;
             tx.last_insert_rowid()
         } else {
             let changed = tx.execute(
                 "UPDATE event_rules SET name = ?2, every_server = ?3, trigger = ?4, conditions = ?5, steps = ?6, cooldown = ?7,
-                 per_hour = ?8, zone = ?9, changed = ?10, changed_by = ?11 WHERE id = ?1",
-                params![rule.id, rule.name, every, trigger, conditions, steps, rule.cooldown, rule.per_hour, rule.zone, now, by],
+                 per_hour = ?8, zone = ?9, changed = ?10, changed_by = ?11, otherwise = ?12, reset_at_restart = ?13 WHERE id = ?1",
+                params![rule.id, rule.name, every, trigger, conditions, steps, rule.cooldown, rule.per_hour, rule.zone, now, by, otherwise, rule.reset_at_restart],
             )?;
             if changed == 0 {
                 return Ok(Err(format!("there's no rule {}: it may have been removed", rule.id)));

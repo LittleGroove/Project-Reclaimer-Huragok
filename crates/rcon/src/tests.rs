@@ -1020,3 +1020,30 @@ async fn a_save_waits_its_own_time_for_its_reply_and_is_still_sent_once() {
     assert_eq!(fake.commands().iter().filter(|c| c["command"] == "state save").count(), 2, "each sent once");
     rcon.stop();
 }
+
+/// What research R4-R14 saw 0.10.15 send for the event rules' tiers B and C (29 December 2026, a hidden test server,
+/// `design/event-rules-research.md`): the vote gate's call, a poll opened and decided, a line said in a colour, the
+/// control actions `weight` (which `RCON.md` leaves out), `joins` with who acted, the launch watchdog's `waiting`, a
+/// vote's every end and a refusal. Each is known, so none marks the reader unverified.
+#[test]
+fn what_the_rules_research_saw_on_0_10_15_is_known() {
+    for raw in [
+        json!({"call": 2, "caller": {"id": ID, "name": "Recomp"}, "event": "vote_gate", "kind": "kick", "target": {"id": ID, "name": "Recomp"}, "time": 1798535711, "type": "event"}),
+        json!({"answers": ["Slayer", "Oddball"], "by": "Rules probe", "event": "poll", "id": 1, "question": "Next one?", "state": "opened", "time": 1798536104, "type": "event"}),
+        json!({"event": "poll", "id": 1, "question": "Next one?", "state": "cancelled", "time": 1798536107, "type": "event"}),
+        json!({"answers": [{"answer": "Yes", "picks": 0}, {"answer": "No", "picks": 0}], "command": null, "event": "poll", "id": 2, "question": "Again?", "state": "decided", "time": 1798536129, "type": "event", "winner": null}),
+        json!({"channel": "server", "color": "#33AAFF", "event": "chat", "text": "R7 colour test #33aaff", "time": 1798535909, "type": "event"}),
+        json!({"action": "weight", "event": "control", "ok": true, "text": "map Guardian weighs 10, from the next ballot.", "time": 1798535928, "type": "event"}),
+        json!({"action": "joins", "by": "Rules probe (RCON)", "event": "control", "ok": true, "text": "joins closed", "time": 1798535926, "type": "event"}),
+        json!({"action": "launch_watchdog", "event": "control", "ok": true, "text": "asked again", "time": 1798536200, "type": "event", "waiting": []}),
+        json!({"action": "teams", "event": "control", "ok": false, "text": "the game has no teams", "time": 1798535925, "type": "event"}),
+        json!({"caller": "the server", "event": "vote", "state": "passed", "subject": "end the game", "time": 1798534222, "type": "event"}),
+        json!({"caller": "Recomp (A71)", "event": "vote", "state": "failed", "subject": "kick Recomp (FAF)", "time": 1798534250, "type": "event"}),
+        json!({"event": "refused", "id": ID, "ip": "127.0.0.1", "reason": "The host is getting every player's next map ready.", "time": 1798536300, "type": "event"}),
+    ] {
+        let (name, data) = event_of(raw.clone());
+        assert_eq!(known::check_event(&name, &data), vec![], "{raw}");
+    }
+    let (name, data) = event_of(json!({"action": "teleport", "event": "control", "ok": true, "text": "x", "time": 1, "type": "event"}));
+    assert_eq!(known::check_event(&name, &data), vec![Unexpected::kind("control action", "teleport")], "an action it doesn't know is said");
+}

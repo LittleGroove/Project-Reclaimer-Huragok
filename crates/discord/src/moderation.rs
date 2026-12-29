@@ -322,7 +322,8 @@ impl Bot {
         crate::clean::cut(&format!("{words}: {name}{tail}"), 45)
     }
 
-    /// Someone else just acted on this player, so this press may be about what's no longer so: said once.
+    /// Someone else just acted on this player, so this press may be about what's no longer so: said once. Vergil's own
+    /// acts and an event rule's are nobody else's (a rule's act holds no staff press up).
     fn got_there_first(&mut self, cx: &Cx<'_>, i: &Interaction, number: i64, player: &str) -> Option<String> {
         let member = i.who().id();
         let key = (number, member.clone());
@@ -335,7 +336,7 @@ impl Bot {
             .db
             .query_row(
                 "SELECT a.kind, a.duration, a.by_name, a.by_member FROM actions a JOIN players p ON p.id = a.player
-                 WHERE p.player_id = ?1 AND a.time > ?2 AND a.ok = 1 AND a.dry_run = 0 AND a.source != 'vergil' AND COALESCE(a.by_member, '') != ?3
+                 WHERE p.player_id = ?1 AND a.time > ?2 AND a.ok = 1 AND a.dry_run = 0 AND a.source NOT IN ('vergil', 'rule') AND COALESCE(a.by_member, '') != ?3
                  AND a.kind IN ('mute', 'unmute', 'kick', 'pardon', 'ban', 'unban', 'warn') ORDER BY a.id DESC LIMIT 1",
                 db::rusqlite::params![player, cx.clock.wall - JUST_NOW, member],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),

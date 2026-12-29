@@ -32,3 +32,4 @@ mod updates;
 mod findings;
 mod rule_posts;
 mod rules_editor;
+mod rule_acts;

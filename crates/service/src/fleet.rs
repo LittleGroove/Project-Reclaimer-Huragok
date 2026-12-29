@@ -486,6 +486,13 @@ impl Fleet {
         for index in 0..self.units.len() {
             let (id, down) = (self.units[index].id, self.units[index].down());
             self.vergil.server_down(id, down);
+            // The version it runs, for the event rules' tier C steps (D31)
+            self.vergil.server_version(id, self.units[index].version.as_deref());
+        }
+        // Each start and restart on purpose, for the event rules' `server_started` and `server_restarted`
+        let news: Vec<(i64, bool)> = self.units.iter_mut().flat_map(|unit| unit.take_for_rules().into_iter().map(|restarted| (unit.id, restarted)).collect::<Vec<_>>()).collect();
+        for (id, restarted) in news {
+            self.vergil_do(|vergil, cx| vergil.rules_server_news(cx, id, restarted));
         }
         self.vergil_do(|vergil, cx| vergil.tick(cx));
         self.hand_on_news();
@@ -1074,6 +1081,11 @@ impl Fleet {
                         let result = self.discord_do(|bot, cx| bot.rule_post(cx, &channel, &template, &values));
                         self.vergil_do(|vergil, cx| vergil.rule_posted(cx, run, step, result));
                     }
+                    // An event rule's direct message to a linked player (E9's tier B): the bot's own, as a post is
+                    vergil::Effect::Dm { run, step, member, template, values, .. } => {
+                        let result = self.discord_do(|bot, cx| bot.rule_dm(cx, &member, &template, &values));
+                        self.vergil_do(|vergil, cx| vergil.rule_posted(cx, run, step, result));
+                    }
                     vergil::Effect::Log { level, server, kind, text } => {
                         let level = match level {
                             vergil::Level::Debug => Level::Debug,
@@ -1210,7 +1222,8 @@ impl Fleet {
                 let on = seen
                     .map(|s| s.players.values().map(|p| discord::OnNow { number: p.number, id: p.id.clone(), name: p.name.clone(), muted: p.muted, team: p.team.clone().unwrap_or_default().to_lowercase() }).collect())
                     .unwrap_or_default();
-                unit.for_the_board(&now, on, seen.is_some_and(|s| s.connected))
+                // Whether its file has the vote gate on, as Vergil last read it (the rules editor says when it hasn't)
+                discord::ServerNow { gate: self.vergil.vote_gate(unit.id), ..unit.for_the_board(&now, on, seen.is_some_and(|s| s.connected)) }
             })
             .collect();
         self.discord.roster(roster);
@@ -1219,8 +1232,15 @@ impl Fleet {
     /// `!restartserver`: the Superintendent's restart, as a person's (never one of the automatic ones).
     fn vergil_restart(&mut self, ask: vergil::RestartAsk) {
         let Some(index) = self.units.iter().position(|unit| unit.id == ask.server) else { return };
+        let when = if ask.when_empty {
+            superintendent::When::WhenEmpty
+        } else if ask.after_game {
+            superintendent::When::AfterGame
+        } else {
+            superintendent::When::Now
+        };
         let request = Request::Restart(Restart {
-            when: if ask.after_game { superintendent::When::AfterGame } else { superintendent::When::Now },
+            when,
             reason: ask.reason.clone(),
             manual: true,
             by: ask.by.clone(),
@@ -1230,12 +1250,21 @@ impl Fleet {
         let now = self.now();
         let mut ctx = ctx!(self, now);
         let answer = self.units[index].ask(request, &mut ctx);
-        if !answer.ok
-            && let Some((server, player)) = ask.caller
-        {
-            let text = format!("Couldn't restart: {}", answer.message);
-            self.vergil.tell_player(server, &player, &text);
-            self.vergil_effects();
+        if answer.ok {
+            return;
+        }
+        match ask.caller {
+            Some((server, player)) => {
+                let text = format!("Couldn't restart: {}", answer.message);
+                self.vergil.tell_player(server, &player, &text);
+                self.vergil_effects();
+            }
+            // An event rule's restart (E9's tier C): said in the log
+            None => {
+                let name = self.units[index].found.name.clone();
+                let text = format!("{} asked to restart it, and couldn't: {}", ask.by, answer.message);
+                self.say(from::VERGIL, Level::Warning, Some((ask.server, name.as_str())), "rule", &text);
+            }
         }
     }
 

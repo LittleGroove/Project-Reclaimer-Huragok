@@ -75,6 +75,8 @@ pub enum Heard {
     },
     /// A frame-rate reading.
     FrameRate(u32),
+    /// Each team's score, as `players` or `status` gives them (`team_scores`, R6: empty in a free-for-all).
+    Scores(Vec<(String, i64)>),
 }
 
 /// A moment a trigger can answer.
@@ -145,6 +147,139 @@ pub enum Moment {
         /// The slots, when known.
         slots: Option<u32>,
     },
+    /// A player's chat line caught by some rules' words: each rule caught, and what caught it.
+    Chat {
+        /// Who said it.
+        player: Who,
+        /// Its channel (`global`, `team`…).
+        channel: String,
+        /// Each rule whose words caught it, and the words that did.
+        hits: Vec<(i64, String)>,
+    },
+    /// A player died: not by their own hand or the world's (that's a [`Moment::Suicide`]).
+    Death {
+        /// Who died: the player.
+        victim: Who,
+        /// Who killed them, if known.
+        killer: Option<Who>,
+    },
+    /// A player died by their own hand or the world's.
+    Suicide {
+        /// Who.
+        player: Who,
+    },
+    /// A player's team changed.
+    TeamChanged {
+        /// Who.
+        player: Who,
+        /// Their team before.
+        from: String,
+        /// Their team now.
+        to: String,
+    },
+    /// A player's first time on any of the servers.
+    FirstJoin(Who),
+    /// A player back after a while away.
+    BackAfter {
+        /// Who.
+        player: Who,
+        /// Whole days away.
+        days: u64,
+    },
+    /// A player joined under a name they've never been seen under.
+    NewName(Who),
+    /// A player has been on this long this visit.
+    OnFor {
+        /// Who.
+        player: Who,
+        /// Minutes on.
+        minutes: u32,
+    },
+    /// A player given a rank.
+    RankGiven {
+        /// Who.
+        player: Who,
+        /// The rank.
+        rank: crate::rank::Rank,
+    },
+    /// A player's rank taken.
+    RankTaken {
+        /// Who.
+        player: Who,
+        /// The rank they had.
+        was: crate::rank::Rank,
+    },
+    /// A player linked their Discord.
+    Linked(Who),
+    /// The anti-cheat reported a player.
+    Cheat {
+        /// Who.
+        player: Who,
+        /// What it said.
+        detail: String,
+    },
+    /// The Superintendent started the server.
+    ServerStarted,
+    /// The Superintendent restarted it on purpose.
+    ServerRestarted,
+    /// An update waits for the game's end there.
+    UpdateWaiting,
+    /// A rules' counter moved, by a count step.
+    Counter {
+        /// Its name.
+        name: String,
+        /// Its value before.
+        before: i64,
+        /// Its value now.
+        now: i64,
+        /// Whose it is, for a player's.
+        player: Option<Who>,
+    },
+    /// A player's vote call held at the vote gate (R10): its caller and target by player ID.
+    VoteGate {
+        /// Who called it.
+        caller: Who,
+        /// Its kind (`kick`).
+        kind: String,
+        /// Whom it's against, for a kick vote.
+        target: Option<Who>,
+        /// The call's number, for `votegate <call> allow|deny`.
+        call: u64,
+    },
+    /// A players' vote ended (R4).
+    VoteEnded {
+        /// Who called it (nobody's ID for one the console called: "the server").
+        caller: Who,
+        /// Its subject's first word.
+        subject: String,
+        /// The rest of the subject (whom a kick vote was against).
+        target: String,
+        /// How it ended.
+        state: super::play::VoteEnd,
+    },
+    /// The server turned a player away as they joined.
+    Refused {
+        /// Who (by ID; their name when the server or Huragok's records give it).
+        player: Who,
+        /// Why, as the server said it.
+        reason: String,
+    },
+    /// A team's score moved past a point: from `before` to `now`.
+    TeamScore {
+        /// The team, as the server names it (`Red`).
+        team: String,
+        /// Its score at the reading before.
+        before: i64,
+        /// Its score now.
+        now: i64,
+    },
+    /// A poll was decided (R5): the answer that won, if any did.
+    PollDecided {
+        /// Its question.
+        question: String,
+        /// The answer that won (none: no answer won).
+        winner: Option<String>,
+    },
 }
 
 impl Moment {
@@ -154,6 +289,19 @@ impl Moment {
             Moment::Medal { player, .. } | Moment::FirstKill { player, .. } | Moment::Kills { player, .. } | Moment::Betrayal { player, .. } => Some(player),
             Moment::Join(player) | Moment::Leave(player) => Some(player),
             Moment::Vote { caller, .. } => Some(caller),
+            Moment::Chat { player, .. }
+            | Moment::Suicide { player }
+            | Moment::TeamChanged { player, .. }
+            | Moment::BackAfter { player, .. }
+            | Moment::OnFor { player, .. }
+            | Moment::RankGiven { player, .. }
+            | Moment::RankTaken { player, .. }
+            | Moment::Cheat { player, .. } => Some(player),
+            Moment::Death { victim, .. } => Some(victim),
+            Moment::FirstJoin(player) | Moment::NewName(player) | Moment::Linked(player) => Some(player),
+            Moment::Counter { player, .. } => player.as_ref(),
+            Moment::VoteGate { caller, .. } | Moment::VoteEnded { caller, .. } => Some(caller),
+            Moment::Refused { player, .. } => Some(player),
             _ => None,
         }
     }
@@ -177,6 +325,26 @@ impl Trigger {
             (Trigger::Empty, Moment::Count { before, now, .. }) => *now == 0 && *before > 0,
             (Trigger::PlayersUpTo { players: n }, Moment::Count { before, now, .. }) => before < n && now >= n,
             (Trigger::PlayersUnder { players: n }, Moment::Count { before, now, .. }) => before >= n && now < n,
+            (Trigger::Death, Moment::Death { .. } | Moment::Suicide { .. }) | (Trigger::Suicide, Moment::Suicide { .. }) => true,
+            (Trigger::TeamChanged, Moment::TeamChanged { .. }) | (Trigger::FirstJoin, Moment::FirstJoin(_)) | (Trigger::NewName, Moment::NewName(_)) => true,
+            (Trigger::BackAfter { days: want }, Moment::BackAfter { days, .. }) => *days >= u64::from(*want),
+            (Trigger::OnFor { minutes: want }, Moment::OnFor { minutes, .. }) => minutes == want,
+            (Trigger::RankGiven { rank: want }, Moment::RankGiven { rank, .. }) => want.is_none_or(|w| w == *rank),
+            (Trigger::RankTaken, Moment::RankTaken { .. }) | (Trigger::Linked, Moment::Linked(_)) | (Trigger::Cheat, Moment::Cheat { .. }) => true,
+            (Trigger::ServerStarted, Moment::ServerStarted) | (Trigger::ServerRestarted, Moment::ServerRestarted) | (Trigger::UpdateWaiting, Moment::UpdateWaiting) => true,
+            (Trigger::Counter { counter, value }, Moment::Counter { name, before, now, .. }) => {
+                counter.name == *name && ((before < value && now >= value) || (before > value && now <= value))
+            }
+            (Trigger::VoteGate { subject: want }, Moment::VoteGate { kind, .. }) => want.as_ref().is_none_or(|w| w == kind),
+            (Trigger::VoteEnded { state: want, subject: wanted }, Moment::VoteEnded { state, subject, .. }) => {
+                want.is_none_or(|w| w == *state) && wanted.as_ref().is_none_or(|w| w == subject)
+            }
+            (Trigger::Refused, Moment::Refused { .. }) => true,
+            (Trigger::TeamScore { score }, Moment::TeamScore { before, now, .. }) => *before < i64::from(*score) && *now >= i64::from(*score),
+            (Trigger::PollAnswered { answer }, Moment::PollDecided { winner, .. }) => {
+                answer.as_ref().is_none_or(|a| winner.as_ref().is_some_and(|w| w.trim().eq_ignore_ascii_case(a)))
+            }
+            // A chat trigger answers only for the rules its words caught: [`super::fired`] reads the hits
             _ => false,
         }
     }
@@ -196,6 +364,8 @@ pub struct Watch {
     pub phase: Option<String>,
     /// Its `server_phase`, as last heard on this link.
     pub server_phase: Option<String>,
+    /// Each team's score, as last read on this link (empty: a free-for-all; none: not read yet).
+    pub scores: Option<Vec<(String, i64)>>,
     /// This game was seen from its start.
     from_start: bool,
     /// Its first kill came already.
@@ -225,14 +395,19 @@ impl Watch {
         match heard {
             Heard::Medal { player, medal } => vec![Moment::Medal { player, medal }],
             Heard::Kill { killer, victim, team_kill } => {
-                let Some(killer) = killer.filter(|k| !(k.id.is_empty() && k.name.is_empty())) else { return Vec::new() };
+                let nobody = victim.id.is_empty() && victim.name.is_empty();
+                let Some(killer) = killer.filter(|k| !(k.id.is_empty() && k.name.is_empty())) else {
+                    // The world killed them (a fall): a suicide, as the game counts it
+                    return if nobody { Vec::new() } else { vec![Moment::Suicide { player: victim }] };
+                };
                 if killer == victim || (!killer.id.is_empty() && killer.id == victim.id) {
-                    return Vec::new(); // a suicide earns nothing
+                    return vec![Moment::Suicide { player: victim }]; // a suicide earns nothing else
                 }
+                let death = (!nobody).then(|| Moment::Death { victim: victim.clone(), killer: Some(killer.clone()) });
                 if team_kill {
-                    return vec![Moment::Betrayal { player: killer, victim }];
+                    return std::iter::once(Moment::Betrayal { player: killer, victim }).chain(death).collect();
                 }
-                let mut out = Vec::new();
+                let mut out: Vec<Moment> = death.into_iter().collect();
                 if self.from_start && !self.first_kill {
                     out.push(Moment::FirstKill { player: killer.clone(), victim: victim.clone() });
                 }
@@ -300,6 +475,17 @@ impl Watch {
                 let before = self.fps.replace(now);
                 vec![Moment::FrameRate { before, now }]
             }
+            Heard::Scores(now) => {
+                // The first reading on a link only knows them; a team new since starts from nothing
+                let before = self.scores.replace(now.clone());
+                let Some(before) = before else { return Vec::new() };
+                now.into_iter()
+                    .filter_map(|(team, score)| {
+                        let was = before.iter().find(|(t, _)| t.eq_ignore_ascii_case(&team)).map_or(0, |(_, s)| *s);
+                        (score > was).then_some(Moment::TeamScore { team, before: was, now: score })
+                    })
+                    .collect()
+            }
         }
     }
 }
@@ -321,11 +507,12 @@ mod tests {
         let mut w = Watch::new();
         assert!(w.hear(Heard::Phase("no_game".into())).is_empty(), "the first phase on a link says nothing");
         assert_eq!(w.hear(Heard::Phase("playing".into())), [Moment::GameStart]);
-        assert_eq!(w.hear(kill(1, 2)), [Moment::FirstKill { player: who(1), victim: who(2) }, Moment::Kills { player: who(1), victim: who(2), kills: 1 }]);
-        assert_eq!(w.hear(kill(1, 3)), [Moment::Kills { player: who(1), victim: who(3), kills: 2 }], "the first only once");
-        assert!(w.hear(Heard::Kill { killer: Some(who(2)), victim: who(2), team_kill: false }).is_empty(), "a suicide");
-        assert!(w.hear(Heard::Kill { killer: None, victim: who(2), team_kill: false }).is_empty(), "the world killed them");
-        assert_eq!(w.hear(Heard::Kill { killer: Some(who(3)), victim: who(4), team_kill: true }), [Moment::Betrayal { player: who(3), victim: who(4) }]);
+        let died = |victim, killer| Moment::Death { victim: who(victim), killer: Some(who(killer)) };
+        assert_eq!(w.hear(kill(1, 2)), [died(2, 1), Moment::FirstKill { player: who(1), victim: who(2) }, Moment::Kills { player: who(1), victim: who(2), kills: 1 }]);
+        assert_eq!(w.hear(kill(1, 3)), [died(3, 1), Moment::Kills { player: who(1), victim: who(3), kills: 2 }], "the first only once");
+        assert_eq!(w.hear(Heard::Kill { killer: Some(who(2)), victim: who(2), team_kill: false }), [Moment::Suicide { player: who(2) }], "a suicide earns nothing else");
+        assert_eq!(w.hear(Heard::Kill { killer: None, victim: who(2), team_kill: false }), [Moment::Suicide { player: who(2) }], "the world killed them");
+        assert_eq!(w.hear(Heard::Kill { killer: Some(who(3)), victim: who(4), team_kill: true }), [Moment::Betrayal { player: who(3), victim: who(4) }, died(4, 3)]);
         assert_eq!(w.kills_of(&who(3).id), None, "a betrayal counts toward nothing");
         assert_eq!(w.hear(Heard::Phase("finished".into())), [Moment::GameEnd]);
         assert_eq!(w.hear(Heard::Phase("no_game".into())), []);
@@ -338,7 +525,7 @@ mod tests {
         let mut w = Watch::new();
         assert!(w.hear(Heard::Phase("playing".into())).is_empty(), "no start seen");
         w.hear(Heard::Tally { id: who(1).id, kills: 9 });
-        assert_eq!(w.hear(kill(1, 2)), [Moment::Kills { player: who(1), victim: who(2), kills: 10 }], "never a first kill (OQ17)");
+        assert_eq!(w.hear(kill(1, 2))[1..], [Moment::Kills { player: who(1), victim: who(2), kills: 10 }], "never a first kill (OQ17)");
         w.hear(Heard::Tally { id: who(1).id, kills: 10 });
         assert_eq!(w.kills_of(&who(1).id), Some(10), "a kill heard since the count was read isn't counted twice");
         assert_eq!(w.hear(Heard::Phase("finished".into())), [Moment::GameEnd], "its end is still an end");

@@ -74,6 +74,7 @@ impl Vergil {
                 muted: false,
                 team: None,
                 service_tag: old.as_ref().and_then(|p| p.service_tag.clone()),
+                device: old.as_ref().and_then(|p| p.device.clone()),
                 alive: None,
                 admin: data.get("admin").and_then(Value::as_bool).unwrap_or(false),
                 joined: cx.clock.wall,
@@ -117,6 +118,17 @@ impl Vergil {
         }
         // A join, as event rules hear it: once recorded with the name (a name kicked for itself never welcomed)
         let came_now = player.came && !player.recorded && !player.name.is_empty();
+        // What this join is to Huragok, read before it's recorded: a first visit, back after a while, a new name
+        let mut facts = super::event_rules::JoinFacts::default();
+        if came_now {
+            let before = self.db("a player", cx.book.player_at(key));
+            let known = self.db("a name", cx.book.knows_name(key, &player.name));
+            if let Some(before) = before {
+                facts.first = before.visits == 0;
+                facts.away_days = (!facts.first).then(|| u64::try_from((player.joined - before.last_seen).max(0) / 86_400).unwrap_or(0));
+                facts.new_name = !facts.first && !known;
+            }
+        }
         if !player.name.is_empty() && !player.recorded {
             if player.came {
                 let result = cx.book.record_join(&player.id, &player.name, player.ip.as_deref(), player.joined);
@@ -144,7 +156,7 @@ impl Vergil {
             }
         }
         if came_now {
-            self.rules_join(cx, server, &player.id, &player.name);
+            self.rules_join(cx, server, &player.id, &player.name, facts);
         }
         if fresh {
             self.keep_on(cx, server, &player, key, exempt);
@@ -157,7 +169,9 @@ impl Vergil {
     /// The server says they're muted, Huragok has no mute of theirs, and their last was lifted before they joined: a
     /// copy this server kept through their rejoin (0.10.12's mutes.json) of a mute lifted while they were away or on
     /// another server, taken off here too, whatever their rank (the audit of 7 December 2026, A6). Never a mute
-    /// Huragok never had, nor one given since they joined.
+    /// Huragok never had, nor one given since they joined, nor an event rule's given since the lift: the server keeps
+    /// one mute a player, so the rule's took the lifted one's place, and it's the rule's own to run out
+    /// (`design/event-rules-next.md`: a rule's act starts no moderation acting).
     fn unmute_lifted(&mut self, cx: &Cx<'_>, server: i64, player: &Player, key: i64) {
         if !player.muted || key == 0 || self.put_back.get(&player.id).is_some_and(|at| cx.clock.mono.duration_since(*at) < super::PUT_BACK_GAP) {
             return;
@@ -166,7 +180,7 @@ impl Vergil {
             return;
         }
         let Some(lifted) = self.db("the mutes", cx.book.last_mute_lifted(key)) else { return };
-        if lifted > player.joined {
+        if lifted > player.joined || self.db("a rule's mute", cx.book.rule_muted_since(key, lifted)) {
             return;
         }
         self.put_back.insert(player.id.clone(), cx.clock.mono);
@@ -310,7 +324,8 @@ impl Vergil {
     // ---- mutes -----------------------------------------------------------------------------------------------------
 
     /// Their mute, put back if the server doesn't have it (it forgets every mute when it restarts, and only mutes
-    /// players who are on). A mute waiting for them starts now they're back. Not twice within 5 s.
+    /// players who are on). A mute waiting for them starts now they're back. Not twice within 5 s. Only Huragok's own
+    /// (`mutes`): an event rule's mute is on the ledger alone, never put back.
     pub(super) fn mute_again(&mut self, cx: &Cx<'_>, server: i64, player: &Player, key: i64, joined: bool) {
         if key == 0 {
             return;
@@ -417,6 +432,9 @@ impl Vergil {
             staff_command = self.staff_command(cx, rank, &word);
             let number = on.as_ref().map_or(0, |p| p.number);
             self.in_game(cx, server, &id, &name, number, rank, &word, rest);
+        } else {
+            // A line of chat (a command isn't): the chat triggers' own matching, never a strike
+            self.rules_chat(cx, server, &id, &name, &channel, &text);
         }
         if staff_command || self.mode(server) == super::Mode::Off || self.settings.exempt.contains(&rank) {
             return;

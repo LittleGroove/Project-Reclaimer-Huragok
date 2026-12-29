@@ -187,7 +187,8 @@ impl Vergil {
             Some(once) => Mover {
                 name: once.by_name.clone(),
                 key: once.by_key,
-                rank: Some(once.by_rank.word().to_owned()),
+                // A rule's (the `balance` step) is the host's rule, never anyone's rank
+                rank: (once.source != "rule").then(|| once.by_rank.word().to_owned()),
                 member: once.by_member.clone(),
                 source: once.source.to_owned(),
                 caller: once.caller.clone(),
@@ -350,5 +351,37 @@ impl Vergil {
             self.server_name(server),
             if on { " (Team balance is on here already.)" } else { "" }
         ));
+    }
+
+    /// The `balance` step of an event rule: team balance once on a server, by the same rules as `!balance`, its moves on
+    /// the ledger as the rule's (source `rule`). What it came to, or why it didn't start.
+    pub(super) fn balance_once_by_rule(&mut self, cx: &Cx<'_>, server: i64, rule: &str) -> Result<String, String> {
+        if let Some(by) = self.servers.get(&server).and_then(|s| s.once.as_ref()).map(|once| once.by_name.clone()) {
+            return Err(format!("skipped: balance once is under way on {} already, asked for by {by}", self.server_name(server)));
+        }
+        let verdict = self.balance_verdict(cx, server, true, true);
+        let words = self.balance_words(server, &verdict);
+        match verdict {
+            Verdict::NoTeams | Verdict::Even(_) | Verdict::ServerBalances(_) | Verdict::Nobody { .. } => return Ok(format!("{words} Nothing to do.")),
+            _ => {}
+        }
+        let name = self.settings.name.clone();
+        if let Some(view) = self.servers.get_mut(&server) {
+            view.once = Some(Once {
+                by_name: name,
+                by_key: None,
+                by_rank: Rank::Player,
+                by_member: None,
+                source: "rule",
+                caller: None,
+                until: cx.clock.mono + ONCE_FOR,
+                moved: Vec::new(),
+            });
+            view.players_at = None;
+        }
+        self.log(Level::Info, Some(server), "balance", format!("rule {rule} started balance once on {}", self.server_name(server)));
+        self.ask_players(server);
+        let counts = verdict.counts().map(said).unwrap_or_default();
+        Ok(format!("balancing once ({counts})"))
     }
 }

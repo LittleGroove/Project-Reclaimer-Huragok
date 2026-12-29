@@ -363,6 +363,9 @@ pub struct Unit {
     for_discord: Vec<(&'static str, Value)>,
     /// What the updates need to hear, until the fleet takes it.
     for_updates: Vec<ForUpdates>,
+    /// Its starts (false) and restarts on purpose (true) since the event rules were last told (`server_started`,
+    /// `server_restarted`).
+    for_rules: Vec<bool>,
     /// The version it runs, as its console or status.json last said it.
     pub version: Option<String>,
     /// Where its films go, when it records them, as last read from its dedicated.toml (read again each minute).
@@ -498,6 +501,7 @@ impl Unit {
             held: None,
             for_discord: Vec::new(),
             for_updates: Vec::new(),
+            for_rules: Vec::new(),
             version: None,
             films: std::cell::RefCell::new(None),
             skips: warnings::Skips::default(),
@@ -1110,6 +1114,11 @@ impl Unit {
             _ => {}
         }
         self.for_discord.push((event.name(), superintendent_news(&event)));
+        match &event {
+            Event::Ready { .. } => self.for_rules.push(false),
+            Event::Restarted { .. } => self.for_rules.push(true),
+            _ => {}
+        }
         match &event {
             Event::GameRestarted { reason, .. } => self.for_updates.push(ForUpdates::GameRestarted(reason.clone())),
             Event::Starting { .. } => self.for_updates.push(ForUpdates::Started),
@@ -1929,6 +1938,11 @@ impl Unit {
     /// What the updates need to hear, taken.
     pub fn take_for_updates(&mut self) -> Vec<ForUpdates> {
         std::mem::take(&mut self.for_updates)
+    }
+
+    /// Its starts and restarts since the event rules were last told: true for a restart on purpose.
+    pub fn take_for_rules(&mut self) -> Vec<bool> {
+        std::mem::take(&mut self.for_rules)
     }
 
     /// The program file a self-update left beside its program (`project-reclaimer.exe.old`), removed now it's stopped

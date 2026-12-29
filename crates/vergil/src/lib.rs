@@ -77,7 +77,8 @@ pub use time::{Given, TimeError, describe_time, parse_time, short_time, time_fir
 pub use book::Book;
 pub use engine::{
     AppealNote, Answer, Ask, BotAsk, BotCommand, Clock, Cx, Down, Effect, Job, Level, Line, LocalReply, Member, Mode as VergilMode, NoFiles, RankChange, RestartAsk, RolesPut, RuleAnswer,
-    RuleBy, RuleEdit, RuleShown, RulesView, RunShown, ServerFiles, ServerRoles, ServerShown, Settings, Trial, Tried, Vergil, VoiceFile, confirm_why, rules_view,
+    RuleBy, RuleEdit, RuleShown, RulesView, RunShown, ServerFiles, ServerRoles, ServerShown, Settings, Trial, Tried, Vergil, VoiceFile, confirm_why, gate_note, rules_view,
+    rules_view_at, CounterShown, GATE_LINES, MarkShown, STORE_SHOWN,
     server_mode,
 };
 pub use rank::Rank;

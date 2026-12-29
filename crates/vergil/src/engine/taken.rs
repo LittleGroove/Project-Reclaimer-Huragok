@@ -25,6 +25,12 @@ use crate::who::{acting_name, by_a_person, from_console, who};
 /// A caller is told why their vote went at most this often.
 const TELL_GAP: Duration = Duration::from_secs(30);
 
+/// Whether an engine number (digits, as `players` gives `engine_id`) is the one a vote's tag names: its hex digits start
+/// with the tag (0.10.15 shows the first three, upper case: R15).
+fn engine_tagged(engine: &str, tag: &str) -> bool {
+    engine.trim().parse::<u64>().is_ok_and(|n| format!("{n:x}").starts_with(tag) || format!("{n:016x}").starts_with(tag))
+}
+
 /// How an action the server announced came: through the console (not a player named like it: `names` are who's on
 /// that server), a vote, the server itself, or an admin in game.
 fn source_of<'a>(by: &str, names: impl IntoIterator<Item = &'a str>) -> &'static str {
@@ -56,6 +62,11 @@ impl Vergil {
         match name {
             "kick" => {
                 if id.is_empty() || self.echo(cx, server, EchoKind::Kick, &id) {
+                    return;
+                }
+                // One of Huragok's own (a rule's, a name's) announced after its echo ran out, a server frozen past it: as
+                // a mute in Huragok's name is, never taken in as someone's (the readers' audit, 29 December 2026)
+                if acting_name(&by) == self.settings.name {
                     return;
                 }
                 let spreads = self.spreads(cx, server, &by, &id);
@@ -311,7 +322,19 @@ impl Vergil {
             return exact;
         }
         let named: Vec<(String, String)> = players.iter().filter(|(_, n)| casefold(n) == casefold(base)).cloned().collect();
-        let picked: Vec<(String, String)> = named.iter().filter(|(id, _)| id.starts_with(&suffix.to_lowercase())).cloned().collect();
+        // The tag is the first hex digits of the player's `engine_id` (checked on 0.10.15, 29 December 2026: R15), so it
+        // tells apart two players who share a name; a player ID's start is kept as the older reading
+        let tag = suffix.to_lowercase();
+        let engines = self.servers.get(&server).map(|s| &s.engines);
+        let by_engine: Vec<(String, String)> = named
+            .iter()
+            .filter(|(id, _)| engines.is_some_and(|e| e.iter().any(|(engine, who)| who.id == *id && engine_tagged(engine, &tag))))
+            .cloned()
+            .collect();
+        if by_engine.len() == 1 {
+            return by_engine;
+        }
+        let picked: Vec<(String, String)> = named.iter().filter(|(id, _)| id.starts_with(&tag)).cloned().collect();
         if picked.len() == 1 { picked } else { named }
     }
 

@@ -9,10 +9,12 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use super::blocks::{Place, Step, Trigger, Where};
-use super::conditions::World;
+use super::conditions::{World, day_key};
+use super::parts::{Change, Counter, Silence, Voice, seconds_word};
+use super::store::{CounterKey, MarkKey};
 use super::timers::{Firing, at_in};
 use super::watch::Who;
-use super::words::{MESSAGE_MOST, hidden};
+use super::words::{COUNT_PREFIX, MESSAGE_MOST, hidden};
 use super::EventRule;
 use crate::rank::Rank;
 
@@ -45,7 +47,21 @@ pub fn made_up(rule: &EventRule, server: i64) -> (Firing, Option<u32>) {
         Trigger::Down { seconds } => firing.down = Some(u64::from(*seconds)),
         Trigger::FrameRateUnder { fps: under } => fps = Some(under.saturating_sub(1)),
         Trigger::FrameRateBack { fps: back } => fps = Some(*back),
+        Trigger::Death => firing.killer = Some(Who::new("", "Example Killer")),
+        Trigger::Chat { words, .. } => firing.words = words.first().map(|w| w.trim_matches('*').to_owned()),
+        Trigger::BackAfter { days } => firing.away = Some(u64::from(*days)),
+        Trigger::RankGiven { rank } => firing.rank = Some(rank.unwrap_or(Rank::Member)),
+        Trigger::RankTaken => firing.rank = Some(Rank::Member),
+        Trigger::Cheat => firing.reason = Some("blocked: an example of what the anti-cheat says".to_owned()),
+        // A made-up call can't be answered: the server has none waiting (its answer step says so)
+        Trigger::VoteGate { .. } | Trigger::VoteEnded { .. } => firing.target = Some("Example Target".to_owned()),
+        Trigger::Refused => firing.reason = Some("an example of why the server turns someone away".to_owned()),
+        Trigger::TeamScore { .. } => firing.team = Some("Red".to_owned()),
+        Trigger::PollAnswered { answer } => firing.answer = Some(answer.clone().unwrap_or_else(|| "Example Answer".to_owned())),
         _ => {}
+    }
+    if matches!(rule.when, Trigger::Death | Trigger::Suicide) {
+        firing.victim = firing.player.clone();
     }
     (firing, fps)
 }
@@ -111,8 +127,163 @@ pub enum Planned {
         /// Each placeholder's value, as it came.
         values: BTreeMap<String, String>,
     },
+    /// A player kicked by a rule: kept out this long by the server (none: nobody kept out, the console's `0`).
+    Kick {
+        /// The server.
+        server: i64,
+        /// Whom.
+        player: Who,
+        /// Kept out this long; none: not at all.
+        seconds: Option<u32>,
+        /// Why, filled in.
+        reason: String,
+    },
+    /// A player muted on a server by a rule.
+    Mute {
+        /// The server.
+        server: i64,
+        /// Whom.
+        player: Who,
+        /// What's silenced.
+        silence: Silence,
+        /// How long; none: as long as the server keeps it.
+        seconds: Option<u32>,
+        /// Why, filled in.
+        reason: String,
+    },
+    /// A staff note on a player's record.
+    Note {
+        /// Whom.
+        player: Who,
+        /// The note, filled in.
+        text: String,
+    },
+    /// Team balance run once on a server.
+    Balance {
+        /// The server.
+        server: i64,
+    },
+    /// A voice key switched on a server.
+    Voice {
+        /// The server.
+        server: i64,
+        /// Which.
+        voice: Voice,
+        /// On or off.
+        on: bool,
+        /// Back after this many minutes; none: it stays.
+        minutes: Option<u32>,
+    },
+    /// A rules' counter changed: which value, in which period, how; whose it is for a counter trigger.
+    Count {
+        /// The counter, as the rule names it.
+        counter: Counter,
+        /// Which value.
+        key: CounterKey,
+        /// The period it counts in.
+        period: String,
+        /// How.
+        change: Change,
+        /// Whose, for a player's.
+        player: Option<Who>,
+        /// The firing came from a count step: this count fires no counter trigger.
+        from_count: bool,
+    },
+    /// A rules' mark put on, for so long (none: for good).
+    Mark {
+        /// Which.
+        key: MarkKey,
+        /// How long.
+        seconds: Option<u32>,
+    },
+    /// A rules' mark taken off.
+    Unmark {
+        /// Which.
+        key: MarkKey,
+    },
+    /// A line everyone on a server reads, in a colour of its own (`say --color`, R7).
+    Coloured {
+        /// The server.
+        server: i64,
+        /// The line, filled in.
+        text: String,
+        /// `#rrggbb`.
+        color: String,
+    },
+    /// What a tier C step (or a poll) sends a server's console: the step's kind (the version guard's), its commands in
+    /// order, each its word and arguments, and how a run names it.
+    Console {
+        /// The server.
+        server: i64,
+        /// The step's kind.
+        kind: &'static str,
+        /// Each command: its word, then its arguments.
+        commands: Vec<Vec<String>>,
+        /// In a few words.
+        said: String,
+    },
+    /// A call at the vote gate answered (`votegate <call> allow|deny [reason]`).
+    Gate {
+        /// The server.
+        server: i64,
+        /// The call.
+        call: u64,
+        /// Let through (else turned down).
+        allow: bool,
+        /// What its caller reads, for a call turned down.
+        reason: String,
+    },
+    /// A live setting changed (R13): which (what goes back at a restart), the command, whether it goes back.
+    Live {
+        /// The server.
+        server: i64,
+        /// The step's kind.
+        kind: &'static str,
+        /// The setting: `name`, `max_ping`, `team_count`, `joins`, or a weight's `weight map guardian`.
+        setting: String,
+        /// The command: its word, then its arguments.
+        command: Vec<String>,
+        /// What it was goes back at the server's next start or restart (its rule's switch).
+        reset: bool,
+        /// In a few words.
+        said: String,
+    },
+    /// A vote called by the console (`startvote`): a kick vote against a player.
+    StartVote {
+        /// The server.
+        server: i64,
+        /// One of [`super::play::START_VOTES`].
+        vote: String,
+        /// Whom a kick vote is against.
+        player: Option<Who>,
+    },
+    /// A restart asked of the Superintendent, on purpose.
+    Restart {
+        /// The server.
+        server: i64,
+        /// Once this game ends (else once nobody is on).
+        after_game: bool,
+    },
+    /// A Discord direct message to a player's linked account, through the bot.
+    Dm {
+        /// Whom.
+        player: Who,
+        /// The message, filled in (as a dry run shows it).
+        text: String,
+        /// The rule's own words, placeholders and all: the bot fills them in itself, as a post's.
+        template: String,
+        /// Each placeholder's value, as it came.
+        values: BTreeMap<String, String>,
+    },
     /// A step that came to nothing as it was planned, and why ("tell the staff: nobody of that rank is on").
     Nothing(String),
+}
+
+/// A mark's key, as a run names it: `kick_voted on 0123abcd… about 4567cdef…`.
+fn mark_words(key: &MarkKey) -> String {
+    let short = |id: &str| id.chars().take(8).collect::<String>();
+    let about = if key.about.is_empty() { String::new() } else { format!(" about {}", short(&key.about)) };
+    format!("{} on {}{about}", key.name, short(&key.player))
 }
 
 impl Planned {
@@ -126,6 +297,32 @@ impl Planned {
             Planned::Move { server, player, team } => format!("move {} to {} team on {}", shown(player), titled(team), world.name(*server)),
             Planned::Wait { seconds } => format!("wait {seconds} s"),
             Planned::Post { .. } => "post to Discord".to_owned(),
+            Planned::Kick { server, player, seconds: None, .. } => format!("kick {} on {}", shown(player), world.name(*server)),
+            Planned::Kick { server, player, seconds: Some(s), .. } => format!("kick {} for {} on {}", shown(player), seconds_word(*s), world.name(*server)),
+            Planned::Mute { server, player, silence, seconds, .. } => {
+                let time = seconds.map(|s| format!(" for {}", seconds_word(s))).unwrap_or_default();
+                format!("mute {} ({}){time} on {}", shown(player), silence.word(), world.name(*server))
+            }
+            Planned::Note { player, .. } => format!("note on {}'s record", shown(player)),
+            Planned::Balance { server } => format!("balance the teams on {}", world.name(*server)),
+            Planned::Voice { server, voice, on, minutes } => {
+                let back = minutes.map(|m| format!(" for {}", seconds_word(m * 60))).unwrap_or_default();
+                format!("turn {} {}{back} on {}", voice.said(), if *on { "on" } else { "off" }, world.name(*server))
+            }
+            Planned::Count { counter, change, .. } => format!("count {} {}", counter.name, change.word()),
+            Planned::Mark { key, seconds } => format!("mark {}{}", mark_words(key), seconds.map(|s| format!(" for {}", seconds_word(s))).unwrap_or_else(|| " for good".to_owned())),
+            Planned::Unmark { key } => format!("unmark {}", mark_words(key)),
+            Planned::Coloured { server, color, .. } => format!("say on {} in {color}", world.name(*server)),
+            Planned::Console { server, said, .. } | Planned::Live { server, said, .. } => format!("{said} on {}", world.name(*server)),
+            Planned::Gate { server, call, allow: true, .. } => format!("allow call {call} on {}", world.name(*server)),
+            Planned::Gate { server, call, allow: false, .. } => format!("deny call {call} on {}", world.name(*server)),
+            Planned::StartVote { server, vote, player } => match player {
+                Some(player) => format!("call a kick vote on {} on {}", shown(player), world.name(*server)),
+                None => format!("call a {vote} vote on {}", world.name(*server)),
+            },
+            Planned::Restart { server, after_game: true } => format!("restart {} after this game", world.name(*server)),
+            Planned::Restart { server, after_game: false } => format!("restart {} once it's empty", world.name(*server)),
+            Planned::Dm { player, .. } => format!("message {} on Discord", shown(player)),
             Planned::Nothing(why) => why.clone(),
         }
     }
@@ -133,7 +330,15 @@ impl Planned {
     /// In full, as a dry run shows it: what's said or posted where, in its words.
     pub fn told(&self, world: &World<'_>) -> String {
         match self {
-            Planned::Say { text, .. } | Planned::Tell { text, .. } => format!("{}: “{text}”", self.words(world)),
+            Planned::Say { text, .. } | Planned::Tell { text, .. } | Planned::Note { text, .. } => format!("{}: “{text}”", self.words(world)),
+            Planned::Kick { reason, .. } | Planned::Mute { reason, .. } => format!("{}: “{reason}”", self.words(world)),
+            Planned::Coloured { text, .. } | Planned::Dm { text, .. } => format!("{}: “{text}”", self.words(world)),
+            Planned::Gate { reason, allow: false, .. } => format!("{}: “{reason}”", self.words(world)),
+            Planned::Console { commands, .. } => format!("{} (the console's {})", self.words(world), commands.iter().map(|c| c.join(" ")).collect::<Vec<_>>().join(", then ")),
+            Planned::Live { command, reset, .. } => {
+                let restart = if *reset { "put back at its next restart" } else { "kept through a restart" };
+                format!("{} (the console's {}; {restart})", self.words(world), command.join(" "))
+            }
             Planned::Post { channel, text, .. } => format!("post in Discord's channel {channel}: “{text}”"),
             other => other.words(world),
         }
@@ -141,7 +346,7 @@ impl Planned {
 
     /// Whether it's a line of chat (the chat limit counts it).
     pub fn chat(&self) -> bool {
-        matches!(self, Planned::Say { .. } | Planned::Tell { .. })
+        matches!(self, Planned::Say { .. } | Planned::Tell { .. } | Planned::Coloured { .. })
     }
 }
 
@@ -274,6 +479,15 @@ pub fn values(rule: &EventRule, firing: &Firing, world: &World<'_>) -> HashMap<&
     if let Some(s) = here {
         v.insert("map", s.map.clone());
         v.insert("mode", s.mode.clone());
+        if let Some(next) = &s.next {
+            v.insert("next", next.clone());
+        }
+    }
+    if let Some(team) = &firing.team {
+        v.insert("team", titled(&team.to_lowercase()));
+    }
+    if let Some(answer) = &firing.answer {
+        v.insert("answer", answer.clone());
     }
     if let Some(fps) = here.and_then(|s| s.fps) {
         v.insert("fps", fps.to_string());
@@ -309,7 +523,55 @@ pub fn values(rule: &EventRule, firing: &Firing, world: &World<'_>) -> HashMap<&
     if let Some(down) = firing.down {
         v.insert("down", crate::time::describe_time(down.max(1)));
     }
+    v.insert("date", day_key(world.wall, &world.zone));
+    if let Some(killer) = &firing.killer {
+        v.insert("killer", shown(killer));
+    }
+    if let Some(reason) = &firing.reason {
+        v.insert("reason", reason.clone());
+    }
+    if let Some(words) = &firing.words {
+        v.insert("words", words.clone());
+    }
+    if let Some(player) = firing.player.as_ref().filter(|p| !p.id.is_empty()) {
+        v.insert("player_id", player.id.clone());
+        v.insert("rank", world.player_rank.said().to_owned());
+    }
+    if let Some(p) = &world.player {
+        if let Some(team) = &p.team {
+            v.insert("team", titled(team));
+        }
+        if p.visits > 0 {
+            v.insert("visits", p.visits.to_string());
+        }
+        if let Some(first) = p.first_seen {
+            v.insert("first_seen", day_key(first, &world.zone));
+        }
+        if let Some(tally) = p.tally {
+            v.insert("deaths", tally.deaths.to_string());
+            v.insert("kd", format!("{:.2}", f64::from(tally.kills) / f64::from(tally.deaths.max(1))));
+        }
+    }
+    if let Some(until) = world.left.get() {
+        v.insert("left", until.map_or_else(|| "for good".to_owned(), |t| crate::time::describe_time(u64::try_from(t - world.wall).unwrap_or(0).max(1))));
+    }
     v
+}
+
+/// A counter's value for `{count:<name>}`: the counter as this rule names it, else as any rule does (they all agree),
+/// with what this rule's own count steps before it have counted (`counted`).
+fn count_value(name: &str, rule: &EventRule, firing: &Firing, world: &World<'_>, counted: &HashMap<CounterKey, i64>) -> Option<String> {
+    let counter = super::counters_of(rule).into_iter().find(|c| c.name == name).or_else(|| world.counter_defs.iter().find(|c| c.name == name))?;
+    let (key, _) = world.counter_key(counter, firing)?;
+    Some(counted.get(&key).copied().unwrap_or_else(|| world.counter_value(counter, firing)).to_string())
+}
+
+/// Whether a rule may act on a player in game (kick, mute, move them): never on staff (safety 1), a moderator or above
+/// by Huragok's ranks, or the server's own admin. Why not, if not.
+fn staff_kept(player: &Who, server: i64, world: &World<'_>) -> Option<String> {
+    let on = world.server(server).and_then(|s| s.on.iter().find(|p| p.id == player.id));
+    let staff = on.map_or(world.player_rank >= Rank::Moderator, |p| p.staff() || world.player_rank >= Rank::Moderator);
+    staff.then(|| format!("skipped: {} is staff, and a rule never acts on staff", shown(player)))
 }
 
 /// The servers a line goes to: this one (up or not: carrying it out says so), or each up now.
@@ -334,18 +596,37 @@ fn where_words(to: Where) -> &'static str {
 /// A firing of a rule, planned: each step in order becomes what it sends (a step that reaches several servers or
 /// players is one planned step each), or why it sends nothing. `turns` moves each `say_in_turn` on.
 pub fn plan(rule: &EventRule, firing: &Firing, world: &World<'_>, turns: &mut Turns) -> Vec<Planned> {
+    plan_steps(rule, &rule.then, 0, firing, world, turns)
+}
+
+/// A firing whose conditions didn't hold, planned: its OTHERWISE steps, as [`plan`] plans THEN's. Their turns are kept
+/// apart from THEN's (each step's place counted after THEN's last).
+pub fn plan_otherwise(rule: &EventRule, firing: &Firing, world: &World<'_>, turns: &mut Turns) -> Vec<Planned> {
+    plan_steps(rule, &rule.otherwise, rule.then.len(), firing, world, turns)
+}
+
+fn plan_steps(rule: &EventRule, steps: &[Step], first: usize, firing: &Firing, world: &World<'_>, turns: &mut Turns) -> Vec<Planned> {
     let values = values(rule, firing, world);
-    let filled = |text: &str| fill(text, |name| values.get(name).cloned());
+    // What this rule's count steps have counted so far: a step after one reads the value it left
+    let counted: std::cell::RefCell<HashMap<CounterKey, i64>> = std::cell::RefCell::new(HashMap::new());
+    let filled = |text: &str| {
+        fill(text, |name| values.get(name).cloned().or_else(|| name.strip_prefix(COUNT_PREFIX).and_then(|c| count_value(&c.to_lowercase(), rule, firing, world, &counted.borrow()))))
+    };
     let here = firing.server;
+    let player = firing.player.as_ref().filter(|p| !p.id.is_empty());
     let mut out = Vec::new();
-    for (index, step) in rule.then.iter().enumerate() {
+    for (place, step) in steps.iter().enumerate() {
+        let index = first + place;
         match step {
-            Step::Say { to, text } => {
+            Step::Say { to, text, color } => {
                 let servers = places(*to, here, world);
                 if servers.is_empty() {
                     out.push(Planned::Nothing(format!("say on {}: none is up", where_words(*to))));
                 }
-                out.extend(servers.into_iter().map(|server| Planned::Say { server, text: filled(text) }));
+                out.extend(servers.into_iter().map(|server| match color {
+                    Some(color) => Planned::Coloured { server, text: filled(text), color: color.clone() },
+                    None => Planned::Say { server, text: filled(text) },
+                }));
             }
             Step::SayInTurn { to, texts } => {
                 let servers = places(*to, here, world);
@@ -383,9 +664,71 @@ pub fn plan(rule: &EventRule, firing: &Firing, world: &World<'_>, turns: &mut Tu
             }
             Step::CancelVote => out.push(Planned::CancelVote { server: here }),
             Step::Shuffle => out.push(Planned::Shuffle { server: here }),
-            Step::MovePlayer { team } => match firing.player.as_ref().filter(|p| !p.id.is_empty()) {
-                Some(player) => out.push(Planned::Move { server: here, player: player.clone(), team: team.clone() }),
+            Step::MovePlayer { team } => match player {
+                Some(player) => match staff_kept(player, here, world) {
+                    Some(why) => out.push(Planned::Nothing(format!("move the player: {why}"))),
+                    None => out.push(Planned::Move { server: here, player: player.clone(), team: team.clone() }),
+                },
                 None => out.push(Planned::Nothing("move the player: no player to move".to_owned())),
+            },
+            Step::Kick { reason } | Step::KickFor { reason, .. } => {
+                let seconds = if let Step::KickFor { seconds, .. } = step { Some(*seconds) } else { None };
+                match player {
+                    Some(player) => match staff_kept(player, here, world) {
+                        Some(why) => out.push(Planned::Nothing(format!("kick the player: {why}"))),
+                        None => out.push(Planned::Kick { server: here, player: player.clone(), seconds, reason: filled(reason) }),
+                    },
+                    None => out.push(Planned::Nothing("kick the player: no player to kick".to_owned())),
+                }
+            }
+            Step::Mute { silence, seconds, reason } => match player {
+                Some(player) => match staff_kept(player, here, world) {
+                    Some(why) => out.push(Planned::Nothing(format!("mute the player: {why}"))),
+                    None => out.push(Planned::Mute { server: here, player: player.clone(), silence: *silence, seconds: *seconds, reason: filled(reason) }),
+                },
+                None => out.push(Planned::Nothing("mute the player: no player to mute".to_owned())),
+            },
+            Step::SayRandom { to, texts } => {
+                let servers = places(*to, here, world);
+                if servers.is_empty() {
+                    out.push(Planned::Nothing(format!("say on {}: none is up", where_words(*to))));
+                }
+                let pick = world.roll() as usize % texts.len().max(1);
+                out.extend(servers.into_iter().map(|server| Planned::Say { server, text: filled(&texts[pick]) }));
+            }
+            Step::Note { text } => match player {
+                Some(player) => out.push(Planned::Note { player: player.clone(), text: filled(text) }),
+                None => out.push(Planned::Nothing("note: no player to note".to_owned())),
+            },
+            Step::Balance => out.push(Planned::Balance { server: here }),
+            Step::Voice { voice, on, minutes } => out.push(Planned::Voice { server: here, voice: *voice, on: *on, minutes: *minutes }),
+            Step::Count { counter, change } => match world.counter_key(counter, firing) {
+                Some((key, period)) => {
+                    let before = counted.borrow().get(&key).copied().unwrap_or_else(|| world.counter_value(counter, firing));
+                    counted.borrow_mut().insert(key.clone(), change.apply(before));
+                    let whose = match counter.of {
+                        super::parts::CounterOf::Each(someone) => match someone {
+                            super::parts::Someone::Player => firing.player.clone(),
+                            super::parts::Someone::Killer => firing.killer.clone(),
+                            super::parts::Someone::Victim => firing.victim.clone(),
+                            super::parts::Someone::Target => world.target.as_ref().map(|(id, _)| Who::new(id, firing.target.as_deref().unwrap_or(""))),
+                        },
+                        _ => None,
+                    };
+                    out.push(Planned::Count { counter: counter.clone(), key, period, change: *change, player: whose, from_count: firing.from_count });
+                }
+                None => out.push(Planned::Nothing(format!("count {}: nobody it's counted for", counter.name))),
+            },
+            Step::Mark { mark, whom, seconds, here: this_server } => match world.ids_of(*whom, firing) {
+                Some((on, about)) => out.push(Planned::Mark {
+                    key: MarkKey { name: mark.clone(), player: on, about, server: if *this_server { here } else { 0 } },
+                    seconds: *seconds,
+                }),
+                None => out.push(Planned::Nothing(format!("mark {mark}: {} isn't one player Huragok can name here", whom.said()))),
+            },
+            Step::Unmark { mark, whom, here: this_server } => match world.ids_of(*whom, firing) {
+                Some((on, about)) => out.push(Planned::Unmark { key: MarkKey { name: mark.clone(), player: on, about, server: if *this_server { here } else { 0 } } }),
+                None => out.push(Planned::Nothing(format!("unmark {mark}: {} isn't one player Huragok can name here", whom.said()))),
             },
             Step::Wait { seconds } => out.push(Planned::Wait { seconds: *seconds }),
             Step::Post { channel, text } => out.push(Planned::Post {
@@ -394,9 +737,135 @@ pub fn plan(rule: &EventRule, firing: &Firing, world: &World<'_>, turns: &mut Tu
                 template: text.clone(),
                 values: values.iter().map(|(name, value)| ((*name).to_owned(), value.clone())).collect(),
             }),
+            Step::Poll { seconds, question, answers } => {
+                // An answer never runs a command: a `|` a placeholder filled in is made a `/`
+                let mut command = vec!["poll".to_owned(), filled(question)];
+                command.extend(answers.iter().map(|a| filled(a).replace('|', "/")));
+                command.push(seconds.to_string());
+                out.push(Planned::Console { server: here, kind: "poll", commands: vec![command], said: format!("open a poll for {seconds} s") });
+            }
+            Step::Dm { text } => match player {
+                Some(player) => out.push(Planned::Dm {
+                    player: player.clone(),
+                    text: filled(text),
+                    template: text.clone(),
+                    values: values.iter().map(|(name, value)| ((*name).to_owned(), value.clone())).collect(),
+                }),
+                None => out.push(Planned::Nothing("message the player on Discord: no player to message".to_owned())),
+            },
+            Step::AllowVote | Step::DenyVote { .. } => {
+                let reason = if let Step::DenyVote { reason } = step { filled(reason) } else { String::new() };
+                match firing.call {
+                    Some(call) => out.push(Planned::Gate { server: here, call, allow: matches!(step, Step::AllowVote), reason }),
+                    None => out.push(Planned::Nothing(format!("{}: no call waits at the vote gate (a dry run makes one up)", step.kind()))),
+                }
+            }
+            Step::StartVote { vote } if vote == "kick" => match player {
+                Some(player) => match staff_kept(player, here, world) {
+                    Some(why) => out.push(Planned::Nothing(format!("call a kick vote on the player: {why}"))),
+                    None => out.push(Planned::StartVote { server: here, vote: vote.clone(), player: Some(player.clone()) }),
+                },
+                None => out.push(Planned::Nothing("call a kick vote on the player: no player".to_owned())),
+            },
+            Step::StartVote { vote } => out.push(Planned::StartVote { server: here, vote: vote.clone(), player: None }),
+            Step::RestartWhenEmpty | Step::RestartAfterGame => out.push(Planned::Restart { server: here, after_game: matches!(step, Step::RestartAfterGame) }),
+            Step::ServerName { .. } | Step::MaxPing { .. } | Step::TeamCount { .. } | Step::Joins { .. } | Step::Weight { .. } => {
+                let (setting, command, said) = live_of(step, &filled);
+                out.push(Planned::Live { server: here, kind: step.kind(), setting, command, reset: rule.reset_at_restart, said });
+            }
+            other => {
+                let (commands, said) = console_of(other, world);
+                out.push(Planned::Console { server: here, kind: other.kind(), commands, said });
+            }
         }
     }
     out
+}
+
+/// A game's words as a command's arguments: its map, then its mode if it has one.
+fn game_args(game: &super::play::Game) -> Vec<String> {
+    std::iter::once(game.map.clone()).chain(game.mode.clone()).collect()
+}
+
+/// A live setting's step: its setting's key, its command, and its words.
+fn live_of(step: &Step, filled: &dyn Fn(&str) -> String) -> (String, Vec<String>, String) {
+    let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<String>>();
+    match step {
+        Step::ServerName { text } => {
+            let name = filled(text);
+            ("name".to_owned(), vec!["servername".to_owned(), name.clone()], format!("rename the server “{name}”"))
+        }
+        Step::MaxPing { ms: Some(ms) } => ("max_ping".to_owned(), vec!["maxping".to_owned(), ms.to_string()], format!("limit pings to {ms} ms")),
+        Step::MaxPing { ms: None } => ("max_ping".to_owned(), words(&["maxping", "off"]), "lift the ping limit".to_owned()),
+        Step::TeamCount { teams } => ("team_count".to_owned(), vec!["teamcount".to_owned(), teams.to_string()], format!("deal {teams} teams")),
+        Step::Joins { open } => {
+            let word = if *open { "open" } else { "closed" };
+            ("joins".to_owned(), words(&["joins", word]), format!("joins {word}"))
+        }
+        Step::Weight { of, name, mode, weight } => {
+            let mut command = vec!["weight".to_owned(), of.clone(), name.clone()];
+            command.extend(mode.clone());
+            command.push(weight.map_or_else(|| "reset".to_owned(), |w| w.to_string()));
+            let whose = match mode {
+                Some(mode) => format!("{mode} on {name}"),
+                None => name.clone(),
+            };
+            let setting = format!("weight {of} {}", whose.to_lowercase());
+            let said = match weight {
+                Some(w) => format!("weigh {whose} {w}"),
+                None => format!("put {whose}'s weight back"),
+            };
+            (setting, command, said)
+        }
+        other => (other.kind().to_owned(), Vec::new(), other.kind().to_owned()),
+    }
+}
+
+/// A tier C console step's commands, in order, and its words (a `load` is `nextmap` then `endgame`: research R11 saw
+/// `load` leave a game going).
+fn console_of(step: &Step, world: &World<'_>) -> (Vec<Vec<String>>, String) {
+    let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<String>>();
+    match step {
+        Step::PassVote => (vec![words(&["passvote"])], "pass the vote".to_owned()),
+        Step::NextMap { game: Some(game) } => {
+            let mut command = vec!["nextmap".to_owned()];
+            command.extend(game_args(game));
+            (vec![command], format!("set {} next", game.said()))
+        }
+        Step::NextMap { game: None } => (vec![words(&["nextmap", "clear"])], "take the next game off the queue".to_owned()),
+        Step::QueueAdd { game } => {
+            let mut command = words(&["queue", "add"]);
+            command.extend(game_args(game));
+            (vec![command], format!("queue {}", game.said()))
+        }
+        Step::QueueClear => (vec![words(&["queue", "clear"])], "clear the queue".to_owned()),
+        Step::Load { game } => {
+            let mut next = vec!["nextmap".to_owned()];
+            next.extend(game_args(game));
+            (vec![next, words(&["endgame"])], format!("play {} now", game.said()))
+        }
+        Step::Next => (vec![words(&["next"])], "play the rotation's next game now".to_owned()),
+        Step::Replay => (vec![words(&["replay"])], "play this game again".to_owned()),
+        Step::EndRound => (vec![words(&["endround"])], "end the round".to_owned()),
+        Step::EndGame => (vec![words(&["endgame"])], "end the game".to_owned()),
+        Step::Forge { switch, value } => {
+            let mut command = vec!["mapswitch".to_owned(), switch.clone()];
+            command.extend(value.split_whitespace().map(str::to_owned));
+            (vec![command], format!("switch Forge's {switch} {value}"))
+        }
+        Step::SaveState => (vec![words(&["state", "save"])], "save the server's state".to_owned()),
+        Step::SaveForge { name } => {
+            let whole = match name {
+                Some(name) => super::play::save_name(name).unwrap_or_else(|_| format!("{}{name}", super::play::SAVE_PREFIX)),
+                None => {
+                    let at = at_in(world.wall, &world.zone);
+                    format!("{}{} {:02}.{:02}", super::play::SAVE_PREFIX, day_key(world.wall, &world.zone), at.hour, at.minute)
+                }
+            };
+            (vec![vec!["forge".to_owned(), "save".to_owned(), whole.clone()]], format!("save the Forge map as {whole}"))
+        }
+        other => (Vec::new(), other.kind().to_owned()),
+    }
 }
 
 #[cfg(test)]
@@ -420,6 +889,7 @@ mod tests {
                 mode: "Team Slayer".into(),
                 on: vec![on("a", "Ann", Rank::Player, false), on("m", "Mo", Rank::Moderator, false)],
                 teams: None,
+                ..ServerNow::default()
             },
             ServerNow { id: 2, name: "Bravo".into(), up: true, count: Some(1), slots: Some(8), on: vec![on("x", "Xan", Rank::Member, true)], ..ServerNow::default() },
             ServerNow { id: 3, name: "Charlie".into(), up: false, ..ServerNow::default() },
@@ -430,7 +900,7 @@ mod tests {
     const FRIDAY: i64 = 1_796_414_700;
 
     fn world(servers: &[ServerNow]) -> World<'_> {
-        World { servers, player_rank: Rank::Player, player_tally: None, wall: FRIDAY, zone: TimeZone::UTC }
+        World::new(servers, FRIDAY, TimeZone::UTC, 7)
     }
 
     fn rule(then: Vec<Step>) -> EventRule {
@@ -445,7 +915,7 @@ mod tests {
     fn placeholders_are_filled_cleaned_and_the_line_cut() {
         let servers = servers();
         let w = world(&servers);
-        let said = plan(&rule(vec![Step::Say { to: Where::Here, text: "Hi {player}: {players}/{slots} on {server}, {map} {mode}, {fps} fps at {time}, staff {staff} ({rule}) [{victim}]".into() }]), &joined(), &w, &mut Turns::new());
+        let said = plan(&rule(vec![Step::Say { to: Where::Here, text: "Hi {player}: {players}/{slots} on {server}, {map} {mode}, {fps} fps at {time}, staff {staff} ({rule}) [{victim}]".into(), color: None }]), &joined(), &w, &mut Turns::new());
         assert_eq!(said, [Planned::Say { server: 1, text: "Hi Pat<3: 3/16 on Alpha, Guardian Team Slayer, 58 fps at 20:05, staff Mo, Xan (Welcome) []".into() }]);
         let long = fill(&"x".repeat(200), |_| None) + &"y".repeat(100);
         assert_eq!(fill(&long, |_| None).chars().count(), MESSAGE_MOST);
@@ -458,8 +928,8 @@ mod tests {
         let servers = servers();
         let w = world(&servers);
         let steps = vec![
-            Step::Say { to: Where::Others, text: "elsewhere".into() },
-            Step::Say { to: Where::Server(3), text: "down there".into() },
+            Step::Say { to: Where::Others, text: "elsewhere".into(), color: None },
+            Step::Say { to: Where::Server(3), text: "down there".into(), color: None },
             Step::TellStaff { rank: Rank::Admin, place: Place::Any, text: "{player} joined {server}".into() },
             Step::TellStaff { rank: Rank::Faculty, place: Place::Any, text: "nobody".into() },
             Step::TellPlayer { text: "welcome".into() },
@@ -489,7 +959,7 @@ mod tests {
         assert_eq!(template, "{player} on {server}");
         assert_eq!((values.get("player").map(String::as_str), values.get("server").map(String::as_str)), (Some("Pat\u{202e}<3"), Some("Alpha")));
         let lonely = [ServerNow { id: 1, name: "Alpha".into(), up: true, ..ServerNow::default() }];
-        let planned = plan(&rule(vec![Step::Say { to: Where::Every, text: "x".into() }, Step::Say { to: Where::Others, text: "y".into() }]), &joined(), &world(&lonely), &mut Turns::new());
+        let planned = plan(&rule(vec![Step::Say { to: Where::Every, text: "x".into(), color: None }, Step::Say { to: Where::Others, text: "y".into(), color: None }]), &joined(), &world(&lonely), &mut Turns::new());
         assert_eq!(planned, [Planned::Say { server: 1, text: "x".into() }, Planned::Nothing("say on the other servers: none is up".into())]);
         let timer = Firing { rule: 7, server: 1, ..Firing::default() };
         assert_eq!(plan(&rule(vec![Step::TellPlayer { text: "x".into() }]), &timer, &w, &mut Turns::new()), [Planned::Nothing("tell the player: no player to tell".into())]);

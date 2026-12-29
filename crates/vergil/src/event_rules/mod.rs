@@ -25,18 +25,27 @@
 use serde::{Deserialize, Serialize};
 
 mod blocks;
+pub mod checked;
 pub mod clock;
 pub mod conditions;
 pub mod lines;
+pub mod parts;
 pub mod plan;
+pub mod play;
 pub mod read;
+pub mod store;
 pub mod templates;
 pub mod timers;
 pub mod watch;
 pub mod words;
 
-pub use blocks::{Condition, Day, GAP_LEAST, GAP_MOST, Place, ServerState, Step, TEAMS, TURNS_MOST, Trigger, Where, minutes_of};
-pub use conditions::{OnNow, ServerNow, World, first_failing};
+pub use blocks::{
+    ANY_OF_MOST, CHANNELS, Condition, Day, GAP_LEAST, GAP_MOST, LONGEST, PHASES, Place, ServerState, Step, TEAMS, TURNS_MOST, Trigger, Where, day_of_year,
+    minutes_of,
+};
+pub use parts::{Change, Counter, CounterOf, Reset, Silence, Someone, Span, Voice, Whom};
+pub use play::{Game, VoteEnd};
+pub use conditions::{OnNow, PlayerNow, ServerNow, Tally, World, first_failing};
 pub use plan::{ChatLimit, Planned, Turns, fill, plan};
 pub use read::Names;
 pub use timers::{Firing, Seen, Timers};
@@ -57,7 +66,8 @@ pub const STEPS_MOST: usize = 8;
 pub const SERVERS_MOST: usize = 64;
 /// The longest cooldown, seconds.
 pub const COOLDOWN_MOST: u32 = 86_400;
-/// The most firings an hour a rule can be given, on each server.
+/// The most firings an hour a rule can be given, on each server (0: no most, the host's to say: a rule's own limits are
+/// its maker's, `design/event-rules-next.md`).
 pub const PER_HOUR_MOST: u32 = 600;
 
 /// The servers a rule runs on: kept as `"every"`, or the list of their ids.
@@ -124,12 +134,20 @@ pub struct EventRule {
     pub only_if: Vec<Condition>,
     /// THEN, in order.
     pub then: Vec<Step>,
+    /// OTHERWISE, in order: the steps when its trigger fires and its conditions don't hold (0 to 8). Its limits count
+    /// them as THEN's.
+    pub otherwise: Vec<Step>,
     /// Seconds before it fires again for the same server and player (the server, for a trigger with none).
     pub cooldown: u32,
-    /// The most it fires in any hour, on each server.
+    /// The most it fires in any hour, on each server (0: no most).
     pub per_hour: u32,
     /// Its time zone by name; none: this machine's local time (P22).
     pub zone: Option<String>,
+    /// For a rule that changes a live setting ([`Step::live`]): whether the setting's value from before the rule changed
+    /// it goes back after the server's next start or restart (on, as it starts), or the rule's change is kept through
+    /// restarts (off: a server that saves its state with `restore_state` keeps it, R13-R14). The host, 29 December 2026:
+    /// "setting on for resetting on restart, off for keeping it through restarts".
+    pub reset_at_restart: bool,
 }
 
 /// A rule as JSON gives it: what's left out takes its default.
@@ -147,11 +165,15 @@ struct RuleFile {
     only_if: Vec<Condition>,
     then: Vec<Step>,
     #[serde(default)]
+    otherwise: Vec<Step>,
+    #[serde(default)]
     cooldown: Option<u32>,
     #[serde(default)]
     per_hour: Option<u32>,
     #[serde(default)]
     zone: Option<String>,
+    #[serde(default = "on_by_default")]
+    reset_at_restart: bool,
 }
 
 fn on_by_default() -> bool {
@@ -169,9 +191,11 @@ impl From<RuleFile> for EventRule {
             when: file.when,
             only_if: file.only_if,
             then: file.then,
+            otherwise: file.otherwise,
             cooldown: file.cooldown.unwrap_or(cooldown),
             per_hour: file.per_hour.unwrap_or(per_hour),
             zone: file.zone,
+            reset_at_restart: file.reset_at_restart,
         }
     }
 }
@@ -180,7 +204,20 @@ impl EventRule {
     /// A rule on every server, on, with the trigger's own limits.
     pub fn new(name: &str, when: Trigger, then: Vec<Step>) -> EventRule {
         let (cooldown, per_hour) = when.default_limits();
-        EventRule { id: 0, name: name.to_owned(), on: true, servers: Scope::Every, when, only_if: Vec::new(), then, cooldown, per_hour, zone: None }
+        EventRule {
+            id: 0,
+            name: name.to_owned(),
+            on: true,
+            servers: Scope::Every,
+            when,
+            only_if: Vec::new(),
+            then,
+            otherwise: Vec::new(),
+            cooldown,
+            per_hour,
+            zone: None,
+            reset_at_restart: true,
+        }
     }
 
     /// The rule checked and tidied, or what's wrong in words (naming the part).
@@ -211,16 +248,64 @@ impl EventRule {
             .map(|(n, c)| c.checked().map_err(|why| format!("ONLY IF, condition {}: {why}", n + 1)))
             .collect::<Result<Vec<_>, _>>()?;
         let then = self.then.into_iter().enumerate().map(|(n, s)| s.checked().map_err(|why| format!("THEN, step {}: {why}", n + 1))).collect::<Result<Vec<_>, _>>()?;
-        if !when.has_player()
-            && let Some(step) = then.iter().find(|s| s.needs_player())
+        if self.otherwise.len() > STEPS_MOST {
+            return Err(format!("a rule has {STEPS_MOST} OTHERWISE steps at most"));
+        }
+        let otherwise =
+            self.otherwise.into_iter().enumerate().map(|(n, s)| s.checked().map_err(|why| format!("OTHERWISE, step {}: {why}", n + 1))).collect::<Result<Vec<_>, _>>()?;
+        for (part, steps) in [("THEN", &then), ("OTHERWISE", &otherwise)] {
+            if !when.has_player()
+                && let Some(step) = steps.iter().find(|s| s.needs_player())
+            {
+                return Err(format!("{part}: {} needs a player, and a {} trigger has none", step.kind(), when.kind()));
+            }
+        }
+        // Whom each block reads, the trigger must carry: a target only a vote has, a killer and a victim only a kill
+        let carried = |reads: Vec<Someone>| reads.into_iter().find(|s| !when.carries(*s));
+        for (n, condition) in only_if.iter().enumerate() {
+            if let Some(someone) = carried(condition.reads()) {
+                return Err(format!("ONLY IF, condition {}: a {} trigger has no {}", n + 1, when.kind(), someone.word()));
+            }
+        }
+        for (part, steps) in [("THEN", &then), ("OTHERWISE", &otherwise)] {
+            for (n, step) in steps.iter().enumerate() {
+                if let Some(someone) = carried(step.reads()) {
+                    return Err(format!("{part}, step {}: a {} trigger has no {}", n + 1, when.kind(), someone.word()));
+                }
+            }
+        }
+        for (part, steps) in [("THEN", &then), ("OTHERWISE", &otherwise)] {
+            // A call waits at the vote gate 5 s at most (R10): a rule answers it at once, or Huragok lets it through
+            if let Some(step) = steps.iter().find(|s| s.answers_gate())
+                && !matches!(when, Trigger::VoteGate { .. })
+            {
+                return Err(format!("{part}: {} answers a call at the vote gate: its trigger is vote_gate", step.kind()));
+            }
+            if matches!(when, Trigger::VoteGate { .. })
+                && let Some(answer) = steps.iter().position(Step::answers_gate)
+                && steps[..answer].iter().any(|s| matches!(s, Step::Wait { .. }))
+            {
+                return Err(format!("{part}: the vote gate waits 5 s at most for an answer, so a rule on it can't wait before its {}", steps[answer].kind()));
+            }
+            // A restart that fires on a start would restart the server for ever
+            if let Some(step) = steps.iter().find(|s| s.restarts())
+                && matches!(when, Trigger::ServerStarted | Trigger::ServerRestarted)
+            {
+                return Err(format!("{part}: {} on a {} trigger would restart the server each time it starts", step.kind(), when.kind()));
+            }
+        }
+        // Safety 2: a rule that kicks or mutes the player says who (`WHEN join THEN kick` alone would empty every server)
+        let kicks = then.iter().chain(&otherwise).find(|s| matches!(s, Step::Kick { .. } | Step::KickFor { .. } | Step::Mute { .. }));
+        if let Some(step) = kicks
+            && !only_if.iter().any(Condition::about_player)
         {
-            return Err(format!("THEN: {} needs a player, and a {} trigger has none", step.kind(), when.kind()));
+            return Err(format!("a rule that does {} needs a condition about the player (their name, ID, rank, a mark…): without one it would hit everyone", step.kind()));
         }
         if self.cooldown > COOLDOWN_MOST {
             return Err(format!("a cooldown goes from 0 to {COOLDOWN_MOST} seconds, not {}", self.cooldown));
         }
-        if self.per_hour == 0 || self.per_hour > PER_HOUR_MOST {
-            return Err(format!("the most an hour goes from 1 to {PER_HOUR_MOST}, not {}", self.per_hour));
+        if self.per_hour > PER_HOUR_MOST {
+            return Err(format!("the most an hour goes from 1 to {PER_HOUR_MOST} (or none), not {}", self.per_hour));
         }
         let zone = match self.zone.map(|z| z.trim().to_owned()).filter(|z| !z.is_empty()) {
             Some(zone) => {
@@ -229,7 +314,20 @@ impl EventRule {
             }
             None => None,
         };
-        Ok(EventRule { id: self.id, name, on: self.on, servers, when, only_if, then, cooldown: self.cooldown, per_hour: self.per_hour, zone })
+        Ok(EventRule {
+            id: self.id,
+            name,
+            on: self.on,
+            servers,
+            when,
+            only_if,
+            then,
+            otherwise,
+            cooldown: self.cooldown,
+            per_hour: self.per_hour,
+            zone,
+            reset_at_restart: self.reset_at_restart,
+        })
     }
 
     /// Every server it names: its scope's, its conditions' and its steps'.
@@ -239,7 +337,7 @@ impl EventRule {
             Scope::Some(list) => list.clone(),
         };
         named.extend(self.only_if.iter().flat_map(Condition::servers));
-        named.extend(self.then.iter().flat_map(Step::servers));
+        named.extend(self.then.iter().chain(&self.otherwise).flat_map(Step::servers));
         named.sort_unstable();
         named.dedup();
         named
@@ -251,12 +349,94 @@ impl EventRule {
     pub fn reads_teams(&self) -> bool {
         self.only_if.iter().any(|c| matches!(c, Condition::TeamsUneven { .. }))
     }
+
+    /// Whether a new rule like it is made switched off, whatever asked, to be tried before it fires: one that reads
+    /// uneven teams, kicks or mutes, or has a tier C step (safety 3). A rule changed keeps its on or off.
+    pub fn starts_off(&self) -> bool {
+        self.reads_teams() || self.then.iter().chain(&self.otherwise).any(Step::starts_off)
+    }
+
+    /// Whether it changes a live setting ([`Step::live`]): its restart switch ([`EventRule::reset_at_restart`]) is said.
+    pub fn changes_live(&self) -> bool {
+        self.then.iter().chain(&self.otherwise).any(Step::live)
+    }
+
+    /// What a rule kept from now on is refused for, past [`EventRule::checked`]: one that moves a player, or calls a kick
+    /// vote on them, needs a condition about them, as one that kicks does (safety 2). Rules kept before it was asked stay
+    /// in force, so it's asked only as a rule is saved.
+    pub fn refused_as_kept(&self) -> Option<String> {
+        let steps = || self.then.iter().chain(&self.otherwise);
+        let about = self.only_if.iter().any(Condition::about_player);
+        if steps().any(|s| matches!(s, Step::MovePlayer { .. })) && !about {
+            return Some("a rule that moves a player needs a condition about the player (their name, ID, rank, team…): without one it would move everyone".to_owned());
+        }
+        if steps().any(Step::votes_on_player) && !about {
+            return Some("a rule that calls a kick vote on a player needs a condition about the player (their name, ID, rank, a mark…): without one it would call one on everyone".to_owned());
+        }
+        None
+    }
+}
+
+/// Every counter a rule names: in its trigger, its conditions (within `not` and `any_of` too) and its steps.
+pub fn counters_of(rule: &EventRule) -> Vec<&Counter> {
+    let mut out: Vec<&Counter> = Vec::new();
+    if let Trigger::Counter { counter, .. } = &rule.when {
+        out.push(counter);
+    }
+    out.extend(rule.only_if.iter().flat_map(conditions_counters));
+    out.extend(rule.then.iter().chain(&rule.otherwise).filter_map(|s| if let Step::Count { counter, .. } = s { Some(counter) } else { None }));
+    out
+}
+
+/// The counters within one condition.
+fn conditions_counters(condition: &Condition) -> Vec<&Counter> {
+    match condition {
+        Condition::Counter { counter, .. } => vec![counter],
+        Condition::Not { condition } => conditions_counters(condition),
+        Condition::AnyOf { conditions } => conditions.iter().flat_map(conditions_counters).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Why a rule can't be kept beside the others for its counters, or none: every block naming one counter, in every
+/// rule, counts it the same way (whose, and when it goes back to 0).
+pub fn counters_disagree(rule: &EventRule, others: &[EventRule]) -> Option<String> {
+    let mine = counters_of(rule);
+    for counter in &mine {
+        if let Some(other) = mine.iter().find(|c| c.name == counter.name && (c.of, c.reset) != (counter.of, counter.reset)) {
+            return Some(format!("the counter {} is counted two ways in this rule ({} and {}): say it the same way each time", counter.name, counter.word(), other.word()));
+        }
+        for rule in others {
+            if let Some(theirs) = counters_of(rule).into_iter().find(|c| c.name == counter.name && (c.of, c.reset) != (counter.of, counter.reset)) {
+                return Some(format!(
+                    "the counter {} is counted as `{}` in rule {} ({}): a counter is counted one way in every rule",
+                    counter.name,
+                    theirs.word(),
+                    rule.id,
+                    rule.name
+                ));
+            }
+        }
+    }
+    None
 }
 
 /// The rules a moment on a server fires, in their order: those on, running there, whose trigger answers it. Several
 /// may fire on one moment (there's no first match that wins).
 pub fn fired(rules: &[EventRule], server: i64, moment: &Moment) -> Vec<Firing> {
-    rules.iter().filter(|r| r.on && r.servers.takes(server) && r.when.answers(moment)).map(|r| Firing::of(r.id, server, moment)).collect()
+    rules
+        .iter()
+        .filter(|r| r.on && r.servers.takes(server))
+        .filter_map(|r| match (&r.when, moment) {
+            // A chat trigger answers for the rules its words caught, in its channel: the words that did ride along
+            (Trigger::Chat { channel: want, .. }, Moment::Chat { hits, channel, .. }) => {
+                let caught = hits.iter().find(|(rule, _)| *rule == r.id)?;
+                want.as_ref().is_none_or(|w| w.eq_ignore_ascii_case(channel)).then(|| Firing { words: Some(caught.1.clone()), ..Firing::of(r.id, server, moment) })
+            }
+            (when, moment) if when.answers(moment) => Some(Firing::of(r.id, server, moment)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A rule left out as the rules were read, and why.
@@ -276,7 +456,7 @@ mod tests {
     use crate::rank::Rank;
 
     fn reminder() -> EventRule {
-        let mut rule = EventRule::new("Reminder", Trigger::Every { minutes: 30 }, vec![Step::Say { to: Where::Here, text: "Be kind, {player}".into() }]);
+        let mut rule = EventRule::new("Reminder", Trigger::Every { minutes: 30 }, vec![Step::Say { to: Where::Here, text: "Be kind, {player}".into(), color: None }]);
         rule.only_if.push(Condition::Players { server: None, at_least: 1, at_most: 128 });
         rule
     }
@@ -306,8 +486,11 @@ mod tests {
         rule.cooldown = 86_401;
         assert!(rule.checked().is_err());
         let mut rule = reminder();
-        rule.per_hour = 0;
+        rule.per_hour = 601;
         assert!(rule.checked().is_err());
+        let mut rule = reminder();
+        rule.per_hour = 0;
+        assert!(rule.checked().is_ok(), "no most an hour: its maker's to say");
         let mut rule = reminder();
         rule.name = " ".into();
         assert!(rule.checked().is_err());
@@ -353,7 +536,7 @@ mod tests {
         let mut rule = reminder();
         rule.servers = Scope::Some(vec![4, 2, 4]);
         rule.only_if.push(Condition::ServerIs { server: 9, state: ServerState::Up });
-        rule.then.push(Step::Say { to: Where::Server(7), text: "x".into() });
+        rule.then.push(Step::Say { to: Where::Server(7), text: "x".into(), color: None });
         rule.then.push(Step::TellStaff { rank: Rank::Moderator, place: Place::Any, text: "y".into() });
         let rule = rule.checked().unwrap();
         assert_eq!(rule.servers, Scope::Some(vec![2, 4]));

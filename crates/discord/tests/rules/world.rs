@@ -359,6 +359,14 @@ impl World {
                         let cx = vergil::Cx { book: Book::new(self.db.conn()), clock, files: &vergil::NoFiles };
                         self.vergil.rule_posted(&cx, run, step, result);
                     }
+                    // An event rule's direct message, as the service hands it to the bot (E9's tier B)
+                    vergil::Effect::Dm { run, step, member, template, values, .. } => {
+                        let clock = self.clock();
+                        let result = self.bot.rule_dm(&Cx { db: self.db.conn(), clock }, &member, &template, &values);
+                        self.settle();
+                        let cx = vergil::Cx { book: Book::new(self.db.conn()), clock, files: &vergil::NoFiles };
+                        self.vergil.rule_posted(&cx, run, step, result);
+                    }
                     vergil::Effect::Restart(_) | vergil::Effect::CallOffRestart { .. } | vergil::Effect::Roles { .. } | vergil::Effect::Said { .. } | vergil::Effect::KeepTeam { .. } => {}
                 }
             }
