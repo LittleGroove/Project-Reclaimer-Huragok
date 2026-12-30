@@ -253,24 +253,27 @@ impl EventRule {
         }
         let otherwise =
             self.otherwise.into_iter().enumerate().map(|(n, s)| s.checked().map_err(|why| format!("OTHERWISE, step {}: {why}", n + 1))).collect::<Result<Vec<_>, _>>()?;
+        // A bot's trigger has no player, as a timer's hasn't: said so, as the research found `mute` works on a bot, and a
+        // rule's mute must never reach the host's own tool (`design/event-rules-bots-panels.md`, Q4)
+        let bot = if when.is_bot() { " (a bot isn't a player)" } else { "" };
         for (part, steps) in [("THEN", &then), ("OTHERWISE", &otherwise)] {
             if !when.has_player()
                 && let Some(step) = steps.iter().find(|s| s.needs_player())
             {
-                return Err(format!("{part}: {} needs a player, and a {} trigger has none", step.kind(), when.kind()));
+                return Err(format!("{part}: {} needs a player, and a {} trigger has none{bot}", step.kind(), when.kind()));
             }
         }
         // Whom each block reads, the trigger must carry: a target only a vote has, a killer and a victim only a kill
         let carried = |reads: Vec<Someone>| reads.into_iter().find(|s| !when.carries(*s));
         for (n, condition) in only_if.iter().enumerate() {
             if let Some(someone) = carried(condition.reads()) {
-                return Err(format!("ONLY IF, condition {}: a {} trigger has no {}", n + 1, when.kind(), someone.word()));
+                return Err(format!("ONLY IF, condition {}: a {} trigger has no {}{bot}", n + 1, when.kind(), someone.word()));
             }
         }
         for (part, steps) in [("THEN", &then), ("OTHERWISE", &otherwise)] {
             for (n, step) in steps.iter().enumerate() {
                 if let Some(someone) = carried(step.reads()) {
-                    return Err(format!("{part}, step {}: a {} trigger has no {}", n + 1, when.kind(), someone.word()));
+                    return Err(format!("{part}, step {}: a {} trigger has no {}{bot}", n + 1, when.kind(), someone.word()));
                 }
             }
         }
@@ -362,8 +365,9 @@ impl EventRule {
     }
 
     /// What a rule kept from now on is refused for, past [`EventRule::checked`]: one that moves a player, or calls a kick
-    /// vote on them, needs a condition about them, as one that kicks does (safety 2). Rules kept before it was asked stay
-    /// in force, so it's asked only as a rule is saved.
+    /// vote on them, needs a condition about them, as one that kicks does (safety 2); and a rule its lines
+    /// ([`lines`]) can't write, which the terminal and Discord would read back as another. Rules kept before it was asked
+    /// stay in force, so it's asked only as a rule is saved.
     pub fn refused_as_kept(&self) -> Option<String> {
         let steps = || self.then.iter().chain(&self.otherwise);
         let about = self.only_if.iter().any(Condition::about_player);
@@ -373,8 +377,52 @@ impl EventRule {
         if steps().any(Step::votes_on_player) && !about {
             return Some("a rule that calls a kick vote on a player needs a condition about the player (their name, ID, rank, a mark…): without one it would call one on everyone".to_owned());
         }
+        // What its lines can't write (the terminal and Discord read a rule back from them, the editors' audit of 29
+        // December 2026): a `||` parts a say_in_turn's or a say_random's messages and a poll's question from its answers,
+        // a comma a chat trigger's words
+        let parted = |text: &String| text.contains(lines::TURN_SEPARATOR.trim());
+        for step in steps() {
+            match step {
+                Step::SayInTurn { texts, .. } | Step::SayRandom { texts, .. } if texts.iter().any(parted) => {
+                    return Some(format!("a {}'s messages are parted by || on its line, so none may hold || itself", step.kind()));
+                }
+                Step::Poll { question, .. } if parted(question) => {
+                    return Some("a poll's question is parted from its answers by || on its line, so it may not hold || itself".to_owned());
+                }
+                _ => {}
+            }
+            if let Some(why) = panel_unwritten(step) {
+                return Some(why);
+            }
+        }
+        if let Trigger::Chat { words, .. } = &self.when
+            && words.iter().any(|w| w.contains(','))
+        {
+            return Some("a chat trigger's words are parted by commas, so none may hold a comma itself".to_owned());
+        }
         None
     }
+}
+
+/// What a panel's line ([`lines`]) can't write, or none: its title, a line or a label holding the `||` that parts them,
+/// a line starting `buttons:` (the line's word for its buttons), or a label holding the comma that parts the labels.
+fn panel_unwritten(step: &Step) -> Option<String> {
+    let (title, rows, labels) = match step {
+        Step::Panel { title, lines, buttons, .. } => (Some(title), lines, buttons),
+        Step::PanelUpdate { lines, buttons, .. } => (None, lines, buttons),
+        _ => return None,
+    };
+    let parted = |text: &String| text.contains(lines::TURN_SEPARATOR.trim());
+    if title.is_some_and(parted) || rows.iter().any(parted) || labels.iter().any(parted) {
+        return Some(format!("a {}'s title, lines and buttons are parted by || on its line, so none may hold || itself", step.kind()));
+    }
+    if rows.iter().any(|l| l.trim().to_lowercase().starts_with(lines::BUTTONS)) {
+        return Some(format!("a {}'s line may not start with `{}`: its line names the buttons with it", step.kind(), lines::BUTTONS));
+    }
+    if labels.iter().any(|b| b.contains(',')) {
+        return Some(format!("a {}'s buttons are parted by commas on its line, so none may hold a comma itself", step.kind()));
+    }
+    None
 }
 
 /// Every counter a rule names: in its trigger, its conditions (within `not` and `any_of` too) and its steps.

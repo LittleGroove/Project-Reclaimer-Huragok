@@ -74,24 +74,28 @@ impl Game {
         Ok(Game { map: name_of("a map", &self.map)?, mode: self.mode.map(|m| name_of("a mode", &m)).transpose()? })
     }
 
-    /// As a line writes it: `Guardian Slayer`, `Last Resort || Capture the Flag`, `Guardian`.
+    /// As a line writes it: `Guardian Slayer`, `Last Resort || Capture the Flag`, `Guardian`, and a map with a space in
+    /// it and no mode with the separator after it, `Last Resort ||`, so it isn't read back as a map and a mode (the
+    /// editors' audit, 29 December 2026).
     pub fn word(&self) -> String {
         match &self.mode {
+            None if self.map.contains(char::is_whitespace) => format!("{}{}", self.map, GAME_SEPARATOR.trim_end()),
             None => self.map.clone(),
-            Some(mode) if !self.map.contains(' ') && !mode.contains(' ') => format!("{} {mode}", self.map),
+            Some(mode) if !self.map.contains(char::is_whitespace) && !mode.contains(char::is_whitespace) => format!("{} {mode}", self.map),
             Some(mode) => format!("{}{GAME_SEPARATOR}{mode}", self.map),
         }
     }
 
-    /// From a line's words: a map and a mode joined by ` || `, or one or two words; `mode` whether a mode must be
-    /// given.
+    /// From a line's words: a map and a mode joined by ` || ` (a map and ` ||` alone: that map, no mode), or one or two
+    /// words; `mode` whether a mode must be given.
     pub fn parse(text: &str, mode: bool) -> Result<Game, String> {
         let text = text.trim();
         let wrong = || {
             format!("a game is a map, then its mode, with || between them when either has a space (Guardian Slayer, Last Resort || Capture the Flag), not `{text}`")
         };
         let game = match text.split_once("||") {
-            Some((map, rest)) => Game { map: map.trim().to_owned(), mode: Some(rest.trim().to_owned()) },
+            // `Last Resort ||`: a map with a space in it, and no mode
+            Some((map, rest)) => Game { map: map.trim().to_owned(), mode: Some(rest.trim().to_owned()).filter(|m| !m.is_empty()) },
             None => {
                 let words: Vec<&str> = text.split_whitespace().collect();
                 match words.as_slice() {
@@ -301,9 +305,247 @@ pub fn device(text: &str) -> Result<String, String> {
     Ok(device.to_owned())
 }
 
+// ---- bots (`design/event-rules-bots-panels.md`, Q3: seen on 0.10.15) ----------------------------------------------
+
+/// The longest bot's name a `bot_join` or `bot_leave` names (PROPOSED: `BOT.md` gives no limit; a player's name rule's).
+pub const BOT_NAME_MOST: usize = 40;
+
+/// A bot's name for a `bot_join` or `bot_leave` to match, checked: one line of 1 to [`BOT_NAME_MOST`] characters (any
+/// case as it's matched); none, empty or `any`: any bot.
+pub fn bot_name(text: Option<&str>) -> Result<Option<String>, String> {
+    let Some(name) = text.map(str::trim).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("any")) else { return Ok(None) };
+    if name.chars().count() > BOT_NAME_MOST || name.chars().any(words::hidden) {
+        return Err(format!("a bot's name is one line of {BOT_NAME_MOST} characters at most, not `{name}`"));
+    }
+    Ok(Some(name.to_owned()))
+}
+
+/// Why a bot left, as `{reason}` says it: its `bot_leave` event's `reason` (seen on 0.10.15): `kick` is kicked, `ban`
+/// banned, the words about its role (`This bot's ID holds no role with bots.run on this server.`) lost its role, and
+/// none left (it quit, went quiet, or a server stall over 15 s dropped it). Anything else, its words as they came.
+pub fn bot_left(reason: Option<&str>) -> String {
+    match reason.map(str::trim).filter(|r| !r.is_empty()) {
+        None => "left".to_owned(),
+        Some(r) if r.eq_ignore_ascii_case("kick") => "kicked".to_owned(),
+        Some(r) if r.eq_ignore_ascii_case("ban") => "banned".to_owned(),
+        Some(r) if r.contains("bots.run") || r.to_lowercase().contains("role") => "lost its role".to_owned(),
+        Some(r) => r.to_owned(),
+    }
+}
+
+// ---- panels (`design/event-rules-bots-panels.md`, Q5: the console's side seen on 0.10.15) --------------------------
+
+/// The longest panel id (seen on 0.10.15, 29 December 2026: 17 characters refused, "A panel's id is one word of 16
+/// characters at most."). The server tells ids apart by case: `hide case` doesn't hide `Case`.
+pub const PANEL_ID_MOST: usize = 16;
+/// The longest panel title, placeholders filled (seen: 41 refused and 40 taken, "A panel's title is one line of 40
+/// characters at most."; an empty or blank one is refused the same).
+pub const PANEL_TITLE_MOST: usize = 40;
+/// The longest panel line, placeholders filled (seen: 81 refused and 80 taken, "Up to 4 lines of 80 characters."; an
+/// empty `line:` is refused the same, and sinks the whole panel).
+pub const PANEL_LINE_MOST: usize = 80;
+/// A panel's lines, at most (seen: `help panel`, "up to 4 lines").
+pub const PANEL_LINES_MOST: usize = 4;
+/// A panel's buttons, at most (seen: "Up to 6 buttons of 24 characters.").
+pub const PANEL_BUTTONS_MOST: usize = 6;
+/// A button's label, 1 to this many characters (seen).
+pub const PANEL_LABEL_MOST: usize = 24;
+/// A server's panels at once (seen: a fifth is refused, "4 panels show already: hide one first.").
+pub const PANELS_MOST: usize = 4;
+/// Where a panel shows (seen in the program's own words: "slot: top, side or center").
+pub const PANEL_SLOTS: [&str; 3] = ["top", "side", "center"];
+/// The longest a panel shows (PROPOSED: a day; 0 is until it's hidden). The server took 90s, 2m, 1h, 1d and 100000s.
+pub const PANEL_TIMEOUT_MOST: u32 = 86_400;
+
+/// A panel's id, checked: one word of letters, digits, `-` and `_`, 1 to [`PANEL_ID_MOST`] characters (kept as written).
+pub fn panel_id(text: &str) -> Result<String, String> {
+    let id = text.trim();
+    if id.is_empty() || id.chars().count() > PANEL_ID_MOST || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(format!("a panel's id is one word of letters, digits, - and _, {PANEL_ID_MOST} characters at most, not `{id}`"));
+    }
+    Ok(id.to_owned())
+}
+
+/// A panel's title, checked: a message of 1 to [`PANEL_TITLE_MOST`] characters as written. It goes to the console as an
+/// argument of its own, read by its place, so a title such as `button:X=say hi` is only words (seen on 0.10.15, 29
+/// December 2026: it showed as the title, with no button).
+pub fn panel_title(text: &str) -> Result<String, String> {
+    let title = words::message(text).map_err(|why| format!("a panel's title: {why}"))?;
+    if title.chars().count() > PANEL_TITLE_MOST {
+        return Err(format!("a panel's title is {PANEL_TITLE_MOST} characters at most"));
+    }
+    Ok(title)
+}
+
+/// A panel's line, checked: a message of 1 to [`PANEL_LINE_MOST`] characters as written.
+pub fn panel_line(text: &str) -> Result<String, String> {
+    let line = words::message(text).map_err(|why| format!("a panel's line: {why}"))?;
+    if line.chars().count() > PANEL_LINE_MOST {
+        return Err(format!("a panel's line is {PANEL_LINE_MOST} characters at most"));
+    }
+    Ok(line)
+}
+
+/// A button's label, checked: 1 to [`PANEL_LABEL_MOST`] characters as written (placeholders and all), and **never a
+/// `=`**: the server reads `button:<label>=<command>` as a button that runs the command as whoever presses it, within
+/// their whole role, past every rule safety (`password` included). A rule's buttons are labels only.
+pub fn panel_label(text: &str) -> Result<String, String> {
+    if text.contains('=') {
+        return Err(format!("a button is a label only, with no = in it: the server would run what follows it as a command, as whoever pressed it, not `{}`", text.trim()));
+    }
+    let label = words::message(text).map_err(|why| format!("a button's label: {why}"))?;
+    if label.chars().count() > PANEL_LABEL_MOST {
+        return Err(format!("a button's label is 1 to {PANEL_LABEL_MOST} characters, not `{label}`"));
+    }
+    Ok(label)
+}
+
+/// A panel's progress, checked: a whole number from 0 to 100, `{count:<name>}` (a counter's value as it fires, clamped
+/// to 0-100), or `off` (no bar).
+pub fn panel_progress(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    let wrong = || format!("a panel's progress is 0 to 100, {{count:<a counter's name>}}, or off, not `{text}`");
+    if text.eq_ignore_ascii_case("off") {
+        return Ok("off".to_owned());
+    }
+    if let Some(name) = text.strip_prefix('{').and_then(|t| t.strip_suffix('}')).and_then(|t| t.strip_prefix(words::COUNT_PREFIX)) {
+        let name = super::parts::tidy_name("counter", name).map_err(|_| wrong())?;
+        return Ok(format!("{{{}{name}}}", words::COUNT_PREFIX));
+    }
+    match text.trim_end_matches('%').parse::<u32>() {
+        Ok(n) if n <= 100 => Ok(n.to_string()),
+        _ => Err(wrong()),
+    }
+}
+
+/// Where a panel shows, checked: one of [`PANEL_SLOTS`] (`centre` read as `center`).
+pub fn panel_slot(text: &str) -> Result<String, String> {
+    let slot = text.trim().to_lowercase();
+    let slot = if slot == "centre" { "center".to_owned() } else { slot };
+    if !PANEL_SLOTS.contains(&slot.as_str()) {
+        return Err(format!("a panel shows at the {}, not `{slot}`", PANEL_SLOTS.join(", ")));
+    }
+    Ok(slot)
+}
+
+/// A panel's colour, checked: `#RRGGBB` (kept in lower case) or `off`. The research saw no colour refused for a panel,
+/// so none is ([`colour`]'s refusals are chat's).
+pub fn panel_colour(text: &str) -> Result<String, String> {
+    let colour = text.trim().to_lowercase();
+    if colour == "off" {
+        return Ok(colour);
+    }
+    let hex = colour.strip_prefix('#').unwrap_or("");
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("a panel's colour is #RRGGBB, as #33aaff, or off, not `{}`", text.trim()));
+    }
+    Ok(colour)
+}
+
+/// How long a panel shows, as the console takes it: `30s`, `5m` (whole minutes), or `0` (until it's hidden).
+pub fn panel_timeout(seconds: u32) -> String {
+    match seconds {
+        0 => "0".to_owned(),
+        s if s % 60 == 0 => format!("{}m", s / 60),
+        s => format!("{s}s"),
+    }
+}
+
+/// A panel's parts besides its id and title, checked (a `panel`'s and a `panel_update`'s).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PanelParts {
+    /// Its lines.
+    pub lines: Vec<String>,
+    /// Its buttons' labels.
+    pub buttons: Vec<String>,
+    /// Its progress.
+    pub progress: Option<String>,
+    /// Its slot.
+    pub slot: Option<String>,
+    /// Its colour.
+    pub color: Option<String>,
+    /// How long it shows.
+    pub timeout: Option<u32>,
+}
+
+impl PanelParts {
+    /// Each part checked; the buttons' labels apart from each other in any case (a press read by its label must say
+    /// which button).
+    pub fn checked(lines: Vec<String>, buttons: Vec<String>, progress: Option<String>, slot: Option<String>, color: Option<String>, timeout: Option<u32>) -> Result<PanelParts, String> {
+        if lines.len() > PANEL_LINES_MOST {
+            return Err(format!("a panel has {PANEL_LINES_MOST} lines at most, not {}", lines.len()));
+        }
+        if buttons.len() > PANEL_BUTTONS_MOST {
+            return Err(format!("a panel has {PANEL_BUTTONS_MOST} buttons at most, not {}", buttons.len()));
+        }
+        let lines = lines.iter().map(|l| panel_line(l)).collect::<Result<Vec<_>, _>>()?;
+        let buttons = buttons.iter().map(|b| panel_label(b)).collect::<Result<Vec<_>, _>>()?;
+        if let Some((n, label)) = buttons.iter().enumerate().find(|(n, b)| buttons[..*n].iter().any(|a| a.eq_ignore_ascii_case(b))) {
+            return Err(format!("a panel's buttons each have their own label: button {} is `{label}` again", n + 1));
+        }
+        let blank = |w: Option<String>| w.map(|w| w.trim().to_owned()).filter(|w| !w.is_empty());
+        let progress = blank(progress).map(|p| panel_progress(&p)).transpose()?;
+        let slot = blank(slot).map(|s| panel_slot(&s)).transpose()?;
+        let color = blank(color).map(|c| panel_colour(&c)).transpose()?;
+        if let Some(seconds) = timeout
+            && seconds > PANEL_TIMEOUT_MOST
+        {
+            return Err(format!("a panel shows {} at most (or 0: until it's hidden), not {seconds} s", crate::time::describe_time(u64::from(PANEL_TIMEOUT_MOST))));
+        }
+        Ok(PanelParts { lines, buttons, progress, slot, color, timeout })
+    }
+
+    /// Whether it gives no part at all (a `panel_update` must change something).
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty() && self.buttons.is_empty() && self.progress.is_none() && self.slot.is_none() && self.color.is_none() && self.timeout.is_none()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panels_parts_are_checked_and_a_button_never_carries_a_command() {
+        assert_eq!(panel_id(" news-1_a ").unwrap(), "news-1_a");
+        assert!(panel_id("two words").is_err() && panel_id(&"x".repeat(17)).is_err() && panel_id("").is_err() && panel_id("ünï").is_err());
+        assert!(panel_label("Yes=say hi").unwrap_err().contains("run what follows it as a command"), "never a command");
+        assert!(panel_label("=").is_err() && panel_label("").is_err() && panel_label(&"x".repeat(25)).is_err());
+        assert_eq!(panel_label("{player}").unwrap(), "{player}", "placeholders fill a label");
+        // Seen on 0.10.15 (29 December 2026): a title is read by its place, 1 to 40 characters; a line 1 to 80
+        assert_eq!(panel_title("button:Yes=kick x").unwrap(), "button:Yes=kick x");
+        assert!(panel_title(&"t".repeat(41)).is_err() && panel_title(&"t".repeat(40)).is_ok() && panel_title("Tonight: {map}").is_ok());
+        assert!(panel_line(&"l".repeat(81)).is_err() && panel_line(&"l".repeat(80)).is_ok());
+        assert_eq!(panel_progress("40%").unwrap(), "40");
+        assert_eq!(panel_progress("{count:Votes}").unwrap(), "{count:votes}");
+        assert_eq!(panel_progress("OFF").unwrap(), "off");
+        assert!(panel_progress("101").is_err() && panel_progress("{count:a b}").is_err() && panel_progress("{player}").is_err());
+        assert_eq!(panel_slot("Centre").unwrap(), "center");
+        assert!(panel_slot("bottom").is_err());
+        assert_eq!(panel_colour("#33AAFF").unwrap(), "#33aaff");
+        assert_eq!(panel_colour("#ff0000").unwrap(), "#ff0000", "no colour was seen refused for a panel");
+        assert!(panel_colour("33aaff").is_err());
+        assert_eq!((panel_timeout(0), panel_timeout(30), panel_timeout(300), panel_timeout(7200)), ("0".into(), "30s".into(), "5m".into(), "120m".into()));
+        let parts = |buttons: &[&str]| PanelParts::checked(vec![], buttons.iter().map(|b| (*b).to_owned()).collect(), None, None, None, None);
+        assert!(parts(&["Yes", "yes"]).unwrap_err().contains("their own label"));
+        assert!(parts(&["1", "2", "3", "4", "5", "6", "7"]).unwrap_err().contains("6 buttons at most"));
+        assert!(parts(&[]).unwrap().is_empty());
+        assert!(PanelParts::checked(vec!["a".into(); 5], vec![], None, None, None, None).unwrap_err().contains("4 lines at most"));
+        assert!(PanelParts::checked(vec![], vec![], None, None, None, Some(86_401)).is_err());
+    }
+
+    #[test]
+    fn a_bots_reason_is_said_in_words_and_left_when_it_has_none() {
+        assert_eq!(bot_left(None), "left");
+        assert_eq!(bot_left(Some("")), "left");
+        assert_eq!(bot_left(Some("kick")), "kicked");
+        assert_eq!(bot_left(Some("ban")), "banned");
+        assert_eq!(bot_left(Some("This bot's ID holds no role with bots.run on this server.")), "lost its role");
+        assert_eq!(bot_left(Some("something new")), "something new");
+        assert_eq!(bot_name(Some(" any ")).unwrap(), None);
+        assert_eq!(bot_name(Some(" DJ 1 ")).unwrap().as_deref(), Some("DJ 1"));
+        assert!(bot_name(Some(&"n".repeat(41))).is_err());
+    }
 
     #[test]
     fn a_game_is_a_map_and_a_mode_with_a_separator_when_either_has_a_space() {

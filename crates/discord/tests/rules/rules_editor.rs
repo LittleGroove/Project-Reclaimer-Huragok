@@ -315,3 +315,304 @@ fn a_rule_on_the_vote_gate_is_made_off_and_its_page_says_the_gate_is_added_by_ha
     let kept: i64 = w.db.conn().query_row("SELECT reset_at_restart FROM event_rules WHERE name = 'Night name'", [], |r| r.get(0)).unwrap();
     assert_eq!(kept, 0, "kept through restarts, as the limits line says");
 }
+
+// ---- the editors' audit (`design/event-rules-next.md`, stage 9, 29 December 2026) -------------------------------------
+
+use vergil::event_rules::{Condition, EventRule, Scope, Step, Trigger, Where};
+
+/// A rule kept as the window or the terminal would keep it: its id.
+fn kept(w: &World, rule: &EventRule) -> i64 {
+    vergil::Book::new(w.db.conn()).save_event_rule(rule, "Host", 0).unwrap().unwrap_or_else(|why| panic!("{}: {why}", rule.name))
+}
+
+/// A form opened by a press: its boxes' values by their ids.
+fn form_boxes(w: &mut World, custom_id: &str) -> Vec<(String, String)> {
+    let form = w.fake.press_answer(fake::OWNER, custom_id, &[]);
+    let form = w.interact(form);
+    let answer = w.fake.answer_to(&form).unwrap_or_default();
+    assert_eq!(answer["type"], 9, "a form: {answer}");
+    let parts = answer["data"]["components"].as_array().cloned().unwrap_or_default();
+    parts.iter().map(|p| (p["component"]["custom_id"].as_str().unwrap_or("").to_owned(), p["component"]["value"].as_str().unwrap_or("").to_owned())).collect()
+}
+
+/// A text's last 300 characters.
+fn tail(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    chars[chars.len().saturating_sub(300)..].iter().collect()
+}
+
+fn steps_of(w: &World, id: i64) -> (String, String) {
+    w.db.conn().query_row("SELECT steps, otherwise FROM event_rules WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+}
+
+/// A rule whose WHEN line is longer than a short box holds (a chat trigger of 32 words, 40 letters each): its form
+/// opens with every line in it, and Discord takes it.
+#[test]
+fn a_rule_with_a_long_when_line_opens_its_form_whole() {
+    let mut w = World::new();
+    let words: Vec<String> = (0..32).map(|n| format!("{n:a>40}")).collect();
+    let id = kept(&w, &EventRule::new("Many words", Trigger::Chat { words, channel: None }, vec![Step::Balance]));
+    let boxes = form_boxes(&mut w, &format!("huragok:s:rule={id}:edit"));
+    let when = boxes.iter().find(|(id, _)| id == "when").map(|(_, v)| v.clone()).unwrap_or_default();
+    assert!(when.chars().count() > 1300 && when.starts_with("chat "), "{when}");
+    w.nothing_refused();
+}
+
+/// A rule that posts in two channels (made in the window or the terminal): its form writes the other channel on that
+/// post's line, so saving the form keeps each post where it was.
+#[test]
+fn a_rule_posting_in_two_channels_keeps_each_when_its_lines_are_changed_in_the_form() {
+    let mut w = World::new();
+    let rule = EventRule::new("Two channels", Trigger::Full, vec![
+        Step::Post { channel: fake::STAFF.into(), text: "{server} is full".into() },
+        Step::Post { channel: fake::LOGS.into(), text: "full: {server}".into() },
+    ]);
+    let id = kept(&w, &rule);
+    let boxes = form_boxes(&mut w, &format!("huragok:s:rule={id}:edit"));
+    let then = boxes.iter().find(|(id, _)| id == "then").map(|(_, v)| v.clone()).unwrap_or_default();
+    assert_eq!(then, "post: {server} is full\npost #logs: full: {server}");
+    let fields: Vec<(&str, &str)> = boxes.iter().map(|(k, v)| (k.as_str(), if k == "name" { "Two channels, changed" } else { v.as_str() })).collect();
+    let saved = send_form(&mut w, &format!("huragok:s:rule={id}:form"), &fields);
+    assert!(described(&saved).starts_with("✓ The event rule “Two channels, changed” is saved."), "{}", described(&saved));
+    let (steps, _) = steps_of(&w, id);
+    let channels: Vec<String> = serde_json::from_str::<Vec<Value>>(&steps).unwrap().iter().map(|s| s["channel"].as_str().unwrap_or("").to_owned()).collect();
+    assert_eq!(channels, [fake::STAFF, fake::LOGS], "each post where it was");
+    w.nothing_refused();
+}
+
+/// Where a rule's posts go, picked on its page: its OTHERWISE posts go there too, and a rule that posts only from
+/// OTHERWISE is offered the pick.
+#[test]
+fn the_channel_picked_on_a_rules_page_takes_its_otherwise_posts_too() {
+    let mut w = World::new();
+    let mut rule = EventRule::new("Otherwise posts", Trigger::Join, vec![Step::Balance]);
+    rule.only_if = vec![Condition::Muted];
+    rule.otherwise = vec![Step::Post { channel: fake::STAFF.into(), text: "{player} joined".into() }];
+    let id = kept(&w, &rule);
+    let page = press(&mut w, "huragok:s:rules:pick:0", &[&id.to_string()]);
+    assert!(ids(&page).contains(&format!("huragok:s:rule={id}:channel")), "the pick is offered: {:?}", ids(&page));
+    let moved = press(&mut w, &format!("huragok:s:rule={id}:channel"), &[fake::LOGS]);
+    assert!(described(&moved).starts_with("✓"), "{}", described(&moved));
+    let (_, otherwise) = steps_of(&w, id);
+    assert!(otherwise.contains(fake::LOGS) && !otherwise.contains(fake::STAFF), "{otherwise}");
+    // A post written in the form with no channel, from OTHERWISE, is said as OTHERWISE's
+    let mut w = World::new();
+    let opened = w.fake.slash(fake::OWNER, "huragok", Some("setup"), &[]);
+    w.interact(opened);
+    let fields = [("name", "x"), ("when", "join"), ("only_if", "muted"), ("then", "balance\notherwise: post: {player}"), ("limits", "")];
+    let refused = send_form(&mut w, "huragok:s:rules:form", &fields);
+    assert!(described(&refused).starts_with("✗ Not saved: OTHERWISE: a post needs its channel"), "{}", described(&refused));
+}
+
+/// A rule too long for a page (8 steps of 20 messages of 240 characters each): the page says it's cut, and where the
+/// whole of it is read, rather than ending on a bare "…".
+#[test]
+fn a_rule_too_long_for_its_page_says_where_the_rest_is() {
+    let mut w = World::new();
+    let long = "x".repeat(240);
+    let rule = EventRule::new("Long", Trigger::Every { minutes: 30 }, vec![Step::SayInTurn { to: Where::Here, texts: vec![long; 20] }; 8]);
+    let id = kept(&w, &rule);
+    let page = press(&mut w, "huragok:s:rules:pick:0", &[&id.to_string()]);
+    let text = described(&page);
+    assert!(text.chars().count() <= 4000, "{}", text.chars().count());
+    assert!(text.contains(&format!("huragok event-rules show {id}")) && text.contains("Huragok's window"), "{}", tail(&text));
+    w.nothing_refused();
+}
+
+/// A dry run lists OTHERWISE's steps too, but Send it once sends THEN's alone: the page says so, never "exactly that".
+#[test]
+fn send_it_once_says_it_sends_then_alone_when_a_rule_has_otherwise() {
+    let mut w = World::new();
+    let mut rule = EventRule::new("Both", Trigger::Full, vec![Step::Say { to: Where::Here, text: "full".into(), color: None }]);
+    rule.only_if = vec![Condition::Players { server: None, at_least: 1, at_most: 128 }];
+    rule.otherwise = vec![Step::Say { to: Where::Here, text: "not yet".into(), color: None }];
+    let id = kept(&w, &rule);
+    let tried = press(&mut w, &format!("huragok:s:rule={id}:try"), &[&ALPHA.to_string()]);
+    let text = described(&tried);
+    assert!(text.contains("• OTHERWISE say on Alpha: “not yet”"), "{text}");
+    assert!(text.contains("**Send it once** sends its THEN steps") && !text.contains("does exactly that"), "{text}");
+    w.nothing_refused();
+}
+
+/// Every page with the most it can hold, against Discord's own limits (5 rows of 5, a custom_id 100, a title 256, a
+/// description 4096, 25 options, a label 100 or 80, a form's label 45): 128 rules of 80-character names, each template,
+/// a rule at its most with a dry run, and 200 marks of long names.
+#[test]
+fn every_page_holds_the_most_it_can_within_discords_limits() {
+    let mut w = World::new();
+    let opened = w.fake.slash(fake::OWNER, "huragok", Some("setup"), &[]);
+    w.interact(opened);
+    let long = "Ω".repeat(240);
+    // 127 rules of 80-character names, light (each page reads every rule back), then one at its most
+    for n in 1..vergil::event_rules::RULES_MOST {
+        let name = format!("{n:0>3} {}", "n".repeat(76));
+        kept(&w, &EventRule::new(&name, Trigger::Every { minutes: 30 }, vec![Step::Say { to: Where::Server(BRAVO), text: long.clone(), color: None }]));
+    }
+    let mut rule = EventRule::new(&format!("128 {}", "n".repeat(76)), Trigger::Every { minutes: 30 }, vec![Step::SayInTurn { to: Where::Server(BRAVO), texts: vec![long.clone(); 20] }; 8]);
+    rule.otherwise = vec![Step::Post { channel: fake::STAFF.into(), text: long.clone() }; 8];
+    rule.only_if = vec![Condition::Players { server: Some(BRAVO), at_least: 1, at_most: 128 }; 8];
+    rule.servers = Scope::Some(vec![ALPHA, BRAVO]);
+    let last = kept(&w, &rule);
+    for page in 0..6 {
+        press(&mut w, &format!("huragok:s:rules:page:{page}"), &[]);
+    }
+    press(&mut w, "huragok:s:rules:pick:5", &[&last.to_string()]);
+    let tried = press(&mut w, &format!("huragok:s:rule={last}:try"), &[&ALPHA.to_string()]);
+    assert!(described(&tried).contains("A dry run on Alpha"), "{}", described(&tried));
+    let edit = w.fake.press_answer(fake::OWNER, &format!("huragok:s:rule={last}:edit"), &[]);
+    w.interact(edit);
+    for template in &vergil::event_rules::templates::TEMPLATES {
+        let picked = press(&mut w, "huragok:s:rules:template:0", &[template.key]);
+        assert!(described(&picked).contains("WHEN "), "{}", template.key);
+        if template.posts() {
+            press(&mut w, &format!("huragok:s:rt={}:channel", template.key), &[fake::STAFF]);
+        }
+    }
+    let now = jiff::Timestamp::now().as_second();
+    let book = vergil::Book::new(w.db.conn());
+    for n in 0..200u32 {
+        let (on, about) = (format!("{n:064x}"), format!("{:064x}", n + 1000));
+        book.record_join(&on, &format!("{n} {}", "P".repeat(28)), None, now).unwrap();
+        book.record_join(&about, &format!("{n} {}", "Q".repeat(28)), None, now).unwrap();
+        w.db.conn()
+            .execute("INSERT INTO rule_marks (name, player, about, server, until, made) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", db::rusqlite::params![format!("m{n:0>31}"), on, about, ALPHA, now + 3600, now])
+            .unwrap();
+    }
+    let marks = press(&mut w, "huragok:s:marks", &[]);
+    let text = described(&marks);
+    let shown = text.lines().filter(|l| l.contains(". `m")).count();
+    assert!(shown >= 20 && text.contains(&format!("…and {} more (`huragok event-rules marks` lists them all).", 200 - shown)), "{shown}: {}", tail(&text));
+    press(&mut w, "huragok:s:marks:pick", &["24"]);
+    w.nothing_refused();
+}
+
+/// Each THEN step kind, as a rule Discord's page tries on a server and sends once: a case each (no `_` arm, so a new
+/// kind fails to build here until it has one).
+fn step_rule(step: &Step) -> (Trigger, Vec<Condition>) {
+    let about_player = || vec![Condition::Not { condition: Box::new(Condition::PlayerId { ids: vec!["f".repeat(64)] }) }];
+    match step {
+        Step::Kick { .. } | Step::KickFor { .. } | Step::Mute { .. } | Step::MovePlayer { .. } | Step::StartVote { .. } => (Trigger::Join, about_player()),
+        Step::AllowVote | Step::DenyVote { .. } => (Trigger::VoteGate { subject: Some("kick".into()) }, Vec::new()),
+        Step::CancelVote | Step::PassVote => (Trigger::Vote { subject: None }, Vec::new()),
+        Step::Mark { .. } | Step::Unmark { .. } => (Trigger::Vote { subject: Some("kick".into()) }, Vec::new()),
+        Step::Say { .. }
+        | Step::SayInTurn { .. }
+        | Step::TellPlayer { .. }
+        | Step::TellStaff { .. }
+        | Step::Shuffle
+        | Step::Wait { .. }
+        | Step::Post { .. }
+        | Step::SayRandom { .. }
+        | Step::Note { .. }
+        | Step::Balance
+        | Step::Voice { .. }
+        | Step::Count { .. }
+        | Step::Poll { .. }
+        | Step::Dm { .. }
+        | Step::NextMap { .. }
+        | Step::QueueAdd { .. }
+        | Step::QueueClear
+        | Step::Load { .. }
+        | Step::Next
+        | Step::Replay
+        | Step::EndRound
+        | Step::EndGame
+        | Step::Forge { .. }
+        | Step::ServerName { .. }
+        | Step::MaxPing { .. }
+        | Step::TeamCount { .. }
+        | Step::Joins { .. }
+        | Step::Weight { .. }
+        | Step::SaveState
+        | Step::SaveForge { .. }
+        | Step::RestartWhenEmpty
+        | Step::RestartAfterGame
+        | Step::Panel { .. }
+        | Step::PanelUpdate { .. }
+        | Step::PanelHide { .. } => (Trigger::Join, Vec::new()),
+    }
+}
+
+#[test]
+fn every_then_step_kind_is_tried_on_a_server_and_sent_once_from_discord() {
+    use vergil::event_rules::{Change, Counter, CounterOf, Game, Place, Reset, Silence, Someone, Voice, Whom, lines};
+    let game = || Game { map: "Guardian".into(), mode: Some("Slayer".into()) };
+    let steps = [
+        Step::Say { to: Where::Here, text: "hi {player}".into(), color: Some("#33aaff".into()) },
+        Step::SayInTurn { to: Where::Every, texts: vec!["one".into(), "two".into()] },
+        Step::TellPlayer { text: "hello".into() },
+        Step::TellStaff { rank: vergil::Rank::Moderator, place: Place::Any, text: "look".into() },
+        Step::CancelVote,
+        Step::Shuffle,
+        Step::MovePlayer { team: "blue".into() },
+        Step::Wait { seconds: 1 },
+        Step::Post { channel: fake::STAFF.into(), text: "{player} is here".into() },
+        Step::Kick { reason: "not you".into() },
+        Step::KickFor { seconds: 600, reason: "cool off".into() },
+        Step::Mute { silence: Silence::Voice, seconds: Some(600), reason: "quiet".into() },
+        Step::SayRandom { to: Where::Here, texts: vec!["a".into(), "b".into()] },
+        Step::Note { text: "seen".into() },
+        Step::Balance,
+        Step::Voice { voice: Voice::Global, on: false, minutes: Some(10) },
+        Step::Count { counter: Counter { name: "joins".into(), of: CounterOf::Each(Someone::Player), reset: Reset::Never }, change: Change::By(1) },
+        Step::Mark { mark: "kick_voted".into(), whom: Whom::pair(Someone::Player, Someone::Target), seconds: Some(3600), here: false },
+        Step::Unmark { mark: "kick_voted".into(), whom: Whom::pair(Someone::Player, Someone::Target), here: false },
+        Step::Poll { seconds: 60, question: "Next?".into(), answers: vec!["Slayer".into(), "Oddball".into()] },
+        Step::Dm { text: "thanks".into() },
+        Step::AllowVote,
+        Step::DenyVote { reason: "not yet".into() },
+        Step::StartVote { vote: "kick".into() },
+        Step::PassVote,
+        Step::NextMap { game: Some(game()) },
+        Step::QueueAdd { game: game() },
+        Step::QueueClear,
+        Step::Load { game: game() },
+        Step::Next,
+        Step::Replay,
+        Step::EndRound,
+        Step::EndGame,
+        Step::Forge { switch: "gravity".into(), value: "50".into() },
+        Step::ServerName { text: "{server} ({players} on)".into() },
+        Step::MaxPing { ms: Some(150) },
+        Step::TeamCount { teams: 4 },
+        Step::Joins { open: false },
+        Step::Weight { of: "map".into(), name: "Guardian".into(), mode: None, weight: Some(5) },
+        Step::SaveState,
+        Step::SaveForge { name: Some("Night".into()) },
+        Step::RestartWhenEmpty,
+        Step::RestartAfterGame,
+        Step::Panel {
+            id: "news".into(),
+            title: "Hi {player}".into(),
+            lines: vec!["one".into()],
+            buttons: vec!["Yes".into(), "No".into()],
+            progress: Some("40".into()),
+            slot: Some("side".into()),
+            color: Some("#33aaff".into()),
+            timeout: Some(30),
+        },
+        Step::PanelUpdate { id: "news".into(), lines: vec![], buttons: vec![], progress: Some("60".into()), slot: None, color: None, timeout: None },
+        Step::PanelHide { id: "news".into() },
+    ];
+    let kinds: std::collections::BTreeSet<&str> = steps.iter().map(Step::kind).collect();
+    assert_eq!(kinds, lines::STEPS.iter().copied().collect(), "a case for every THEN kind");
+    let mut w = World::new();
+    let opened = w.fake.slash(fake::OWNER, "huragok", Some("setup"), &[]);
+    w.interact(opened);
+    for step in steps {
+        let (when, only_if) = step_rule(&step);
+        let name = format!("Each: {}", step.kind().replace('_', " "));
+        let mut rule = EventRule::new(&name, when, vec![step.clone()]);
+        rule.only_if = only_if;
+        rule.cooldown = 0;
+        let id = kept(&w, &rule);
+        let tried = press(&mut w, &format!("huragok:s:rule={id}:try"), &[&ALPHA.to_string()]);
+        let text = described(&tried);
+        assert!(text.contains("**A dry run on Alpha**: nothing was sent. It would:\n• "), "{}: {text}", step.kind());
+        let send = ids(&tried).into_iter().find(|i| i.starts_with(&format!("huragok:s:rule={id}:send:"))).unwrap_or_else(|| panic!("{}: no Send it once: {text}", step.kind()));
+        let sent = press(&mut w, &send, &[]);
+        assert!(described(&sent).starts_with(&format!("✓ “{name}” was sent once on Alpha, as a test run")), "{}: {}", step.kind(), described(&sent));
+        w.advance(2);
+    }
+    w.nothing_refused();
+}

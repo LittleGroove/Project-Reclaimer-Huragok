@@ -280,6 +280,27 @@ pub enum Moment {
         /// The answer that won (none: no answer won).
         winner: Option<String>,
     },
+    /// A `reclaimer-bot` joined the server's chat (never a player).
+    BotJoin {
+        /// The bot, by its ID and name.
+        bot: Who,
+    },
+    /// A bot left.
+    BotLeave {
+        /// The bot.
+        bot: Who,
+        /// The event's `reason` (`kick`, `ban`, the words about its role), none when it left by itself or went quiet.
+        reason: Option<String>,
+    },
+    /// A player pressed a panel's button (fields assumed: [`Trigger::PanelPress`]).
+    PanelPress {
+        /// Who pressed it.
+        player: Who,
+        /// The panel's id.
+        panel: String,
+        /// The button's label (or `button <n>` when only its place came and Huragok doesn't know its label).
+        button: String,
+    },
 }
 
 impl Moment {
@@ -301,7 +322,7 @@ impl Moment {
             Moment::FirstJoin(player) | Moment::NewName(player) | Moment::Linked(player) => Some(player),
             Moment::Counter { player, .. } => player.as_ref(),
             Moment::VoteGate { caller, .. } | Moment::VoteEnded { caller, .. } => Some(caller),
-            Moment::Refused { player, .. } => Some(player),
+            Moment::Refused { player, .. } | Moment::PanelPress { player, .. } => Some(player),
             _ => None,
         }
     }
@@ -343,6 +364,12 @@ impl Trigger {
             (Trigger::TeamScore { score }, Moment::TeamScore { before, now, .. }) => *before < i64::from(*score) && *now >= i64::from(*score),
             (Trigger::PollAnswered { answer }, Moment::PollDecided { winner, .. }) => {
                 answer.as_ref().is_none_or(|a| winner.as_ref().is_some_and(|w| w.trim().eq_ignore_ascii_case(a)))
+            }
+            (Trigger::BotJoin { name }, Moment::BotJoin { bot }) | (Trigger::BotLeave { name }, Moment::BotLeave { bot, .. }) => {
+                name.as_ref().is_none_or(|n| n.eq_ignore_ascii_case(bot.name.trim()))
+            }
+            (Trigger::PanelPress { panel: want, button: wanted }, Moment::PanelPress { panel, button, .. }) => {
+                want.as_ref().is_none_or(|w| w.eq_ignore_ascii_case(panel.trim())) && wanted.as_ref().is_none_or(|w| w.eq_ignore_ascii_case(button.trim()))
             }
             // A chat trigger answers only for the rules its words caught: [`super::fired`] reads the hits
             _ => false,
@@ -570,5 +597,21 @@ mod tests {
         assert!(Trigger::KillsReached { kills: 2 }.answers(&Moment::Kills { player: who(1), victim: who(2), kills: 2 }));
         assert!(!Trigger::KillsReached { kills: 2 }.answers(&Moment::Kills { player: who(1), victim: who(2), kills: 3 }));
         assert!(!Trigger::Every { minutes: 1 }.answers(&Moment::GameStart), "a timer never answers a moment");
+    }
+
+    #[test]
+    fn a_bots_trigger_and_a_panels_press_answer_their_own_moments() {
+        let dj = Moment::BotJoin { bot: Who::new(&who(1).id, "DJ1") };
+        assert!(Trigger::BotJoin { name: None }.answers(&dj) && Trigger::BotJoin { name: Some("dj1".into()) }.answers(&dj));
+        assert!(!Trigger::BotJoin { name: Some("DJ2".into()) }.answers(&dj) && !Trigger::BotLeave { name: None }.answers(&dj));
+        assert_eq!(dj.player(), None, "a bot isn't a player");
+        let left = Moment::BotLeave { bot: Who::new(&who(1).id, "DJ1"), reason: None };
+        assert!(Trigger::BotLeave { name: Some("DJ1".into()) }.answers(&left) && left.player().is_none());
+        let press = Moment::PanelPress { player: who(2), panel: "news".into(), button: "Yes".into() };
+        assert_eq!(press.player(), Some(&who(2)), "the presser is the player");
+        assert!(Trigger::PanelPress { panel: None, button: None }.answers(&press));
+        assert!(Trigger::PanelPress { panel: Some("NEWS".into()), button: Some("yes".into()) }.answers(&press));
+        assert!(!Trigger::PanelPress { panel: Some("news".into()), button: Some("No".into()) }.answers(&press));
+        assert!(!Trigger::PanelPress { panel: Some("vote".into()), button: None }.answers(&press));
     }
 }

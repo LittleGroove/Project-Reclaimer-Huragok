@@ -13,7 +13,7 @@ use service::DataFolder;
 use service::ipc::Request;
 use service::say::printable;
 use vergil::event_rules::{EventRule, Names, Step, lines, templates};
-use vergil::{RuleAnswer, RuleEdit, RulesView};
+use vergil::{RuleAnswer, RuleEdit, RulesView, ServerShown};
 
 use crate::edit::{ask, sure};
 use crate::{Args, DONE, FAILED, USAGE};
@@ -202,14 +202,55 @@ fn with_lines(mut rule: EventRule, args: &Args, view: &RulesView) -> Result<Even
         rule.servers = lines::servers(on, &names).map_err(|why| format!("--on-servers: {why}"))?;
     }
     if let Some(channel) = &args.channel {
-        let channel = channel_of(view, channel)?;
-        for step in &mut rule.then {
-            if let Step::Post { channel: to, .. } = step {
-                to.clone_from(&channel);
+        // THEN's posts and OTHERWISE's (the editors' audit, 29 December 2026: OTHERWISE's were left with none)
+        rule = templates::with_channel(rule, Some(&channel_of(view, channel)?));
+    }
+    Ok(rule)
+}
+
+/// A line as `show` prints it for `edit`, so it pastes back into the shell whole: in double quotes, or where it holds
+/// what a shell reads inside them (`"`, `$`, a backtick, `\`, `!`), in single quotes as PowerShell takes them on
+/// Windows and a POSIX shell elsewhere (the editors' audit, 29 December 2026: `name_is O"Brien` was printed as
+/// `"name_is O"Brien"`).
+fn shell_quoted(line: &str) -> String {
+    let line = printable(line);
+    if !line.contains(['"', '$', '`', '\\', '!']) {
+        return format!("\"{line}\"");
+    }
+    if cfg!(windows) { format!("'{}'", line.replace('\'', "''")) } else { format!("'{}'", line.replace('\'', "'\\''")) }
+}
+
+/// A mark as `marks` lists it: its number, whom it's on and about, where, and how long it has left.
+fn mark_said(n: usize, mark: &vergil::MarkShown, names: &Names<'_>) -> String {
+    let about = if mark.about.is_empty() { String::new() } else { format!(" about {}", printable(&mark.about_name)) };
+    let place = if mark.server == 0 { "every server".to_owned() } else { printable(&names.server(mark.server)) };
+    format!("{:>3}. {} on {}{about}, {place}, {}", n + 1, printable(&mark.mark), printable(&mark.player_name), left_said(mark.left))
+}
+
+/// What `try` names: the rule (its words), then the server last, when one is named; a rule whose own name ends in a
+/// server's name is still found (the editors' audit, 29 December 2026: `try Hello Alpha` looked for a rule "Hello"). With
+/// no server named, the one whose console is connected. Else why not, and the exit code.
+fn rule_and_server(view: &RulesView, words: &[String]) -> Result<(EventRule, ServerShown), (u8, String)> {
+    let server_named = |name: &str| view.servers.iter().find(|s| s.name.eq_ignore_ascii_case(name.trim()));
+    // What's wrong with the words before a server named, said if no rule has all the words for its name either
+    let mut wrong = None;
+    for at in (1..words.len()).rev() {
+        if let Some(server) = server_named(&words[at..].join(" ")) {
+            match rule_named(view, &words[..at].join(" ")) {
+                Ok(rule) => return Ok((rule, server.clone())),
+                Err(why) => {
+                    wrong.get_or_insert(why);
+                }
             }
         }
     }
-    Ok(rule)
+    let rule = rule_named(view, &words.join(" ")).map_err(|why| (FAILED, wrong.unwrap_or(why)))?;
+    let up: Vec<_> = view.servers.iter().filter(|s| s.up).collect();
+    match up.as_slice() {
+        [one] => Ok((rule, (*one).clone())),
+        [] => Err((FAILED, "A dry run needs a server whose console is connected, and none is.".to_owned())),
+        _ => Err((USAGE, format!("Name the server to try it on: {}", up.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")))),
+    }
 }
 
 /// A rule read from a file: the JSON `huragok event-rules show <rule> --json` writes.
@@ -310,9 +351,7 @@ fn marks(data: &DataFolder, args: &Args) -> u8 {
         println!("No marks: the rules' mark steps put them on.");
     }
     for (n, mark) in view.marks.iter().enumerate() {
-        let about = if mark.about.is_empty() { String::new() } else { format!(" about {}", mark.about_name) };
-        let place = if mark.server == 0 { "every server".to_owned() } else { names.server(mark.server) };
-        println!("{:>3}. {} on {}{about}, {place}, {}", n + 1, printable(&mark.mark), printable(&mark.player_name), left_said(mark.left));
+        println!("{}", mark_said(n, mark, &names));
     }
     if view.marks_kept > view.marks.len() {
         println!("     and {} more", view.marks_kept - view.marks.len());
@@ -323,7 +362,7 @@ fn marks(data: &DataFolder, args: &Args) -> u8 {
             let whose = match (counter.player_name.as_str(), counter.server) {
                 ("", 0) => "all".to_owned(),
                 ("", server) => names.server(server),
-                (player, _) => player.to_owned(),
+                (player, _) => printable(player),
             };
             println!("     {} ({}): {}", printable(&counter.counter), printable(&whose), counter.value);
         }
@@ -344,8 +383,8 @@ fn unmark(data: &DataFolder, args: &Args, number: &str) -> u8 {
         eprintln!("There's no mark {}: `huragok event-rules marks` numbers them.", printable(number.trim()));
         return FAILED;
     };
-    let about = if mark.about.is_empty() { String::new() } else { format!(" about {}", mark.about_name) };
-    if !sure(args, &format!("Lift the mark {} on {}{about}?", mark.mark, mark.player_name)) {
+    let about = if mark.about.is_empty() { String::new() } else { format!(" about {}", printable(&mark.about_name)) };
+    if !sure(args, &format!("Lift the mark {} on {}{about}?", mark.mark, printable(&mark.player_name))) {
         return FAILED;
     }
     let edit = RuleEdit::Unmark { mark: mark.mark.clone(), player: mark.player.clone(), about: mark.about.clone(), server: mark.server };
@@ -404,21 +443,21 @@ fn show(data: &DataFolder, args: &Args, name: &str) -> u8 {
         println!("  ! {}", printable(&note));
     }
     println!("As lines (for edit):");
-    println!("  --when \"{}\"", printable(&lines::trigger_line(&rule.when)));
+    println!("  --when {}", shell_quoted(&lines::trigger_line(&rule.when)));
     for condition in &rule.only_if {
         // An any_of is its line, then a line for each `or`
         for line in lines::condition_line(condition, &names).lines() {
-            println!("  --if \"{}\"", printable(line));
+            println!("  --if {}", shell_quoted(line));
         }
     }
     for step in &rule.then {
-        println!("  --then \"{}\"", printable(&lines::step_line(step, &names)));
+        println!("  --then {}", shell_quoted(&lines::step_line(step, &names)));
     }
     for step in &rule.otherwise {
-        println!("  --then \"{}\"", printable(&lines::otherwise_line(step, &names)));
+        println!("  --then {}", shell_quoted(&lines::otherwise_line(step, &names)));
     }
-    println!("  --limits \"{}\"", printable(&lines::limits_line(&rule)));
-    println!("  --on-servers \"{}\"", printable(&lines::servers_line(&rule.servers, &names)));
+    println!("  --limits {}", shell_quoted(&lines::limits_line(&rule)));
+    println!("  --on-servers {}", shell_quoted(&lines::servers_line(&rule.servers, &names)));
     let runs: Vec<_> = view.runs.iter().filter(|r| r.rule == rule.id).take(5).collect();
     if !runs.is_empty() {
         println!("Its last runs:");
@@ -557,38 +596,11 @@ fn try_it(data: &DataFolder, args: &Args) -> u8 {
         Err(code) => return code,
     };
     // The rule is the words before the server's (a server named last, when one is), else all of them
-    let words = &args.words[2..];
-    let server_named = |name: &str| view.servers.iter().find(|s| s.name.eq_ignore_ascii_case(name.trim()));
-    let mut split = None;
-    for at in (1..words.len()).rev() {
-        if let Some(server) = server_named(&words[at..].join(" ")) {
-            split = Some((words[..at].join(" "), server.clone()));
-            break;
-        }
-    }
-    let (name, server) = match split {
-        Some(found) => found,
-        None => {
-            let up: Vec<_> = view.servers.iter().filter(|s| s.up).collect();
-            match up.as_slice() {
-                [one] => (words.join(" "), (*one).clone()),
-                [] => {
-                    eprintln!("A dry run needs a server whose console is connected, and none is.");
-                    return FAILED;
-                }
-                _ => {
-                    let names: Vec<String> = up.iter().map(|s| s.name.clone()).collect();
-                    eprintln!("Name the server to try it on: {}", printable(&names.join(", ")));
-                    return USAGE;
-                }
-            }
-        }
-    };
-    let rule = match rule_named(&view, &name) {
-        Ok(rule) => rule,
-        Err(why) => {
+    let (rule, server) = match rule_and_server(&view, &args.words[2..]) {
+        Ok(found) => found,
+        Err((code, why)) => {
             eprintln!("{}", printable(&why));
-            return FAILED;
+            return code;
         }
     };
     let answer = match request(data, args, RuleEdit::Try { rule: rule.id, server: server.id }) {
@@ -601,7 +613,9 @@ fn try_it(data: &DataFolder, args: &Args) -> u8 {
         println!("  - {}", printable(line));
     }
     if !args.send {
-        println!("Send it once, for real, as a test run that never counts toward its limits: add --send");
+        // A dry run says OTHERWISE's steps too; --send sends THEN's alone
+        let what = if rule.otherwise.is_empty() { "Send it once" } else { "Send its THEN steps once (never its OTHERWISE ones)" };
+        println!("{what}, for real, as a test run that never counts toward its limits: add --send");
         return DONE;
     }
     if !sure(args, &format!("Send “{}” once on {}, for real?", tried.name, tried.server_name)) {
@@ -658,6 +672,67 @@ mod tests {
         assert_eq!(changed.then.len(), 2);
         assert_eq!((changed.cooldown, changed.per_hour), (10, 120), "a new trigger's own limits, then what's given");
         assert_eq!(changed.servers, Scope::Every);
+    }
+
+    // ---- the editors' audit (stage 9, 29 December 2026)
+
+    #[test]
+    fn a_channel_given_reaches_the_otherwise_posts_too() {
+        let view = view();
+        let line = |words: &[&str]| crate::parse(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>()).unwrap();
+        let rule = view.rules[0].rule.clone();
+        let args = line(&["event-rules", "edit", "4", "--if", "muted", "--then", "post: {server} is full", "--then", "otherwise: post: not yet", "--channel", "#staff"]);
+        let changed = with_lines(rule, &args, &view).unwrap();
+        let channels: Vec<&str> = changed.then.iter().chain(&changed.otherwise).filter_map(|s| if let Step::Post { channel, .. } = s { Some(channel.as_str()) } else { None }).collect();
+        assert_eq!(channels, ["123456789012345678", "123456789012345678"], "{changed:?}");
+    }
+
+    #[test]
+    fn shows_lines_paste_back_into_the_shell_whole() {
+        assert_eq!(shell_quoted("players 2-16"), "\"players 2-16\"", "a plain line as before");
+        assert_eq!(shell_quoted("say: {player}, it's late"), "\"say: {player}, it's late\"");
+        let quoted = shell_quoted("name_is O\"Brien");
+        let dollar = shell_quoted("say: it's $5");
+        if cfg!(windows) {
+            assert_eq!((quoted.as_str(), dollar.as_str()), ("'name_is O\"Brien'", "'say: it''s $5'"), "PowerShell's single quotes");
+        } else {
+            assert_eq!((quoted.as_str(), dollar.as_str()), ("'name_is O\"Brien'", "'say: it'\\''s $5'"), "a POSIX shell's single quotes");
+        }
+        let bell = shell_quoted("say: a\u{7}b");
+        assert!(!bell.contains('\u{7}') && bell.contains("a\\u{7}b"), "never a control character: {bell}");
+    }
+
+    #[test]
+    fn a_marks_names_reach_the_terminal_printable() {
+        let view = view();
+        let servers = view.server_names();
+        let names = Names { servers: &servers, channels: &view.channels };
+        let mark = vergil::MarkShown {
+            mark: "kick_voted".into(),
+            player: "a".repeat(64),
+            player_name: "Ann".into(),
+            about: "b".repeat(64),
+            about_name: "Bo\u{1b}[2J".into(),
+            server: 1,
+            left: Some(1800),
+        };
+        let said = mark_said(0, &mark, &names);
+        assert_eq!(said, "  1. kick_voted on Ann about Bo\\u{1b}[2J, Alpha, 30 minutes left");
+    }
+
+    #[test]
+    fn try_finds_a_rule_whose_name_ends_in_a_servers_name() {
+        let mut view = view();
+        let named = |id: i64, name: &str| RuleShown { rule: EventRule { id, ..EventRule::new(name, vergil::event_rules::Trigger::Full, vec![Step::Shuffle]) }, read: Vec::new() };
+        view.rules.push(named(9, "Hello Alpha"));
+        let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        let found = |text: &str| rule_and_server(&view, &words(text)).map(|(rule, server)| (rule.id, server.name));
+        assert_eq!(found("Hello Alpha"), Ok((9, "Alpha".to_owned())), "the rule's whole name, on the one server up");
+        assert_eq!(found("Hello Alpha Alpha"), Ok((9, "Alpha".to_owned())));
+        assert_eq!(found("Welcome Alpha"), Ok((4, "Alpha".to_owned())));
+        assert_eq!(found("Welcome"), Ok((4, "Alpha".to_owned())));
+        assert!(matches!(found("nope"), Err((FAILED, why)) if why.contains("no event rule nope")));
+        assert!(matches!(found("nope Alpha"), Err((FAILED, why)) if why.contains("no event rule nope:")), "the words before the server named");
     }
 
     #[test]

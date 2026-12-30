@@ -36,8 +36,43 @@ restart. Each is sent only to a Project Reclaimer version it was checked on (0.1
 and said. Each rule that changes a live setting has a restart switch: on, the setting goes back at the next restart;
 off, it's set again after each restart.
 
+**Bots and panels.** A rule can fire when a `reclaimer-bot` joins the server's chat or leaves it (`bot_join`,
+`bot_leave`, any bot or one by its name: `{bot}`, `{bot_id}`, and why it left, `{reason}`: kicked, banned, lost its
+role, or left). A bot isn't a player, so a bot's rule takes no step or condition for one: its `mute` would reach the
+bot, and a rule never acts on your own tool. What a bot says in chat is never moderation's and never sets off a chat
+rule. A rule can show a **panel** on every player's screen (`panel news side 30s: Tonight || Next: {next} || buttons:
+Yes, No`: a title of up to 40 characters, up to 4 lines of 80, a progress bar a counter can fill, where, a colour, how
+long), change it (`panel_update`) and hide it (`panel_hide`). The server refuses a whole panel for one part too long
+or empty, so a title is cut to 40, a line to 80, and a line or button its placeholders fill in to nothing is left out
+(a title that fills in to nothing isn't sent, and its run says why). **Its buttons are labels only:** Project
+Reclaimer can give a button a command, run as whoever presses it with all their role allows, past every safety (a
+password included), so a rule never does, and a press comes back as **`panel_press`** for a rule to act on, the
+presser as its player, through every safety.
+`panel_press` is built from Project Reclaimer's docs, which don't say its fields (nothing but a person at a game can
+press a panel): it's to be confirmed with a real press. All of it was checked on 0.10.15 and goes only to that version
+or older, as the steps that change what plays do; none of it starts off.
+
+**A rule on a poll's answer fires on a real server.** 0.10.15 names a decided poll's winner by its place among the
+answers, and that's how it's read now (in 0.8.1-beta.1 a rule waiting for one answer never fired). **A poll that
+waits its turn says so:** one asked while a vote or poll is on screen opens after it, and its run says queued, not
+done.
+
+**A rule with every server unticked reads "on no server"**, not "nowhere (its servers were removed)". A line whose
+placeholders fill in to nothing (a vote's target, on a join) isn't sent as an empty line: its run says so, as **Try
+it** does.
+
 **The window's event rule form is tidy.** Picking a block's kind no longer jumbles its drop-downs and buttons: each
 block is two lines, its kind and buttons first, its fields under it, every label with its field.
+
+**Every editor, checked at its limits.** Each block kind, written in the window, the terminal or Discord and read back,
+is now the same rule, with the most each editor holds. What that found and fixed: a map with a space in its name and
+no mode read back as a map and a mode (`next_map Last Resort ||` now); a counter's range below 0, a mark named `here`
+and `not any_of` didn't read back as written; a rule posting in two Discord channels had every post moved to one when
+its form was saved; a long WHEN line gave a form Discord refused; a page longer than Discord shows ends saying it's
+cut and where to read the rest; `huragok event-rules show` writes a line holding `"` or `$` so it pastes back into
+the shell whole, and `try` finds a rule whose name has a space. In the window, every drop-down has its label, a
+rule's **Try it on** stays beside its drop-down, a new rule is off only while one of its steps makes it start off, and
+no hint is cut short.
 
 ### On a Mac
 **Huragok keeps the Mac awake while it runs** (decided 26 December 2026), as the Python Huragok did: a Mac that

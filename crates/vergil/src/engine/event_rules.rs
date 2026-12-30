@@ -211,6 +211,12 @@ pub(super) struct Rules {
     /// when they were last read (wall clock).
     gates: HashMap<i64, Option<bool>>,
     gates_read: i64,
+    /// What each panel a rule showed on a server shows, as its console took it, by server and id (any case): its buttons'
+    /// labels, for a press that names its button by its place (`panel_press`'s fields are assumed: either may come).
+    panels: HashMap<(i64, String), Vec<String>>,
+    /// The triggers behind the version guard said not to be read on a server (its version not checked), each once until
+    /// the server's version changes.
+    unheard: HashSet<(i64, &'static str)>,
 }
 
 /// How long an answered call at the vote gate is remembered (the gate waits 5 s at most for an answer).
@@ -370,6 +376,8 @@ impl Vergil {
     pub fn rules_server_news(&mut self, cx: &Cx<'_>, server: i64, restarted: bool) {
         self.stamp(cx);
         let moment = if restarted { Moment::ServerRestarted } else { Moment::ServerStarted };
+        // A server started again shows no panel
+        self.automation.panels.retain(|(s, _), _| *s != server);
         if self.servers.get(&server).is_some_and(|s| s.connected) {
             // What rules with their restart switch on changed goes back first, so the server's own rules see it so
             self.rules_put_back(server);
@@ -416,7 +424,12 @@ impl Vergil {
     /// The Project Reclaimer version a server runs, as its console or status.json says it (the service's word, each
     /// tick): an event rule's tier C step goes only to a version it was checked on.
     pub fn server_version(&mut self, server: i64, version: Option<&str>) {
-        match version.and_then(surfaces::Version::parse) {
+        let now = version.and_then(surfaces::Version::parse);
+        if self.automation.versions.get(&server).copied() != now {
+            // Said again, should the new version not be checked either
+            self.automation.unheard.retain(|(s, _)| *s != server);
+        }
+        match now {
             Some(version) => {
                 self.automation.versions.insert(server, version);
             }
@@ -478,6 +491,8 @@ impl Vergil {
         self.automation.live_kept.retain(|(s, _), _| *s != server);
         self.automation.put_back_due.remove(&server);
         self.automation.gates.remove(&server);
+        self.automation.panels.retain(|(s, _), _| *s != server);
+        self.automation.unheard.retain(|(s, _)| *s != server);
     }
 
     /// How many are on a server now, once its players have been read on this link (a join or a leave moves it).
@@ -556,6 +571,69 @@ impl Vergil {
         self.automation.gate_calls.insert((server, call), (cx.clock.mono, "Huragok, as no rule answered it".to_owned()));
         let me = self.settings.name.clone();
         self.send(server, vec![Line::new("votegate", &[&call.to_string(), "allow"], Some(&me))], None, false, Then::Nothing);
+    }
+
+    /// Whether a trigger behind the version guard (bots, panels) is read from a server now: only when a rule that's on
+    /// wants it there, and only on a version it was checked on; else its rules don't fire there, said in the log once
+    /// (until the server's version changes).
+    fn rules_hears(&mut self, kind: &'static str, server: i64) -> bool {
+        if !self.automation.list.iter().any(|r| r.on && r.when.kind() == kind && r.servers.takes(server)) {
+            return false;
+        }
+        match er::checked::heard(kind, self.automation.versions.get(&server).copied(), &self.server_name(server)) {
+            Ok(()) => true,
+            Err(why) => {
+                if self.automation.unheard.insert((server, kind)) {
+                    self.log(Level::Warning, Some(server), "rule", why);
+                }
+                false
+            }
+        }
+    }
+
+    /// A bot came or went (`bot_join`, `bot_leave`): never a player, so its rules have none.
+    fn rules_bot(&mut self, cx: &Cx<'_>, server: i64, name: &str, data: &Map<String, Value>) {
+        let kind = if name == "bot_join" { "bot_join" } else { "bot_leave" };
+        if !self.rules_hears(kind, server) {
+            return;
+        }
+        let bot = Who::new(&text_of(data, "id").to_lowercase(), text_of(data, "name").trim());
+        if bot.id.is_empty() && bot.name.is_empty() {
+            return;
+        }
+        let moment = if kind == "bot_join" { Moment::BotJoin { bot } } else { Moment::BotLeave { bot, reason: Some(text_of(data, "reason")).filter(|r| !r.trim().is_empty()) } };
+        self.rules_moment(cx, server, &moment);
+    }
+
+    /// A press on a panel's button (its `panel_press` event). **Its fields are assumed** (0.10.15 docs only, 29 December
+    /// 2026: `RCON.md` and `help panel` name the event, nothing says its fields, and nothing headless can press a panel,
+    /// `design/event-rules-bots-panels.md` Q6), so they're read tolerantly until the session with the host presses one
+    /// and confirms them (Q7): [`press_of`].
+    fn rules_panel_press(&mut self, cx: &Cx<'_>, server: i64, data: &Map<String, Value>) {
+        if !self.rules_hears("panel_press", server) {
+            return;
+        }
+        let Some(press) = press_of(data) else { return };
+        // The presser by ID, else by a name one player on has
+        let on = self.servers.get(&server).map(|s| s.players.values().map(|p| (p.id.clone(), p.name.clone())).collect::<Vec<_>>()).unwrap_or_default();
+        let (id, name) = match (press.id.as_str(), press.name.as_str()) {
+            ("", "") => (String::new(), String::new()),
+            ("", name) => match on.iter().filter(|(_, n)| n.eq_ignore_ascii_case(name)).collect::<Vec<_>>().as_slice() {
+                [(id, n)] => (id.clone(), n.clone()),
+                _ => (String::new(), name.to_owned()),
+            },
+            (id, name) => (id.to_owned(), on.iter().find(|(p, _)| p == id).map(|(_, n)| n.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| name.to_owned())),
+        };
+        let button = match press.button {
+            Pressed::Label(label) => label,
+            Pressed::Place(place) => self
+                .automation
+                .panels
+                .get(&(server, press.panel.to_lowercase()))
+                .and_then(|labels| labels.get(place).cloned())
+                .unwrap_or_else(|| format!("button {}", place + 1)),
+        };
+        self.rules_moment(cx, server, &Moment::PanelPress { player: Who::new(&id, &name), panel: press.panel, button });
     }
 
     /// A player gone.
@@ -684,13 +762,24 @@ impl Vergil {
                 let name = Some(text_of(data, "name")).filter(|n| !n.is_empty()).or_else(|| self.db("a player", cx.book.player(&id)).map(|p| p.name)).unwrap_or_default();
                 self.rules_moment(cx, server, &Moment::Refused { player: Who::new(&id, &name), reason: text_of(data, "reason") });
             }
-            // R5: a decided poll's `winner` is the answer that won, null when none did
+            // A decided poll's `winner` is the 0-based place in `answers` of the answer that won (each `{answer,
+            // picks}`), null when nobody picked (checked on 0.10.15, 29 December 2026, with real picks:
+            // `design/event-rules-bots-panels.md`, Q6). A name or an `{answer}` in its place is read too.
             "poll" if text_of(data, "state") == "decided" => {
-                let winner = match data.get("winner") {
-                    Some(Value::String(w)) if !w.trim().is_empty() => Some(w.trim().to_owned()),
-                    Some(Value::Object(w)) => w.get("answer").and_then(Value::as_str).map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()),
+                let answer_of = |w: &Value| match w {
+                    Value::String(w) => Some(w.trim().to_owned()),
+                    Value::Object(w) => w.get("answer").and_then(Value::as_str).map(|w| w.trim().to_owned()),
                     _ => None,
                 };
+                let winner = match data.get("winner") {
+                    Some(Value::Number(place)) => place
+                        .as_u64()
+                        .and_then(|place| data.get("answers").and_then(Value::as_array).and_then(|answers| answers.get(usize::try_from(place).ok()?)))
+                        .and_then(answer_of),
+                    Some(w) => answer_of(w),
+                    None => None,
+                }
+                .filter(|w| !w.is_empty());
                 self.rules_moment(cx, server, &Moment::PollDecided { question: text_of(data, "question"), winner });
             }
             // 0.10.12: `{caller, state: "called", subject: "kick <name>"}`: the caller is the player (P21)
@@ -705,6 +794,9 @@ impl Vergil {
                 self.rules_hear(cx, server, Heard::Vote { caller: who, subject: first.to_lowercase(), target: rest.trim().to_owned() });
             }
             "cheat" => self.rules_cheat(cx, server, data),
+            // 0.10.15: `bot_join {id, name}`, `bot_leave {id, name, reason?}` (seen with a real bot, 29 December 2026)
+            "bot_join" | "bot_leave" => self.rules_bot(cx, server, name, data),
+            "panel_press" => self.rules_panel_press(cx, server, data),
             // Named through `players`' engine numbers, as the findings lane names them
             "kill" => {
                 let engines = self.servers.get(&server).map(|s| s.engines.clone()).unwrap_or_default();
@@ -1153,6 +1245,7 @@ impl Vergil {
                 Planned::StartVote { server, vote, player } => self.rule_step_start_vote(cx, (key, index), dry, server, &vote, player.as_ref()),
                 Planned::Restart { server, after_game } => Some(self.rule_step_restart(cx, dry, server, after_game, &name)),
                 Planned::Dm { player, template, values, .. } => self.rule_step_dm(cx, (key, index), dry, here, &player, template, values, &name),
+                Planned::Panel { server, kind, id, buttons, command, .. } => self.rule_step_panel(cx, (key, index), dry, server, kind, id, buttons, &command),
             };
             if let Some(outcome) = outcome
                 && let Some(run) = self.automation.runs.get_mut(&key)
@@ -1317,6 +1410,40 @@ impl Vergil {
                 None
             }
         }
+    }
+
+    /// `panel`, `panel_update` and `panel_hide`: the console's `panel show|update|hide` (behind the version guard, D31;
+    /// seen on 0.10.15). What the panel shows of its buttons is kept once the console takes it, for a press that names a
+    /// button by its place; a hide forgets it.
+    #[allow(clippy::too_many_arguments)] // the step and its run
+    fn rule_step_panel(&mut self, cx: &Cx<'_>, (key, index): (u64, usize), dry: bool, server: i64, kind: &str, id: String, buttons: Option<Vec<String>>, command: &[String]) -> Option<String> {
+        match self.rule_gate_c(cx, dry, server, kind) {
+            Err(why) => Some(why),
+            Ok(true) => Some("dry run, not sent".to_owned()),
+            Ok(false) => {
+                let me = self.settings.name.clone();
+                let args: Vec<&str> = command[1..].iter().map(String::as_str).collect();
+                let then = Then::RulePanel { run: key, step: index, id, buttons, hide: kind == "panel_hide" };
+                self.send(server, vec![Line::new(&command[0], &args, Some(&me))], None, false, then);
+                None
+            }
+        }
+    }
+
+    /// A panel's answer: what it shows kept (or, hidden, forgotten) once the console took it, then the step's outcome.
+    #[allow(clippy::too_many_arguments)] // the answer and what it's for
+    pub(super) fn rule_panel_answered(&mut self, cx: &Cx<'_>, server: i64, run: u64, step: usize, id: &str, buttons: Option<Vec<String>>, hide: bool, answers: &[Answer]) {
+        if !answers.is_empty() && answers.iter().all(Answer::ok) {
+            let slot = (server, id.to_lowercase());
+            if hide {
+                self.automation.panels.remove(&slot);
+            } else if let Some(buttons) = buttons {
+                self.automation.panels.insert(slot, buttons);
+            } else {
+                self.automation.panels.entry(slot).or_default();
+            }
+        }
+        self.rule_answered_with(cx, run, step, 0, answers, true);
     }
 
     /// `allow_vote` and `deny_vote`: a call at the vote gate answered (`votegate <call> allow|deny [reason]`, R10), once:
@@ -1618,7 +1745,12 @@ impl Vergil {
             let result = cx.book.answered(action, ok, &text);
             self.db("an action's answer", result);
         }
-        let outcome = if ok {
+        // A poll asked while a vote or poll is on screen waits its turn, and the server says so with ok (research Q6:
+        // "The poll opens after the vote or poll on screen."): queued, never failed
+        let poll = self.automation.runs.get(&key).and_then(|r| r.steps.get(step)).is_some_and(|s| matches!(s, Planned::Console { kind: "poll", .. }));
+        let outcome = if ok && poll && text.contains("opens after") {
+            format!("queued ({text})")
+        } else if ok {
             if (action != 0 || said) && !text.is_empty() { format!("done ({text})") } else { "done".to_owned() }
         } else {
             match answers.iter().find(|a| !a.ok()) {
@@ -1814,6 +1946,61 @@ impl Vergil {
             self.rule_finish_if_done(cx, key);
         }
     }
+}
+
+/// A button pressed, as a `panel_press` names it: by its label, or by its place (0 first) in the buttons shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Pressed {
+    Label(String),
+    Place(usize),
+}
+
+/// A `panel_press` event read: who pressed (by player ID, else by name), on which panel, which button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Press {
+    id: String,
+    name: String,
+    panel: String,
+    button: Pressed,
+}
+
+/// A `panel_press` event's fields, read tolerantly, as they're **assumed** (0.10.15 docs only, 29 December 2026; the
+/// session with the host confirms them, `design/event-rules-bots-panels.md` Q7):
+///
+/// - the presser from `id`, else `player_id`, else `by_id` (each taken only as a player ID: 64 hex characters), or a
+///   `player` or `by` given as `{id, name}`; their name from `name`, else `player`, else `by`;
+/// - the panel from `panel` (or a `{id}` in it), else `panel_id`, else `id` when it isn't the player's;
+/// - the button from `button` or `label`: text is its label, a number its place (0 first) in the buttons Huragok showed
+///   on that panel; a `{label, index}` either way.
+///
+/// None when it names no panel or no button.
+fn press_of(data: &Map<String, Value>) -> Option<Press> {
+    let player_id = |v: &Value| v.as_str().map(|t| t.trim().to_lowercase()).filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()));
+    let object = |key: &str| data.get(key).and_then(Value::as_object);
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    let id = ["id", "player_id", "by_id"]
+        .iter()
+        .find_map(|k| data.get(*k).and_then(player_id))
+        .or_else(|| ["player", "by"].iter().find_map(|k| object(k).and_then(|o| o.get("id")).and_then(player_id)))
+        .unwrap_or_default();
+    let name = text(data.get("name"))
+        .or_else(|| text(data.get("player")))
+        .or_else(|| text(data.get("by")))
+        .or_else(|| ["player", "by"].iter().find_map(|k| text(object(k).and_then(|o| o.get("name")))))
+        .unwrap_or_default();
+    let own_id = |v: &Value| player_id(v).is_none().then(|| text(Some(v))).flatten();
+    let panel = text(data.get("panel"))
+        .or_else(|| text(object("panel").and_then(|o| o.get("id"))))
+        .or_else(|| text(data.get("panel_id")))
+        .or_else(|| data.get("id").and_then(own_id))?;
+    let pressed = |v: &Value| match v {
+        Value::Number(n) => n.as_u64().and_then(|n| usize::try_from(n).ok()).map(Pressed::Place),
+        Value::String(t) if !t.trim().is_empty() => Some(Pressed::Label(t.trim().to_owned())),
+        Value::Object(o) => text(o.get("label")).map(Pressed::Label).or_else(|| o.get("index").or_else(|| o.get("place")).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).map(Pressed::Place)),
+        _ => None,
+    };
+    let button = data.get("button").and_then(pressed).or_else(|| data.get("label").and_then(pressed))?;
+    Some(Press { id, name, panel, button })
 }
 
 /// Each team's score in a `players` or `status` reply (`team_scores`, R6): the team's name and its score, empty in a

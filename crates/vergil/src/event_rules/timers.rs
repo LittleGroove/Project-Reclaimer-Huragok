@@ -63,6 +63,12 @@ pub struct Firing {
     pub team: Option<String>,
     /// The answer that won a poll (`{answer}`).
     pub answer: Option<String>,
+    /// The bot a `bot_join` or `bot_leave` is about (`{bot}`, `{bot_id}`): never the trigger's player.
+    pub bot: Option<Who>,
+    /// The panel whose button was pressed (`{panel}`).
+    pub panel: Option<String>,
+    /// The button pressed, by its label (`{button}`).
+    pub button: Option<String>,
 }
 
 impl Firing {
@@ -100,6 +106,15 @@ impl Firing {
             Moment::Refused { reason, .. } => firing.reason = Some(reason.clone()),
             Moment::TeamScore { team, .. } => firing.team = Some(team.clone()),
             Moment::PollDecided { winner, .. } => firing.answer = winner.clone(),
+            Moment::BotJoin { bot } => firing.bot = Some(bot.clone()),
+            Moment::BotLeave { bot, reason } => {
+                firing.bot = Some(bot.clone());
+                firing.reason = Some(super::play::bot_left(reason.as_deref()));
+            }
+            Moment::PanelPress { panel, button, .. } => {
+                firing.panel = Some(panel.clone());
+                firing.button = Some(button.clone());
+            }
             _ => {}
         }
         firing

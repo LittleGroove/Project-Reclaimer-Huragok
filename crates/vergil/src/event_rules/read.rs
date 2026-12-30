@@ -125,6 +125,15 @@ pub fn when(trigger: &Trigger) -> String {
             let vote = subject.as_ref().map_or_else(|| "a vote".to_owned(), |s| format!("a {s} vote"));
             format!("a player's call for {vote} waits at the vote gate (on a server whose dedicated.toml has it on)")
         }
+        Trigger::BotJoin { name: None } => "a bot joins the server's chat (a bot isn't a player)".to_owned(),
+        Trigger::BotJoin { name: Some(name) } => format!("the bot “{name}” joins the server's chat (any case; a bot isn't a player)"),
+        Trigger::BotLeave { name } => {
+            let bot = name.as_ref().map_or_else(|| "a bot".to_owned(), |n| format!("the bot “{n}” (any case)"));
+            format!("{bot} leaves: kicked, banned, lost its role, or left by itself ({{reason}})")
+        }
+        Trigger::PanelPress { panel: None, .. } => "a player presses a button on any panel".to_owned(),
+        Trigger::PanelPress { panel: Some(panel), button: None } => format!("a player presses a button on the panel “{panel}”"),
+        Trigger::PanelPress { panel: Some(panel), button: Some(button) } => format!("a player presses “{button}” on the panel “{panel}”"),
     }
 }
 
@@ -150,7 +159,9 @@ pub fn only_if(condition: &Condition, names: &Names<'_>) -> String {
             };
             if *on { format!("{} is on {place}", or_above(*rank)) } else { format!("no {} or above is on {place}", rank.said()) }
         }
-        Condition::PlayerRank { rank: Rank::Player, .. } => "the player has no rank".to_owned(),
+        // `player+` is anyone: no rank or any rank (the editors' audit, 29 December 2026: it was said as no rank)
+        Condition::PlayerRank { rank: Rank::Player, or_above: true } => "the player is anyone, with a rank or without".to_owned(),
+        Condition::PlayerRank { rank: Rank::Player, or_above: false } => "the player has no rank".to_owned(),
         Condition::PlayerRank { rank, or_above: true } => format!("the player is {}", or_above(*rank)),
         Condition::PlayerRank { rank, or_above: false } => format!("the player is {}", rank.a()),
         Condition::Kd { kd, kills } => format!("the player has {kd} kills or more for each death this game, and {kills} kills or more"),
@@ -205,7 +216,8 @@ pub fn only_if(condition: &Condition, names: &Names<'_>) -> String {
         Condition::Date { from, to } => format!("today is from {from} to {to} (month-day)"),
         Condition::Phase { phase } => format!("the server's phase is {}", phase.replace('_', " ")),
         Condition::TeamSize { team, span } => format!("{} team has {} players", titled(team), span.said()),
-        Condition::TargetRank { rank: Rank::Player, .. } => "the vote's target has no rank".to_owned(),
+        Condition::TargetRank { rank: Rank::Player, or_above: true } => "the vote's target is anyone, with a rank or without".to_owned(),
+        Condition::TargetRank { rank: Rank::Player, or_above: false } => "the vote's target has no rank".to_owned(),
         Condition::TargetRank { rank, or_above: true } => format!("the vote's target is {}", or_above(*rank)),
         Condition::TargetRank { rank, or_above: false } => format!("the vote's target is {}", rank.a()),
         Condition::Tag { tag } => format!("the player's service tag is {tag}"),
@@ -323,7 +335,48 @@ pub fn then(step: &Step, names: &Names<'_>) -> String {
         },
         Step::RestartWhenEmpty => "restart the server once nobody is on, through the Superintendent (a restart on purpose)".to_owned(),
         Step::RestartAfterGame => "restart the server once this game ends, through the Superintendent (a restart on purpose)".to_owned(),
+        Step::Panel { id, title, lines, buttons, progress, slot, color, timeout } => {
+            let parts = panel_said(lines, buttons, progress.as_deref(), slot.as_deref(), color.as_deref(), *timeout);
+            format!("show the panel {id} on every player's screen on this server: “{title}”{parts}")
+        }
+        Step::PanelUpdate { id, lines, buttons, progress, slot, color, timeout } => {
+            let parts = panel_said(lines, buttons, progress.as_deref(), slot.as_deref(), color.as_deref(), *timeout);
+            format!("change the panel {id} on this server, the rest as it is{parts}")
+        }
+        Step::PanelHide { id } => format!("hide the panel {id} on this server"),
     }
+}
+
+/// A panel's parts in words, each after a semicolon: its lines, its buttons (labels only), its progress, where, its
+/// colour and how long it shows; nothing for a part it doesn't give.
+fn panel_said(lines: &[String], buttons: &[String], progress: Option<&str>, slot: Option<&str>, color: Option<&str>, timeout: Option<u32>) -> String {
+    let quoted = |items: &[String]| items.iter().map(|i| format!("“{i}”")).collect::<Vec<_>>().join(" / ");
+    let mut parts = Vec::new();
+    if !lines.is_empty() {
+        parts.push(format!("lines {}", quoted(lines)));
+    }
+    if !buttons.is_empty() {
+        parts.push(format!("buttons {} (labels only: a press is a panel_press)", quoted(buttons)));
+    }
+    match progress {
+        Some("off") => parts.push("no progress bar".to_owned()),
+        Some(p) => parts.push(format!("progress {p}")),
+        None => {}
+    }
+    if let Some(slot) = slot {
+        parts.push(if slot == "side" { "at the side".to_owned() } else { format!("at the {slot}") });
+    }
+    match color {
+        Some("off") => parts.push("in the server's own colour".to_owned()),
+        Some(c) => parts.push(format!("in {c}")),
+        None => {}
+    }
+    match timeout {
+        Some(0) => parts.push("until it's hidden".to_owned()),
+        Some(s) => parts.push(format!("for {}", crate::time::describe_time(u64::from(s)))),
+        None => {}
+    }
+    parts.into_iter().map(|p| format!("; {p}")).collect()
 }
 
 /// Whom a pair's mark is about, as a read-back says it after the mark's name: " about the vote's target" (nothing for one
@@ -337,11 +390,12 @@ pub fn time_word(seconds: u32) -> String {
     seconds_word(seconds)
 }
 
-/// Where it runs, in words: "every server", "Alpha and Bravo", "nowhere (its servers were removed)".
+/// Where it runs, in words: "every server", "Alpha and Bravo", "no server" (every one unticked, or its servers removed:
+/// the window's audit, 29 December 2026, V4: it was "nowhere (its servers were removed)" for one just unticked too).
 pub fn servers(scope: &Scope, names: &Names<'_>) -> String {
     match scope {
         Scope::Every => "every server".to_owned(),
-        Scope::Some(list) if list.is_empty() => "nowhere (its servers were removed)".to_owned(),
+        Scope::Some(list) if list.is_empty() => "no server".to_owned(),
         Scope::Some(list) => {
             let named: Vec<String> = list.iter().map(|id| names.server(*id)).collect();
             match named.as_slice() {
@@ -378,6 +432,10 @@ pub fn read_back(rule: &EventRule, names: &Names<'_>) -> Vec<String> {
     }
     for (n, step) in rule.otherwise.iter().enumerate() {
         lines.push(format!("{} {}", if n == 0 { "OTHERWISE" } else { "AND OTHERWISE" }, then(step, names)));
+    }
+    // OTHERWISE runs when a condition doesn't hold: with none, never
+    if rule.only_if.is_empty() && !rule.otherwise.is_empty() {
+        lines.push("Its OTHERWISE steps never run: it has no ONLY IF to fail.".to_owned());
     }
     lines.push(limits(rule));
     if let Some(restart) = restart(rule) {
@@ -451,7 +509,7 @@ mod tests {
         assert_eq!(then(&Step::MovePlayer { team: "blue".into() }, &names), "move the player to Blue team");
         assert_eq!(then(&Step::Post { channel: "999999999999999999".into(), text: "x".into() }, &names), "post in 999999999999999999: “x”");
         assert_eq!(then(&Step::TellStaff { rank: Rank::Faculty, place: Place::Others, text: "x".into() }, &names), "tell each faculty or above on the other servers: “x”");
-        assert_eq!(super::servers(&Scope::Some(Vec::new()), &names), "nowhere (its servers were removed)");
+        assert_eq!(super::servers(&Scope::Some(Vec::new()), &names), "no server", "right whether its servers were unticked or removed");
     }
 
     #[test]

@@ -41,3 +41,6 @@ mod editors;
 mod next_round;
 mod tiers_bc;
 mod rule_acts;
+mod editors_audit;
+mod bots_panels;
+mod try_every_step;

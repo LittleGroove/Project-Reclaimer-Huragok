@@ -10,13 +10,14 @@ pub const NAME_MOST: usize = 80;
 
 /// Every placeholder a message may name. Always filled: `server`, `players`, `slots`, `map`, `mode`, `staff`,
 /// `time`, `fps`, `date`; by trigger: `player`, `target`, `victim`, `killer`, `medal`, `kills`, `down`, `reason`,
-/// `words`, `answer` (the answer that won a poll); the player's: `player_id`, `team` (a `team_score`'s team when there's
-/// no player), `rank`, `deaths`, `kd`, `visits`, `first_seen`; `next` (the next game, once `status` has said it); `left`
-/// (how long the mark that matched has left); and `rule`, the rule's name. Besides these, `{count:<name>}` is a
-/// counter's value ([`COUNT_PREFIX`]).
-pub const PLACEHOLDERS: [&str; 29] = [
+/// `words`, `answer` (the answer that won a poll), `bot` and `bot_id` (a bot that came or went), `panel` and `button` (a
+/// panel's button pressed); the player's: `player_id`, `team` (a `team_score`'s team when there's no player), `rank`,
+/// `deaths`, `kd`, `visits`, `first_seen`; `next` (the next game, once `status` has said it); `left` (how long the mark
+/// that matched has left); and `rule`, the rule's name. Besides these, `{count:<name>}` is a counter's value
+/// ([`COUNT_PREFIX`]).
+pub const PLACEHOLDERS: [&str; 33] = [
     "server", "players", "slots", "map", "mode", "staff", "time", "fps", "player", "target", "victim", "medal", "kills", "down", "rule", "date", "killer",
-    "reason", "words", "player_id", "team", "rank", "deaths", "kd", "visits", "first_seen", "next", "left", "answer",
+    "reason", "words", "player_id", "team", "rank", "deaths", "kd", "visits", "first_seen", "next", "left", "answer", "bot", "bot_id", "panel", "button",
 ];
 
 /// What starts a counter's placeholder: `{count:kills_today}`.

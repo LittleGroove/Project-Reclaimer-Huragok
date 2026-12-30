@@ -216,11 +216,17 @@ pub(crate) fn field(ui: &mut Ui, label: &str, text: &mut String, hint: &str, wid
     ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(width)).labelled_by(label.id)
 }
 
-/// A drop-down with its label before it, read by that label.
+/// A drop-down in a row, with its label before it, read by that label.
+///
+/// Built with `from_id_salt`: a drop-down given a label of its own (`ComboBox::new(salt, "")`, as this was until the
+/// editors' audit of 29 December 2026) is wrapped by egui in a label holding both, and an empty one is a nameless label
+/// a screen reader meets. That wrapper took the gap after the drop-down too; it's kept as plain room, so nothing after a
+/// drop-down moves on any page: a rect of no width just past it, which the row steps past as past any widget.
 pub(crate) fn combo(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, label: impl Into<egui::WidgetText>, selected: impl Into<egui::WidgetText>, width: f32, contents: impl FnOnce(&mut Ui)) {
     let label = ui.label(label);
-    let shown = egui::ComboBox::new(salt, "").width(width).selected_text(selected).show_ui(ui, contents);
+    let shown = egui::ComboBox::from_id_salt(salt).width(width).selected_text(selected).show_ui(ui, contents);
     shown.response.labelled_by(label.id);
+    ui.advance_cursor_after_rect(egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO));
 }
 
 // ---- Moderation: word rules ------------------------------------------------------------------------------------------

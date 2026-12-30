@@ -67,7 +67,7 @@ pub struct Editing {
 
 /// The triggers as the form offers them: kind, and what it is in a few words. The first ones are the first round's,
 /// in their old order (a drop-down shows its first few without scrolling).
-const TRIGGERS: [(&str, &str); 41] = [
+const TRIGGERS: [(&str, &str); 44] = [
     ("join", "a player joins"),
     ("leave", "a player leaves"),
     ("medal", "a player earns a medal"),
@@ -109,6 +109,9 @@ const TRIGGERS: [(&str, &str); 41] = [
     ("team_score", "a team's score reaches"),
     ("poll_answered", "a poll is decided"),
     ("vote_gate", "a vote call waits at the vote gate"),
+    ("bot_join", "a bot joins the server's chat"),
+    ("bot_leave", "a bot leaves the server's chat"),
+    ("panel_press", "a player presses a panel's button"),
 ];
 
 /// The conditions as the form offers them (`staff_off` is `staff_on`'s "nobody").
@@ -155,7 +158,7 @@ const CONDITIONS: [(&str, &str); 40] = [
     ("any_of", "any of several holds (or)"),
 ];
 
-const STEPS: [(&str, &str); 43] = [
+const STEPS: [(&str, &str); 46] = [
     ("say", "say to everyone"),
     ("say_in_turn", "say the next of several, in turn"),
     ("tell_player", "tell the player, privately"),
@@ -199,6 +202,9 @@ const STEPS: [(&str, &str); 43] = [
     ("save_forge", "save the Forge map"),
     ("restart_when_empty", "restart once nobody is on"),
     ("restart_after_game", "restart after this game"),
+    ("panel", "show a panel on every screen"),
+    ("panel_update", "change a panel"),
+    ("panel_hide", "hide a panel"),
 ];
 
 const RANKS: [Rank; 6] = [Rank::Member, Rank::Probationary, Rank::Moderator, Rank::Admin, Rank::Faculty, Rank::Host];
@@ -255,6 +261,9 @@ fn trigger_of(kind: &str) -> Trigger {
         "team_score" => Trigger::TeamScore { score: 50 },
         "poll_answered" => Trigger::PollAnswered { answer: None },
         "vote_gate" => Trigger::VoteGate { subject: Some("kick".into()) },
+        "bot_join" => Trigger::BotJoin { name: None },
+        "bot_leave" => Trigger::BotLeave { name: None },
+        "panel_press" => Trigger::PanelPress { panel: None, button: None },
         _ => Trigger::Join,
     }
 }
@@ -350,6 +359,9 @@ fn step_of(kind: &str, first_channel: &str) -> Step {
         "save_forge" => Step::SaveForge { name: None },
         "restart_when_empty" => Step::RestartWhenEmpty,
         "restart_after_game" => Step::RestartAfterGame,
+        "panel" => Step::Panel { id: "news".into(), title: String::new(), lines: Vec::new(), buttons: Vec::new(), progress: None, slot: None, color: None, timeout: None },
+        "panel_update" => Step::PanelUpdate { id: "news".into(), lines: Vec::new(), buttons: Vec::new(), progress: None, slot: None, color: None, timeout: None },
+        "panel_hide" => Step::PanelHide { id: "news".into() },
         _ => Step::Say { to: Where::Here, text: String::new(), color: None },
     }
 }
@@ -504,11 +516,14 @@ fn together<R>(ui: &mut Ui, key: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     shown.inner
 }
 
-/// A number with its label before it, read by that label, kept together.
+/// A number with its label before it, read by that label, kept together. Its range is where it's dragged to; a value
+/// the rule already holds outside it is left as it is (egui would bring it into the range just by showing it, and the
+/// rule would be saved changed: the editors' audit, 29 December 2026, a counter's number past a billion), for the
+/// rule's own check to say what's wrong with it.
 fn number<N: egui::emath::Numeric>(ui: &mut Ui, label: &str, value: &mut N, range: std::ops::RangeInclusive<N>) {
     together(ui, label, |ui| {
         let label = ui.label(label);
-        ui.add(egui::DragValue::new(value).range(range)).labelled_by(label.id);
+        ui.add(egui::DragValue::new(value).range(range).clamp_existing_to_range(false)).labelled_by(label.id);
     });
 }
 
@@ -519,7 +534,16 @@ fn pick(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, label: &str, 
 
 /// A text field with its label before it, read by that label, kept together.
 fn entry(ui: &mut Ui, label: &str, words: &mut String, hint: &str, width: f32) -> egui::Response {
+    let width = hinted(ui, hint, width);
     together(ui, label, |ui| field(ui, label, words, hint, width))
+}
+
+/// How wide a text field is drawn: `width`, or as wide as its hint when that's wider, so the hint is never cut short
+/// (the editors' audit, 29 December 2026: "kick (empty: any vote)" showed as "kick (empty: …", the part that says what
+/// an empty one means). A field's words sit inside egui's margin, its buttons' padding on each side.
+fn hinted(ui: &Ui, hint: &str, width: f32) -> f32 {
+    let words = egui::WidgetText::from(hint).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+    width.max((words.size().x + 2.0 * ui.spacing().button_padding.x + 1.0).ceil())
 }
 
 /// A tick box, its words kept on one line with it (never wrapped at a row's end).
@@ -536,6 +560,7 @@ fn read_entry<T>(ui: &mut Ui, fx: &mut Fx<'_>, label: &str, hint: &str, width: f
     let typed = fx.typed.contains_key(&key);
     let mut text = fx.typed.get(&key).cloned().unwrap_or(now);
     let wrong = if typed { read(&text).err() } else { None };
+    let width = hinted(ui, hint, width);
     let changed = together(ui, label, |ui| {
         let shown = ui.label(label);
         let edit = egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(width).text_color_opt(wrong.as_ref().map(|_| red()));
@@ -773,6 +798,11 @@ fn trigger_fields(ui: &mut Ui, fx: &mut Fx<'_>, when: &mut Trigger, medals: &mut
         Trigger::TeamScore { score } => number(ui, "Score", score, 1..=100_000),
         Trigger::PollAnswered { answer } => optional_entry(ui, "Won by", answer, "Slayer (empty: any outcome)", 200.0),
         Trigger::VoteGate { subject } => optional_entry(ui, "Vote", subject, "kick (empty: any vote)", 120.0),
+        Trigger::BotJoin { name } | Trigger::BotLeave { name } => optional_entry(ui, "Bot", name, "DJ1 (empty: any bot)", 160.0),
+        Trigger::PanelPress { panel, button } => {
+            optional_entry(ui, "Panel", panel, "news (empty: any panel)", 160.0);
+            optional_entry(ui, "Button", button, "Yes (empty: any button)", 160.0);
+        }
         Trigger::FirstKill
         | Trigger::Betrayal
         | Trigger::Join
@@ -1178,6 +1208,18 @@ fn step_fields(ui: &mut Ui, fx: &mut Fx<'_>, step: &mut Step) {
             });
         }
         Step::SaveForge { name } => optional_entry(ui, "Name", name, "Night build (empty: the date and time)", 220.0),
+        Step::Panel { id, title, lines, buttons, progress, slot, color, timeout } => {
+            entry(ui, "Panel", id, "news", 120.0);
+            message(ui, "Title", title);
+            panel_fields(ui, fx, (lines, buttons, progress, slot, color, timeout), "the server's own");
+        }
+        Step::PanelUpdate { id, lines, buttons, progress, slot, color, timeout } => {
+            entry(ui, "Panel", id, "news", 120.0);
+            panel_fields(ui, fx, (lines, buttons, progress, slot, color, timeout), "as it is");
+        }
+        Step::PanelHide { id } => {
+            entry(ui, "Panel", id, "news", 120.0);
+        }
         Step::Shuffle
         | Step::CancelVote
         | Step::Balance
@@ -1194,15 +1236,62 @@ fn step_fields(ui: &mut Ui, fx: &mut Fx<'_>, step: &mut Step) {
     }
 }
 
-/// The draft as it would be saved: a medal trigger's medals read from what's typed, blank messages left out.
+/// A panel's parts, as the window edits them (a `panel`'s and a `panel_update`'s).
+type PanelParts<'a> = (&'a mut Vec<String>, &'a mut Vec<String>, &'a mut Option<String>, &'a mut Option<String>, &'a mut Option<String>, &'a mut Option<u32>);
+
+/// A panel's parts: its lines and its buttons (labels only: never a command), its progress, where it shows, its colour
+/// and how long. `empty` says what a part left empty is (the server's own, for a new panel; as it is, for a change).
+fn panel_fields(ui: &mut Ui, fx: &mut Fx<'_>, (lines, buttons, progress, slot, color, timeout): PanelParts<'_>, empty: &str) {
+    lines_box(ui, "Lines, one a line (up to 4)", lines);
+    lines_box(ui, "Buttons, one a line (up to 6, labels only)", buttons);
+    let hint = format!("0-100, {{count:votes}} or off (empty: {})", if empty == "as it is" { "as it is" } else { "none" });
+    if let Some(read) = read_entry(ui, fx, "Progress", &hint, 200.0, progress.clone().unwrap_or_default(), |t| if t.trim().is_empty() { Ok(None) } else { play::panel_progress(t).map(Some) }) {
+        *progress = read;
+    }
+    let said = |s: Option<&str>| s.map_or_else(|| empty.to_owned(), |s| format!("the {s}"));
+    pick(ui, (fx.path.as_str(), "panel slot"), "Shows at", said(slot.as_deref()), 140.0, |ui| {
+        ui.selectable_value(slot, None, said(None));
+        for s in play::PANEL_SLOTS {
+            ui.selectable_value(slot, Some(s.to_owned()), said(Some(s)));
+        }
+    });
+    let hint = format!("#33aaff or off (empty: {empty})");
+    if let Some(read) = read_entry(ui, fx, "Colour", &hint, 180.0, color.clone().unwrap_or_default(), |t| if t.trim().is_empty() { Ok(None) } else { play::panel_colour(t).map(Some) }) {
+        *color = read;
+    }
+    let hint = format!("30s, 5m or stays (empty: {empty})");
+    let now = match *timeout {
+        Some(0) => "stays".to_owned(),
+        Some(s) => seconds_word(s),
+        None => String::new(),
+    };
+    let read = |t: &str| match t.trim().to_lowercase().as_str() {
+        "" => Ok(None),
+        "stays" | "0" => Ok(Some(0)),
+        t => seconds_of("how long a panel shows", t).map(Some),
+    };
+    if let Some(read) = read_entry(ui, fx, "Shows for", &hint, 200.0, now, read) {
+        *timeout = read;
+    }
+}
+
+/// The draft as it would be saved: a medal trigger's medals read from what's typed, blank messages left out, and off
+/// while it's a new rule that starts off ([`starts_off_why`]).
 fn as_saved(draft: &RuleDraft) -> EventRule {
     let mut rule = draft.rule.clone();
+    if starts_off_why(&rule).is_some() {
+        rule.on = false;
+    }
     if let Trigger::Medal { medals } = &mut rule.when {
         *medals = draft.medals.split(',').map(str::trim).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("any")).map(str::to_owned).collect();
     }
     for step in rule.then.iter_mut().chain(rule.otherwise.iter_mut()) {
         if let Step::SayInTurn { texts, .. } | Step::SayRandom { texts, .. } | Step::Poll { answers: texts, .. } = step {
             texts.retain(|t| !t.trim().is_empty());
+        }
+        if let Step::Panel { lines, buttons, .. } | Step::PanelUpdate { lines, buttons, .. } = step {
+            lines.retain(|t| !t.trim().is_empty());
+            buttons.retain(|t| !t.trim().is_empty());
         }
     }
     rule
@@ -1396,8 +1485,9 @@ fn form(gui: &mut Gui, ui: &mut Ui, view: &RulesView) {
         ui.horizontal(|ui| {
             field(ui, "Rule name", &mut draft.rule.name, "Welcome", 300.0);
             if starts_off.is_some() {
-                draft.rule.on = false;
-                ui.add_enabled(false, egui::Checkbox::new(&mut draft.rule.on, "On: it fires"));
+                // Shown off and saved off ([`as_saved`]); the box keeps what the host had it at, for when what makes
+                // it start off is gone (the editors' audit, 29 December 2026: it was left off)
+                ui.add_enabled(false, egui::Checkbox::new(&mut false, "On: it fires"));
             } else {
                 ui.checkbox(&mut draft.rule.on, "On: it fires");
             }
@@ -1637,7 +1727,7 @@ fn marks_and_counters(gui: &mut Gui, ui: &mut Ui, view: &RulesView) {
 pub(crate) fn event_rules(gui: &mut Gui, ui: &mut Ui, view: &RulesView) {
     ui.label(
         RichText::new(
-            "WHEN something happens on a server, ONLY IF every condition holds, THEN its steps, in order: say, tell, post to Discord, kick or mute (never staff, never moderation's), mark, count… OTHERWISE, its steps for when they don't hold. Never a ban.",
+            "WHEN something happens on a server, ONLY IF every condition holds, THEN its steps, in order: say, tell, post to Discord, show a panel, kick or mute (never staff, never moderation's), mark, count… OTHERWISE, its steps for when they don't hold. Never a ban.",
         )
         .small()
         .color(look::DIM),
@@ -1673,7 +1763,8 @@ pub(crate) fn event_rules(gui: &mut Gui, ui: &mut Ui, view: &RulesView) {
     let up: Vec<(i64, String)> = view.servers.iter().filter(|s| s.up).map(|s| (s.id, s.name.clone())).collect();
     for (at, shown) in view.rules.iter().enumerate() {
         let rule = &shown.rule;
-        ui.horizontal_wrapped(|ui| {
+        // Each row its own place for what [`together`] measures (rows' drop-downs differ in width)
+        ui.push_id(("event rule row", rule.id), |ui| ui.horizontal_wrapped(|ui| {
             let mut on = rule.on;
             if ui.checkbox(&mut on, RichText::new(rule.name.as_str()).strong()).on_hover_text("on: it fires; off: it's kept and never fires").changed() {
                 send(gui, Request::EventRule { edit: RuleEdit::Switch { rule: rule.id, on } });
@@ -1692,7 +1783,8 @@ pub(crate) fn event_rules(gui: &mut Gui, ui: &mut Ui, view: &RulesView) {
             if !up.is_empty() {
                 let mut server = gui.rules.try_on.get(&rule.id).copied().filter(|s| up.iter().any(|(id, _)| id == s)).unwrap_or(up[0].0);
                 let shown = up.iter().find(|(id, _)| *id == server).map(|(_, n)| n.clone()).unwrap_or_default();
-                combo(ui, ("try on", rule.id), "Try it on", shown, 120.0, |ui| {
+                // Kept with its label: a long name wrapped the row between them (the editors' audit, 29 December 2026)
+                pick(ui, ("try on", rule.id), "Try it on", shown, 120.0, |ui| {
                     for (id, name) in &up {
                         ui.selectable_value(&mut server, *id, name.as_str());
                     }
@@ -1706,7 +1798,7 @@ pub(crate) fn event_rules(gui: &mut Gui, ui: &mut Ui, view: &RulesView) {
                 let question = format!("Remove “{}”? It's gone for good; what it did stays in its runs for 30 days. Turning it off keeps it.", rule.name);
                 ask_first(gui, &format!("event:{}", rule.id), KEY, question, Request::EventRule { edit: RuleEdit::Remove { rule: rule.id } });
             }
-        });
+        }));
         crate::editors::sure_and_said(gui, ui, &format!("event:{}", rule.id));
         ui.indent(("event rule", rule.id), |ui| {
             for line in &shown.read {

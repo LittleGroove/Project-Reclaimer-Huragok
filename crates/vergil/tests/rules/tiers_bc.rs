@@ -324,8 +324,12 @@ fn a_votes_end_a_refusal_a_teams_score_and_a_polls_answer_each_fire_their_rules(
     for (red, blue) in [(10, 5), (49, 20), (51, 20), (60, 20)] {
         w.status(ALPHA, json!({"team_scores": {"Red": red, "Blue": blue}}));
     }
-    w.event(ALPHA, "poll", json!({"id": 2, "question": "Next?", "state": "decided", "winner": null, "answers": [], "command": null}));
-    w.event(ALPHA, "poll", json!({"id": 3, "question": "Next?", "state": "decided", "winner": "Slayer", "answers": [], "command": null}));
+    // As 0.10.15 sends them (checked 29 December 2026 with real picks): `winner` is the winning answer's 0-based place
+    // in `answers`, null when nobody picked. Nobody, then Oddball, then Slayer: only Slayer's fires the rule
+    let answers = |slayer: u32, oddball: u32| json!([{"answer": "Slayer", "picks": slayer}, {"answer": "Oddball", "picks": oddball}]);
+    w.event(ALPHA, "poll", json!({"id": 2, "question": "Next?", "state": "decided", "winner": null, "answers": answers(0, 0), "command": null}));
+    w.event(ALPHA, "poll", json!({"id": 3, "question": "Next?", "state": "decided", "winner": 1, "answers": answers(0, 2), "command": null}));
+    w.event(ALPHA, "poll", json!({"id": 4, "question": "Next?", "state": "decided", "winner": 0, "answers": answers(2, 1), "command": null}));
     assert_eq!(w.said(ALPHA), [
         "The vote on Bo passed (Ann called it).",
         "Ann was turned away: You were kicked from this server. You can rejoin in 30 minutes.",

@@ -179,6 +179,33 @@ pub enum Trigger {
         #[serde(default)]
         subject: Option<String>,
     },
+    // ---- tier B, behind the version guard ([`super::checked`]): bots and panels (`design/event-rules-bots-panels.md`)
+    /// A `reclaimer-bot` joins the server's chat (its `bot_join` event, `{id, name}`: seen on 0.10.15, 29 December 2026):
+    /// any bot, or the one by this name. A bot isn't a player: `{bot}` and `{bot_id}` say it, and no step or condition
+    /// for a player goes with it.
+    BotJoin {
+        /// The bot's name, any case; none: any bot.
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// A bot leaves (`bot_leave`, `{id, name, reason?}`): `{reason}` is kicked, banned, lost its role, or left (it quit, went
+    /// quiet, or the server stalled). Any bot, or the one by this name.
+    BotLeave {
+        /// The bot's name, any case; none: any bot.
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// A player presses a button on a panel (its `panel_press` event): any panel's, one panel's, or one button of it.
+    /// The player is the presser; `{panel}` and `{button}` (the label). Its fields are ASSUMED (0.10.15 docs only, 29
+    /// December 2026): nothing headless can press a panel, so a session with the host confirms them.
+    PanelPress {
+        /// The panel's id, any case; none: any panel.
+        #[serde(default)]
+        panel: Option<String>,
+        /// The button's label, any case; none: any button.
+        #[serde(default)]
+        button: Option<String>,
+    },
 }
 
 /// Where staff are looked for, or who's told.
@@ -784,6 +811,65 @@ pub enum Step {
     RestartWhenEmpty,
     /// The server restarted once this game ends, through the Superintendent, as a restart on purpose.
     RestartAfterGame,
+    // ---- tier B again, behind the version guard: panels (`design/event-rules-bots-panels.md` Q5, seen on 0.10.15)
+    /// A panel on every player's screen on this server (the console's `panel show`): a title, up to 4 lines, up to 6
+    /// buttons, a progress bar, a slot, a colour, how long it stays. **Its buttons are labels only, never a command**: a
+    /// button's command would run with the presser's whole role, outside every rule safety; a press comes back as
+    /// `panel_press` for rules to act on. It changes nothing about the game, so it's tier B and doesn't start off.
+    Panel {
+        /// One word of letters, digits, `-` and `_` ([`play::PANEL_ID_MOST`] at most).
+        id: String,
+        /// One line ([`play::PANEL_TITLE_MOST`] at most), placeholders filled.
+        title: String,
+        /// 0 to [`play::PANEL_LINES_MOST`] lines, placeholders filled.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<String>,
+        /// 0 to [`play::PANEL_BUTTONS_MOST`] labels (1 to [`play::PANEL_LABEL_MOST`] characters, never a `=`),
+        /// placeholders filled.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        buttons: Vec<String>,
+        /// 0-100, `{count:<name>}` (clamped 0-100 as it fires), or `off`; none: no bar.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<String>,
+        /// One of [`play::PANEL_SLOTS`]; none: the server's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot: Option<String>,
+        /// `#rrggbb` or `off`; none: the server's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+        /// How long it shows, seconds (0: until it's hidden); none: the server's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<u32>,
+    },
+    /// A panel showing on this server changed (`panel update`): only the parts given (lines, buttons, progress, slot,
+    /// colour, how long), the rest as they are. Its buttons are labels only, as a panel's.
+    PanelUpdate {
+        /// The panel's id.
+        id: String,
+        /// Its lines now; none given: as they are.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<String>,
+        /// Its buttons now; none given: as they are.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        buttons: Vec<String>,
+        /// Its progress now (`off`: no bar); none: as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<String>,
+        /// Its slot now; none: as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot: Option<String>,
+        /// Its colour now (`off`: the server's); none: as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+        /// How long it shows from now (0: until it's hidden); none: as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<u32>,
+    },
+    /// A panel taken off every player's screen on this server (`panel hide`).
+    PanelHide {
+        /// The panel's id.
+        id: String,
+    },
 }
 
 /// A range check, in words.
@@ -830,6 +916,9 @@ fn moment(trigger: &Trigger) -> bool {
             | Trigger::TeamScore { .. }
             | Trigger::PollAnswered { .. }
             | Trigger::VoteGate { .. }
+            | Trigger::BotJoin { .. }
+            | Trigger::BotLeave { .. }
+            | Trigger::PanelPress { .. }
     )
 }
 
@@ -889,7 +978,15 @@ impl Trigger {
             Trigger::TeamScore { .. } => "team_score",
             Trigger::PollAnswered { .. } => "poll_answered",
             Trigger::VoteGate { .. } => "vote_gate",
+            Trigger::BotJoin { .. } => "bot_join",
+            Trigger::BotLeave { .. } => "bot_leave",
+            Trigger::PanelPress { .. } => "panel_press",
         }
+    }
+
+    /// Whether it's a bot's (`bot_join`, `bot_leave`): a bot isn't a player, so nothing for a player goes with it.
+    pub fn is_bot(&self) -> bool {
+        matches!(self, Trigger::BotJoin { .. } | Trigger::BotLeave { .. })
     }
 
     /// Whom it carries besides its player: a vote's target, a kill's killer and victim (a death's too).
@@ -936,6 +1033,7 @@ impl Trigger {
                     | Trigger::VoteEnded { .. }
                     | Trigger::Refused
                     | Trigger::VoteGate { .. }
+                    | Trigger::PanelPress { .. }
             ),
         }
     }
@@ -1030,6 +1128,17 @@ impl Trigger {
                 Trigger::OnFor { minutes }
             }
             Trigger::RankGiven { rank: Some(Rank::Player) } => return Err("a rank given is member or above (a rank taken is rank_taken)".to_owned()),
+            Trigger::BotJoin { name } => Trigger::BotJoin { name: play::bot_name(name.as_deref())? },
+            Trigger::BotLeave { name } => Trigger::BotLeave { name: play::bot_name(name.as_deref())? },
+            Trigger::PanelPress { panel, button } => {
+                let any = |w: &Option<String>| w.as_deref().map(str::trim).is_none_or(|w| w.is_empty() || w.eq_ignore_ascii_case("any"));
+                let panel = if any(&panel) { None } else { panel.as_deref().map(play::panel_id).transpose().map_err(|why| format!("the panel: {why}"))? };
+                let button = if any(&button) { None } else { button.as_deref().map(play::panel_label).transpose().map_err(|why| format!("the button: {why}"))? };
+                if panel.is_none() && button.is_some() {
+                    return Err("a button is named after its panel: panel_press <panel id> <button label>".to_owned());
+                }
+                Trigger::PanelPress { panel, button }
+            }
             Trigger::Counter { counter, value } => Trigger::Counter { counter: counter.checked()?, value },
             other => other,
         })
@@ -1379,6 +1488,9 @@ impl Step {
             Step::SaveForge { .. } => "save_forge",
             Step::RestartWhenEmpty => "restart_when_empty",
             Step::RestartAfterGame => "restart_after_game",
+            Step::Panel { .. } => "panel",
+            Step::PanelUpdate { .. } => "panel_update",
+            Step::PanelHide { .. } => "panel_hide",
         }
     }
 
@@ -1409,9 +1521,10 @@ impl Step {
         matches!(self, Step::RestartWhenEmpty | Step::RestartAfterGame)
     }
 
-    /// Whether it's tier C: on the version guard ([`super::checked`]), starting off.
+    /// Whether it's tier C: on the version guard ([`super::checked`]), starting off. Tier B's panels are on the guard too,
+    /// and don't start off.
     pub fn tier_c(&self) -> bool {
-        super::checked::checked_on(self.kind()).is_some()
+        super::checked::tier_c(self.kind())
     }
 
     /// Whom of the trigger's it names (a rule's trigger must carry them).
@@ -1579,6 +1692,35 @@ impl Step {
                 }
                 Step::SaveForge { name }
             }
+            Step::Panel { id, title, lines, buttons, progress, slot, color, timeout } => {
+                let parts = play::PanelParts::checked(lines, buttons, progress, slot, color, timeout)?;
+                Step::Panel {
+                    id: play::panel_id(&id)?,
+                    title: play::panel_title(&title)?,
+                    lines: parts.lines,
+                    buttons: parts.buttons,
+                    progress: parts.progress,
+                    slot: parts.slot,
+                    color: parts.color,
+                    timeout: parts.timeout,
+                }
+            }
+            Step::PanelUpdate { id, lines, buttons, progress, slot, color, timeout } => {
+                let parts = play::PanelParts::checked(lines, buttons, progress, slot, color, timeout)?;
+                if parts.is_empty() {
+                    return Err("a panel's update changes something: its lines, buttons, progress, slot, colour or how long it shows".to_owned());
+                }
+                Step::PanelUpdate {
+                    id: play::panel_id(&id)?,
+                    lines: parts.lines,
+                    buttons: parts.buttons,
+                    progress: parts.progress,
+                    slot: parts.slot,
+                    color: parts.color,
+                    timeout: parts.timeout,
+                }
+            }
+            Step::PanelHide { id } => Step::PanelHide { id: play::panel_id(&id)? },
             other => other,
         })
     }

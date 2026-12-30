@@ -495,6 +495,9 @@ enum Then {
     RuleLive { run: u64, step: usize, setting: String },
     /// An event rule's tier B or C step: what the server said goes into its run, done or not.
     RuleSaid { run: u64, step: usize },
+    /// An event rule's panel shown, changed or hidden: what it shows kept once the console took it (its buttons'
+    /// labels, for a press that names one by its place), then as [`Then::RuleSaid`].
+    RulePanel { run: u64, step: usize, id: String, buttons: Option<Vec<String>>, hide: bool },
 }
 
 /// A let-back (`pardon`) sent to every server, its answers gathered: it went through if any server let them back. 0.10.12
@@ -1064,6 +1067,7 @@ impl Vergil {
             Then::Rule { run, step, action } => self.rule_answered(cx, run, step, action, &answers),
             Then::RuleLive { run, step, setting } => self.rule_live_answered(cx, pending.server, run, step, &setting, &answers),
             Then::RuleSaid { run, step } => self.rule_answered_with(cx, run, step, 0, &answers, true),
+            Then::RulePanel { run, step, id, buttons, hide } => self.rule_panel_answered(cx, pending.server, run, step, &id, buttons, hide, &answers),
         }
     }
 

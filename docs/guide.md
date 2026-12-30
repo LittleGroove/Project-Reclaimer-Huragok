@@ -1313,10 +1313,10 @@ apart. Huragok never sends Reclaimer's.
 ## Event rules
 
 **WHEN** something happens on a server, **ONLY IF** every condition holds, **THEN** a few steps, in order: say
-something, tell someone, post to Discord or message a player there, open a poll, shuffle the teams, kick or mute a
-player, mark them, count something; and, for a rule alone, change what plays or the server's live settings, call or
-answer a vote, save, or restart the server. **OTHERWISE** steps run when the conditions don't hold. Vergil carries them
-out on the servers each rule runs on.
+something, tell someone, post to Discord or message a player there, open a poll, show a panel on every player's
+screen, shuffle the teams, kick or mute a player, mark them, count something; and, for a rule alone, change what plays
+or the server's live settings, call or answer a vote, save, or restart the server. **OTHERWISE** steps run when the
+conditions don't hold. Vergil carries them out on the servers each rule runs on.
 
 **A rule's kick or mute isn't moderation.** It's logged (the player's record, the feeds, the rule's runs: "removed by
 rule …"), and moderation never acts on it: no strike, no step on a ladder, nothing kept off or in force, nothing to
@@ -1439,6 +1439,8 @@ its name; a channel by `#name`, one the bot can post in.
 | a team's score reaches a number (`{team}`: which) | `team_score 50` |
 | a poll is decided: any outcome, or won by one answer (`{answer}`: the answer that won) | `poll_answered`, `poll_answered Slayer` |
 | a player's call for a vote waits at the **vote gate** for an answer (any, or one kind; caller and target named by their player IDs). Only on a server whose file has the gate on: below | `vote_gate`, `vote_gate kick` |
+| a `reclaimer-bot` joins the server's chat, or leaves it: any bot, or one by its name (`{bot}`, `{bot_id}`; on a leave `{reason}`: kicked, banned, lost its role, or left). **A bot isn't a player:** below | `bot_join`, `bot_join DJ1`, `bot_leave`, `bot_leave DJ1` |
+| a player presses a button on a panel (below): any panel's, one panel's, or one button of it, by its label (`{panel}`, `{button}`; the player is whoever pressed it) | `panel_press`, `panel_press news`, `panel_press news Yes` |
 
 | ONLY IF (up to 8, all of them) | Line |
 |---|---|
@@ -1494,7 +1496,7 @@ their player IDs.
 | a voice key on this server, as the voice toggles switch it, back by itself after a while | `voice global off 10m`, `voice team on` |
 | count: add, take away, or set | `count kills_today killer daily +1`, `count night server = 0` |
 | mark a player or a pair, for a while or for good (`here`: this server only); take a mark off | `mark kick_voted player+target 1h`, `mark regulars player`, `unmark regulars player` |
-| open a poll on this server, 10 to 300 seconds, 2 to 6 answers (a `poll_answered` rule acts on the answer that won: an answer **never runs a command**, so none may hold a `\|`) | `poll 60: Next one? \|\| Slayer \|\| Oddball` |
+| open a poll on this server, 10 to 300 seconds, 2 to 6 answers (a `poll_answered` rule acts on the answer that won: an answer **never runs a command**, so none may hold a `\|`). One asked while a vote or poll is on screen waits its turn: its run says queued | `poll 60: Next one? \|\| Slayer \|\| Oddball` |
 | a Discord direct message to the player, from the bot, if they've linked their Discord (nothing otherwise: the run says so); nobody pinged | `dm: …` |
 | **What plays** (each checked, below): set the next game without ending this one, or take it off the queue; add a game to the queue, or clear it; play a game now (set next, then this game ended); the rotation's next now (the queue stays); this game again; end the round, or the game | `next_map Guardian Slayer`, `next_map Last Resort \|\| Capture the Flag`, `next_map clear`, `queue_add …`, `queue_clear`, `load Guardian Slayer`, `next`, `replay`, `end_round`, `end_game` |
 | **Votes:** call one (`endround`, `endgame`, `shuffle`, `balance`, `playlist`, or `kick` against the player: never staff, and only with a condition about them); pass the one under way | `start_vote endround`, `start_vote kick`, `pass_vote` |
@@ -1503,9 +1505,12 @@ their player IDs.
 | **Live settings** (the restart switch, below): the server's name (placeholders filled in), its ping limit, how many teams, whether new players get in, a ballot weight (a map's, a game type's, or a map in a mode's; 0 to 10, or `reset` to the file's) | `server_name: {server} ({players}/{slots} on)`, `max_ping 150`, `max_ping off`, `team_count 4`, `joins closed`, `weight map Guardian 10`, `weight gametype Oddball reset`, `weight game Guardian Slayer 5` |
 | save the server's state; save the Forge map being played, always as `rule-<name>` so a rule never writes over your maps (no name: the date and time) | `save_state`, `save_forge`, `save_forge Night build` |
 | restart the server once nobody is on, or once this game ends, through the Superintendent | `restart_when_empty`, `restart_after_game` |
+| **A panel** on every player's screen on this server (below): its id, then, each left out for the server's own, where (`top`, `side`, `center`), a colour (`#RRGGBB`, or `color off`), how long (`30s`, `5m`, or `stays` until it's hidden) and a progress bar (`progress 40`, `progress {count:votes}`, clamped to 0-100, or `progress off`); after the colon its title, up to 4 lines and up to 6 buttons, **labels only** | `panel news side #33aaff 30s progress 40: Tonight on {server} \|\| Next: {next} \|\| buttons: Yes, No` |
+| change a panel showing (only the parts given: the rest stay as they are; its lines and buttons after a colon); hide it | `panel_update news progress {count:votes}`, `panel_update news: A new line \|\| buttons: Yes, No`, `panel_hide news` |
 | **OTHERWISE**: any step above, after `otherwise:`, among the THEN lines (up to 8) | `otherwise: mark kick_voted player+target 1h` |
 
-A map or mode with a space in it is written with `||` between them (`Last Resort || Capture the Flag`); a mod's map as
+A map or mode with a space in it is written with `||` between them (`Last Resort || Capture the Flag`), and a map with
+a space in it and no mode with `||` after it (`next_map Last Resort ||`: in the mode played now); a mod's map as
 the server names it (`workshop:<item>/<map>`). A map or mode the server doesn't have is refused by the server, in its
 own words, said in the run (and a `load` then doesn't end the game).
 
@@ -1532,6 +1537,30 @@ last status). Off, the rule's change is kept through restarts: Huragok sets it a
 whether or not the server's saved state carried it. In its lines it's `restart reset` or `restart keep` among the
 limits; in the window, a tick box beside them. What goes back, or is set again, is kept while Huragok runs (a Huragok
 restart in between forgets it).
+
+**Bots and panels** were checked on Project Reclaimer 0.10.15 (a test server with a real `reclaimer-bot`, 29 December
+2026), and, as every step that changes what plays, they're read and sent only on that version or an older one: on a
+newer server, or one whose version isn't known yet, their rules don't fire there (said once in the log) and their
+steps are skipped and said in the run. They change nothing about the game, so a rule with one starts on.
+
+- **A bot isn't a player.** It has no slot, team, score or vote, and a step or condition for a player is refused on a
+  bot's rule (`kick`, `mute`, `tell_player`, a mark or a count on the player, `name_is`…): the server would refuse
+  most, but its `mute` reaches a bot, and a rule never acts on your own tool. What a bot says in chat is never
+  moderation's (no strike, no finding, kept in no chat history) and never sets off a `chat` rule. A bot with no role
+  that lets it run is turned away with no event, so no rule sees it.
+- **A panel's buttons are labels only, never a command.** Project Reclaimer can give a button a command, run as
+  whoever presses it with everything their role allows, past every safety here (a `password` included). So a rule's
+  panel shows labels, a label with `=` in it is refused, and a press comes back as `panel_press` for a rule to act on,
+  through every safety. A placeholder that brings a `=` into a label has it made a `-`. A server shows 4 panels at most:
+  a fifth is refused in the server's words, said in the run. Showing a panel again with an id that's up replaces it
+  whole. The server's limits: an id of 16 characters (`News` and `news` are two panels), a title of 40, a line of 80; a
+  longer one is refused as the rule is kept, and one its placeholders make longer is cut to fit. A title its
+  placeholders fill in to nothing isn't sent (the run says so), and a line or label that does is left out, since the
+  server refuses the whole panel for an empty one.
+- **`panel_press` is built from Project Reclaimer's docs**, which name the event and not its fields, and nothing but a
+  person at a game can press a panel: Huragok reads a press by whoever pressed it, the panel's id, and the button by its
+  label or its place among the buttons the rule showed. It's to be confirmed with a real press, in a short session with
+  the host; until then, a rule on it may not fire.
 
 **Marks** have a name and are on a player, or a pair (who it's on, then whom it's about): `player`, `target` (a
 vote's), `killer`, `victim`, or two joined by `+`. A mark lasts its time or for good, and counts on every server unless
@@ -1563,7 +1592,7 @@ holds in a free-for-all, with fewer than two teams with players, or while someon
 change keeps its on or off.
 
 **Limits:** not again for so many seconds on a server for the same player (the server, for a trigger with no player),
-and at most so many times an hour on each server, or none: `cooldown 30, per_hour 60` (`per_hour 0`: no most), and for
+and at most so many times an hour on each server, or none: `cooldown 30, per_hour 60` (`per_hour none`, or 0: no most), and for
 a rule that changes a live setting, its restart switch: `restart reset` or `restart keep`. They're
 the rule's own, and count its OTHERWISE runs too. Moments start at 0 seconds and 120 an
 hour, the rest at 30 and 60. **Times** are this machine's clock, or a rule's own zone: `zone Europe/London`. When the
@@ -1574,10 +1603,12 @@ clocks change, a set time of day (`at 30 1 * * *`) comes once as cron has it: on
 **What a message can fill in:** `{server}`, `{players}`, `{slots}`, `{map}`, `{mode}`, `{staff}` (staff on any
 server, or "none"), `{time}`, `{date}`, `{fps}` and `{rule}` always; `{player}`, `{target}` (a vote's), `{victim}`,
 `{killer}`, `{medal}`, `{kills}`, `{down}`, `{reason}` (the anti-cheat's words, or why the server turned a player
-away), `{words}` (what a chat trigger caught, as you listed it) and `{answer}` (the answer that won a poll) where the
+away, or why a bot left), `{words}` (what a chat trigger caught, as you listed it), `{answer}` (the answer that won a
+poll), `{bot}` and `{bot_id}` (a bot that came or went), `{panel}` and `{button}` (a panel's button pressed) where the
 trigger has them; the player's `{player_id}`, `{rank}`, `{team}` (a `team_score`'s team when there's no player),
 `{deaths}`, `{kd}`, `{visits}` and `{first_seen}`; `{next}` (the next game, once the server's status has said it);
-`{left}` (how long the mark a condition found has left); and `{count:<name>}`, a counter's value. A rule never repeats a player's whole chat line. Any other word in braces is refused. At most 20 lines a server in a
+`{left}` (how long the mark a condition found has left); and `{count:<name>}`, a counter's value. A rule never repeats a player's whole chat line. Any other word in braces is refused. A line its placeholders fill in to
+nothing (a vote's target on a join) isn't said, and its run says so. At most 20 lines a server in a
 minute, across every rule; more are dropped and said.
 
 ### Trying a rule
@@ -1587,7 +1618,8 @@ they'd read, where a post would go. A trigger's player is made up ("Example Play
 left aside. A rule that kicks, mutes or moves a player (or calls a kick vote on them) also says who on that server now its
 conditions would pick out (and any staff it never touches). A rule on the vote gate has no real call to answer, so its
 answer says so; its other steps show as usual. **Nothing is sent.** **Send it once** then does exactly that, for real, kept as a test run that never counts
-toward the rule's limits (a tell to the made-up player is refused by the server). A dry run waits 15 minutes for it.
+toward the rule's limits (a tell to the made-up player is refused by the server). A dry run waits 15 minutes for it. It
+shows a rule's OTHERWISE steps too, but sends only its THEN steps.
 
 ### In a terminal
 
@@ -1615,8 +1647,11 @@ huragok event-rules unmark 3
   rule's conditions or steps; `--if none` takes them all away. An `any_of` is an `--if any_of`, then an `--if "or …"`
   for each; OTHERWISE's steps are `--then "otherwise: …"`. `--off` adds a rule switched off.
 - `marks` numbers the marks; `unmark <number>` lifts one (asked first).
-- `show` reads a rule back in words, then as the lines that make it, then its last runs. `show <rule> --json` writes it
-  as a file `add --file` and `edit --file` read.
+- `show` reads a rule back in words, then as the lines that make it (each in quotes that paste back into the shell:
+  single ones where a line holds a `"`, a `$` or the like), then its last runs. Given back to `edit`, those lines change
+  nothing. `show <rule> --json` writes it as a file `add --file` and `edit --file` read.
+- `--channel` points every post of the rule there, OTHERWISE's too. `--on-servers` takes servers' names, `all`, or
+  `nowhere` (no server: as `show` writes it of a rule with every server unticked, or its servers removed).
 - `try` names the server last; with only one whose console is connected, it may be left out. `--send` asks first
   (`--yes` says yes). `remove` asks too.
 - `huragok rules` is the **word rules**' (above); the event rules are `huragok event-rules`.
@@ -1627,7 +1662,10 @@ huragok event-rules unmark 3
 of the lines above). A rule's page reads it back with its last runs, and has **Turn on**/**Turn off**, **Up**, **Down**,
 **Change its lines** (a form, filled with what it has), where it runs, where its posts go (Discord's own channel list),
 **Try it on a server** (the dry run, shown only to you) with **Send it once**, and **Remove** (asked first). A post's
-channel is picked on the page; a form's `post:` line keeps it. OTHERWISE steps are `otherwise: …` lines in the THEN box. What faculty change is on the audit feed.
+channel is picked on the page, for every post of the rule, OTHERWISE's too; a form's `post:` line keeps it, and a post
+that goes to another channel (a rule made in the window or a terminal may post in two) is written with it
+(`post #logs: …`). OTHERWISE steps are `otherwise: …` lines in the THEN box. A page longer than Discord shows says where
+the rest is read. What faculty change is on the audit feed.
 
 ---
 
@@ -2581,8 +2619,8 @@ Commands:
       banned names: whoever uses one is kicked as they join, until they change it
   huragok messages add <text> --every <time> [--server <name>]
       an interval message, on every server or one, once a minute at most: added to the turns of its interval's timer rule ("Interval messages, every N minutes"), or a new one. Listed, changed and removed as event rules (event-rules)
-  huragok event-rules [show <rule> [--json] | templates | add --template <key> [--name <name>] [--channel <#channel>] [--off] | add --file <rule.json> [--off] | add <name> --when <line> [--if <line>]… --then <line>… [--on-servers <names|all>] [--limits <line>] [--off] | edit <rule> [--name <name>] [--when <line>] [--if <line>|none]… [--then <line>]… [--on-servers <names|all>] [--limits <line>] [--channel <#channel>] [--file <rule.json>] | on <rule> | off <rule> | move <rule> up|down | remove <rule> | try <rule> [<server>] [--send]]
-      Vergil's event rules: WHEN something happens on a server, ONLY IF every condition holds, THEN its steps (say, tell, post to Discord…). Made from a template (templates lists them; one that posts needs --channel), a file (show --json writes one) or lines (--when join, --if "players 2-16", --then "say: Hi {player}"), read back in words, turned on and off, moved and removed (asked first; --yes says yes). try: what each step would do on a server, nothing sent; --send then sends it once, as a test run that never counts toward its limits
+  huragok event-rules [show <rule> [--json] | templates | add --template <key> [--name <name>] [--channel <#channel>] [--off] | add --file <rule.json> [--off] | add <name> --when <line> [--if <line>]… --then <line>… [--on-servers <names|all>] [--limits <line>] [--off] | edit <rule> [--name <name>] [--when <line>] [--if <line>|none]… [--then <line>]… [--on-servers <names|all>] [--limits <line>] [--channel <#channel>] [--file <rule.json>] | on <rule> | off <rule> | move <rule> up|down | remove <rule> | try <rule> [<server>] [--send] | marks | unmark <number>]
+      Vergil's event rules: WHEN something happens on a server, ONLY IF every condition holds, THEN its steps (say, tell, post to Discord, show a panel whose buttons are labels only…). Made from a template (templates lists them; one that posts needs --channel), a file (show --json writes one) or lines (--when join, --if "players 2-16", --then "say: Hi {player}"), read back in words, turned on and off, moved and removed (asked first; --yes says yes). try: what each step would do on a server, nothing sent; --send then sends its THEN steps once, as a test run that never counts toward its limits. marks lists the rules' marks and counters; unmark <number> lifts a mark (asked first)
   huragok rank <player> <player|member|probationary|moderator|admin|faculty|host> [--yes]
       set a player's rank, on every server; giving faculty or the host (given and taken only here, on the host's own machine) asks an extra confirm, and taking a rank down asks first (--yes says yes)
   huragok note <player> [--text <text>] | note remove <number>

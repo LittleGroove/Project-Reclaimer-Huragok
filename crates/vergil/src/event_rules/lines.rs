@@ -5,13 +5,15 @@
 //!
 //! | Block | Lines |
 //! |---|---|
-//! | WHEN | `join`, `leave`, `first_kill`, `betrayal`, `game_start`, `game_end`, `ballot`, `back`, `full`, `empty`, `medal` (any) or `medal Double Kill, Killjoy`, `kills_reached 25`, `frame_rate_under 30`, `frame_rate_back 55`, `vote` (any) or `vote kick`, `down 120`, `players_up_to 8`, `players_under 3`, `every 30`, `at 0 20 * * 5`; `chat gg, good game` (`chat team: …`), `first_join`, `back_after 30` (days), `new_name`, `on_for 60` (minutes), `death`, `suicide`, `team_changed`, `rank_given` (any) or `rank_given member`, `rank_taken`, `linked`, `cheat`, `server_started`, `server_restarted`, `update_waiting`, `counter kills_today player daily 50`; `vote_ended` (any end) or `vote_ended passed kick` (`failed`, `cancelled`), `refused`, `team_score 50`, `poll_answered` (any outcome) or `poll_answered Slayer`, `vote_gate` (any) or `vote_gate kick` |
-//! | ONLY IF | `players 1-16` (`on Alpha`), `staff_on moderator any` (`here`, `others`), `staff_off …`, `player_rank member` (`member+`: or above), `kd 2.5 10`, `day sat sun`, `time 18:00-23:59`, `frame_rate_under 40`, `map guardian`, `mode slayer`, `server_is up Alpha`, `teams_uneven 2`; `not <any of these>`, `any_of` then a line `or <condition>` for each, `name_is John Halo` (`*halo*`), `name_has halo`, `player_id <ID>, <ID>`, `marked kick_voted player+target` (`here`), `first_time`, `visits 100-`, `known_for 30`, `linked`, `team red`, `alive`, `kills 10-`, `deaths -5`, `betrayals 3-`, `suicides 2-`, `muted`, `strikes 1-`, `counter kills_today player daily 10-`, `chance 25`, `date 12-24..12-26`, `phase lobby`, `team_size red 4-`, `target_rank member+`; `tag ABC`, `device <fingerprint>, …` (`device none`), `score red 40-`, `score_gap 10-`, `next_is guardian` |
-//! | THEN | `say: …` (`say every: …`, `say others: …`, `say on Alpha: …`), `say_in_turn: … \|\| …`, `tell_player: …`, `tell_staff moderator any: …`, `cancel_vote`, `shuffle`, `move_player blue`, `wait 10`, `post #staff: …` (`post: …` keeps the channel picked); `kick: …`, `kick_for 10m: …`, `mute voice 10m: …` (`text`, `all`; no time: as long as the server keeps it), `say_random: … \|\| …`, `note: …`, `balance`, `voice global off 10m` (`team`, `proximity`, `all`; `on`), `count kills_today player daily +1` (`-1`, `= 0`), `mark kick_voted player+target 1h` (no time: for good; `here`), `unmark regulars player`; `say #33aaff: …` (a colour, after where), `poll 60: Next one? \|\| Slayer \|\| Oddball`, `dm: …`; `allow_vote`, `deny_vote: …`, `start_vote endround` (`endgame`, `shuffle`, `balance`, `kick`, `playlist`), `pass_vote`, `next_map Guardian Slayer` (`Last Resort \|\| Capture the Flag`; `next_map clear`), `queue_add …`, `queue_clear`, `load Guardian Slayer`, `next`, `replay`, `end_round`, `end_game`, `forge gravity 50` (`noclip on`…), `server_name: …`, `max_ping 150` (`off`), `team_count 4`, `joins open` (`closed`), `weight map Guardian 10` (`gametype`, `game <map> <mode>`; `reset`), `save_state`, `save_forge [name]`, `restart_when_empty`, `restart_after_game` |
-//! | limits | `cooldown 30, per_hour 60, zone local`, and for a rule that changes a live setting `restart reset` (what it changed goes back at the server's next start or restart) or `restart keep` |
+//! | WHEN | `join`, `leave`, `first_kill`, `betrayal`, `game_start`, `game_end`, `ballot`, `back`, `full`, `empty`, `medal` (any) or `medal Double Kill, Killjoy`, `kills_reached 25`, `frame_rate_under 30`, `frame_rate_back 55`, `vote` (any) or `vote kick`, `down 120`, `players_up_to 8`, `players_under 3`, `every 30`, `at 0 20 * * 5`; `chat gg, good game` (`chat team: …`), `first_join`, `back_after 30` (days), `new_name`, `on_for 60` (minutes), `death`, `suicide`, `team_changed`, `rank_given` (any) or `rank_given member`, `rank_taken`, `linked`, `cheat`, `server_started`, `server_restarted`, `update_waiting`, `counter kills_today player daily 50`; `vote_ended` (any end) or `vote_ended passed kick` (`failed`, `cancelled`), `refused`, `team_score 50`, `poll_answered` (any outcome) or `poll_answered Slayer`, `vote_gate` (any) or `vote_gate kick`; `bot_join` (any bot) or `bot_join DJ1`, `bot_leave` or `bot_leave DJ1`, `panel_press` (any), `panel_press news` (one panel) or `panel_press news Yes` (one button, by its label) |
+//! | ONLY IF | `players 1-16` (`on Alpha`), `staff_on moderator any` (`here`, `others`), `staff_off …`, `player_rank member` (`member+`: or above), `kd 2.5 10`, `day sat sun`, `time 18:00-23:59`, `frame_rate_under 40`, `map guardian`, `mode slayer`, `server_is up Alpha`, `teams_uneven 2`; `not <any of these>`, `any_of` then a line `or <condition>` for each (`not any_of` too), `name_is John Halo` (`*halo*`), `name_has halo`, `player_id <ID>, <ID>`, `marked kick_voted player+target` (`here`), `first_time`, `visits 100-`, `known_for 30`, `linked`, `team red`, `alive`, `kills 10-`, `deaths -5`, `betrayals 3-`, `suicides 2-`, `muted`, `strikes 1-`, `counter kills_today player daily 10-`, `chance 25`, `date 12-24..12-26`, `phase lobby`, `team_size red 4-`, `target_rank member+`; `tag ABC`, `device <fingerprint>, …` (`device none`), `score red 40-`, `score_gap 10-`, `next_is guardian` |
+//! | THEN | `say: …` (`say every: …`, `say others: …`, `say on Alpha: …`), `say_in_turn: … \|\| …`, `tell_player: …`, `tell_staff moderator any: …`, `cancel_vote`, `shuffle`, `move_player blue`, `wait 10`, `post #staff: …` (`post: …` keeps the channel picked); `kick: …`, `kick_for 10m: …`, `mute voice 10m: …` (`text`, `all`; no time: as long as the server keeps it), `say_random: … \|\| …`, `note: …`, `balance`, `voice global off 10m` (`team`, `proximity`, `all`; `on`), `count kills_today player daily +1` (`-1`, `= 0`), `mark kick_voted player+target 1h` (no time: for good; `here`), `unmark regulars player`; `say #33aaff: …` (a colour, after where), `poll 60: Next one? \|\| Slayer \|\| Oddball`, `dm: …`; `allow_vote`, `deny_vote: …`, `start_vote endround` (`endgame`, `shuffle`, `balance`, `kick`, `playlist`), `pass_vote`, `next_map Guardian Slayer` (`Last Resort \|\| Capture the Flag`, a map with a space and no mode `Last Resort \|\|`; `next_map clear`), `queue_add …`, `queue_clear`, `load Guardian Slayer`, `next`, `replay`, `end_round`, `end_game`, `forge gravity 50` (`noclip on`…), `server_name: …`, `max_ping 150` (`off`), `team_count 4`, `joins open` (`closed`), `weight map Guardian 10` (`gametype`, `game <map> <mode>`; `reset`), `save_state`, `save_forge [name]`, `restart_when_empty`, `restart_after_game`; `panel news side #33aaff 30s progress 40: Title \|\| line one \|\| line two \|\| buttons: Yes, No` (after the id, in any order and each left out for the server's own: `top`/`side`/`center`, `#RRGGBB` or `color off`, how long or `stays`, `progress 0-100`, `{count:<name>}` or `off`; after the colon, the title, up to 4 lines, and the buttons, labels only), `panel_update news progress {count:votes}` (the parts given; lines and buttons after a colon: `panel_update news: line one \|\| buttons: Yes, No`), `panel_hide news` |
+//! | limits | `cooldown 30, per_hour 60, zone local` (`per_hour none`: no most), and for a rule that changes a live setting `restart reset` (what it changed goes back at the server's next start or restart) or `restart keep` |
 //! | OTHERWISE | any THEN line after `otherwise:` (`otherwise: mark kick_voted player+target 1h`), in the THEN lines |
 //!
-//! A server is named by its name (`server 9` for one Huragok has no name for); a channel by `#name` or its id.
+//! A server is named by its name (`server 9` for one Huragok has no name for); a channel by `#name` or its id. Where a
+//! rule runs is `every server`, its servers' names, or `nowhere` (no server: every one unticked, or its servers
+//! removed).
 
 use super::blocks::{CHANNELS, Condition, Day, Place, ServerState, Step, Trigger, Where};
 use super::parts::{Change, Counter, Silence, Span, Voice, Whom, seconds_of, seconds_word};
@@ -108,6 +110,9 @@ pub fn trigger_line(trigger: &Trigger) -> String {
         Trigger::PlayersUnder { players } => format!("players_under {players}"),
         Trigger::Every { minutes } => format!("every {minutes}"),
         Trigger::At { clock } => format!("at {clock}"),
+        // A word with a colon in it (`:)`) goes after `any:`, so no part of it is read as a channel or the colon after
+        // `chat`
+        Trigger::Chat { words, channel: None } if words.iter().any(|w| w.contains(':')) => format!("chat any: {}", words.join(", ")),
         Trigger::Chat { words, channel: None } => format!("chat {}", words.join(", ")),
         Trigger::Chat { words, channel: Some(channel) } => format!("chat {channel}: {}", words.join(", ")),
         Trigger::BackAfter { days } => format!("back_after {days}"),
@@ -122,15 +127,20 @@ pub fn trigger_line(trigger: &Trigger) -> String {
         Trigger::TeamScore { score } => format!("team_score {score}"),
         Trigger::PollAnswered { answer: Some(answer) } => format!("poll_answered {answer}"),
         Trigger::VoteGate { subject: Some(word) } => format!("vote_gate {word}"),
+        Trigger::BotJoin { name: Some(name) } => format!("bot_join {name}"),
+        Trigger::BotLeave { name: Some(name) } => format!("bot_leave {name}"),
+        Trigger::PanelPress { panel: Some(panel), button: None } => format!("panel_press {panel}"),
+        Trigger::PanelPress { panel: Some(panel), button: Some(button) } => format!("panel_press {panel} {button}"),
         other => other.kind().to_owned(),
     }
 }
 
 /// The triggers' kinds, as a line starts.
-pub const TRIGGERS: [&str; 41] = [
+pub const TRIGGERS: [&str; 44] = [
     "join", "leave", "medal", "first_kill", "kills_reached", "betrayal", "vote", "game_start", "game_end", "ballot", "frame_rate_under", "frame_rate_back", "down", "back", "full",
     "empty", "players_up_to", "players_under", "every", "at", "chat", "first_join", "back_after", "new_name", "on_for", "death", "suicide", "team_changed", "rank_given",
     "rank_taken", "linked", "cheat", "server_started", "server_restarted", "update_waiting", "counter", "vote_ended", "refused", "team_score", "poll_answered", "vote_gate",
+    "bot_join", "bot_leave", "panel_press",
 ];
 
 /// WHEN read from a line, checked.
@@ -207,6 +217,13 @@ pub fn trigger(line: &str) -> Result<Trigger, String> {
         "team_score" => Trigger::TeamScore { score: number("a team's score", rest)? },
         "poll_answered" => Trigger::PollAnswered { answer: (!rest.is_empty()).then(|| rest.to_owned()) },
         "vote_gate" => Trigger::VoteGate { subject: (!rest.is_empty()).then(|| rest.to_owned()) },
+        "bot_join" => Trigger::BotJoin { name: (!rest.is_empty()).then(|| rest.to_owned()) },
+        "bot_leave" => Trigger::BotLeave { name: (!rest.is_empty()).then(|| rest.to_owned()) },
+        // `panel_press news Yes please`: the panel's id, then the button's label (spaces and all)
+        "panel_press" => {
+            let (panel, button) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(p, b)| (p, b.trim()));
+            Trigger::PanelPress { panel: (!panel.is_empty()).then(|| panel.to_owned()), button: (!button.is_empty()).then(|| button.to_owned()) }
+        }
         "" => return Err("WHEN is empty: it's one of ".to_owned() + &TRIGGERS.join(", ")),
         other => return Err(format!("`{other}` isn't a WHEN Huragok has: it's one of {}", TRIGGERS.join(", "))),
     };
@@ -376,11 +393,11 @@ pub fn condition(line: &str, names: &Names<'_>) -> Result<Condition, String> {
         "name_has" => Condition::NameHas { words: rest.to_owned() },
         "player_id" => Condition::PlayerId { ids: rest.split([',', ' ']).filter(|id| !id.trim().is_empty()).map(|id| id.trim().to_owned()).collect() },
         "marked" => {
-            let (mark, whom, time) = mark_words(rest)?;
+            let (mark, whom, time, here) = mark_words(rest)?;
             if time.is_some() {
                 return Err("`marked` takes no time: marked <name> <whom> [here]".to_owned());
             }
-            Condition::Marked { mark, whom, here: rest.to_lowercase().split_whitespace().any(|w| w == "here") }
+            Condition::Marked { mark, whom, here }
         }
         "first_time" | "linked" | "alive" | "muted" if !rest.is_empty() => return Err(format!("`{kind}` takes nothing after it")),
         "first_time" => Condition::FirstTime,
@@ -504,8 +521,131 @@ pub fn step_line(step: &Step, names: &Names<'_>) -> String {
             format!("weight {of} {target} {}", weight.map_or_else(|| "reset".to_owned(), |w| w.to_string()))
         }
         Step::SaveForge { name: Some(name) } => format!("save_forge {name}"),
+        Step::Panel { id, title, lines, buttons, progress, slot, color, timeout } => {
+            let head = panel_head(id, slot.as_deref(), color.as_deref(), *timeout, progress.as_deref());
+            format!("panel {head}: {}", panel_body(Some(title), lines, buttons))
+        }
+        Step::PanelUpdate { id, lines, buttons, progress, slot, color, timeout } => {
+            let head = panel_head(id, slot.as_deref(), color.as_deref(), *timeout, progress.as_deref());
+            if lines.is_empty() && buttons.is_empty() { format!("panel_update {head}") } else { format!("panel_update {head}: {}", panel_body(None, lines, buttons)) }
+        }
+        Step::PanelHide { id } => format!("panel_hide {id}"),
         other => other.kind().to_owned(),
     }
+}
+
+/// What starts the buttons' part of a panel's line: `… || buttons: Yes, No`.
+pub const BUTTONS: &str = "buttons:";
+
+/// A panel's head as a line writes it: its id, then each part it gives (where, its colour, how long, its progress).
+fn panel_head(id: &str, slot: Option<&str>, color: Option<&str>, timeout: Option<u32>, progress: Option<&str>) -> String {
+    let mut head = id.to_owned();
+    if let Some(slot) = slot {
+        head.push_str(&format!(" {slot}"));
+    }
+    match color {
+        Some("off") => head.push_str(" color off"),
+        Some(color) => head.push_str(&format!(" {color}")),
+        None => {}
+    }
+    match timeout {
+        Some(0) => head.push_str(" stays"),
+        Some(seconds) => head.push_str(&format!(" {}", seconds_word(seconds))),
+        None => {}
+    }
+    if let Some(progress) = progress {
+        head.push_str(&format!(" progress {progress}"));
+    }
+    head
+}
+
+/// A panel's words as a line writes them after its colon: its title (a `panel`'s), its lines, then its buttons, `||`
+/// between each.
+fn panel_body(title: Option<&String>, lines: &[String], buttons: &[String]) -> String {
+    let mut parts: Vec<String> = title.into_iter().chain(lines).cloned().collect();
+    if !buttons.is_empty() {
+        parts.push(format!("{BUTTONS} {}", buttons.join(", ")));
+    }
+    parts.join(TURN_SEPARATOR)
+}
+
+/// A panel's parts as they come before its colon, read: (slot, colour, how long, progress). The id is read before.
+#[allow(clippy::type_complexity)] // a panel's four optional parts
+fn panel_head_parts(words: &[&str]) -> Result<(Option<String>, Option<String>, Option<u32>, Option<String>), String> {
+    let (mut slot, mut color, mut timeout, mut progress) = (None, None, None, None);
+    let mut at = 0;
+    while at < words.len() {
+        let word = words[at];
+        let lower = word.to_lowercase();
+        let next = || words.get(at + 1).copied().ok_or_else(|| format!("`{word}` is followed by its value: {word} <value>"));
+        match lower.as_str() {
+            "top" | "side" | "center" | "centre" => slot = Some(lower.clone()),
+            "color" | "colour" => {
+                color = Some(next()?.to_owned());
+                at += 1;
+            }
+            "progress" => {
+                progress = Some(next()?.to_owned());
+                at += 1;
+            }
+            "stays" | "0" => timeout = Some(0),
+            _ if word.starts_with('#') => color = Some(word.to_owned()),
+            _ => {
+                timeout = Some(seconds_of("how long a panel shows", word).map_err(|_| {
+                    format!("after a panel's id come top, side or center, a #RRGGBB colour (or color off), how long it shows (30s, 5m, or stays) and progress <0-100|{{count:<name>}}|off>, not `{word}`")
+                })?);
+            }
+        }
+        at += 1;
+    }
+    Ok((slot, color, timeout, progress))
+}
+
+/// A panel's words after its colon, read: its title (for a `panel`), its lines, and its buttons (`buttons: Yes, No`).
+fn panel_text(text: &str, titled: bool) -> Result<(String, Vec<String>, Vec<String>), String> {
+    let mut texts: Vec<String> = Vec::new();
+    let mut buttons: Option<Vec<String>> = None;
+    for part in text.split("||").map(str::trim) {
+        if part.get(..BUTTONS.len()).is_some_and(|head| head.eq_ignore_ascii_case(BUTTONS)) {
+            if buttons.is_some() {
+                return Err(format!("a panel names its buttons once: `{BUTTONS} Yes, No`"));
+            }
+            buttons = Some(part[BUTTONS.len()..].split(',').map(str::trim).filter(|b| !b.is_empty()).map(str::to_owned).collect());
+        } else {
+            texts.push(part.to_owned());
+        }
+    }
+    // An update with buttons alone has no lines: nothing before its `buttons:`
+    if texts.len() == 1 && texts[0].is_empty() && (!titled || buttons.is_some()) {
+        texts.clear();
+    }
+    let title = if titled {
+        if texts.is_empty() || texts[0].is_empty() {
+            return Err("a panel's title comes after its colon: panel news: Tonight's game || a line || buttons: Yes, No".to_owned());
+        }
+        texts.remove(0)
+    } else {
+        String::new()
+    };
+    Ok((title, texts, buttons.unwrap_or_default()))
+}
+
+/// Where a line's head ends and its text starts: its first colon, or for a panel's its first outside a placeholder's
+/// braces (`progress {count:votes}: …`).
+fn colon_of(kind: &str, rest: &str) -> Option<usize> {
+    if !matches!(kind, "panel" | "panel_update") {
+        return rest.find(':');
+    }
+    let mut depth = 0usize;
+    for (at, c) in rest.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 => return Some(at),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// What starts an OTHERWISE step's line among the THEN lines.
@@ -517,15 +657,16 @@ pub fn otherwise_line(step: &Step, names: &Names<'_>) -> String {
 }
 
 /// A mark's words: its name, whom, then a time or `here` in any order. The time, if one is given (`Some(None)`: none
-/// given but asked; `None`: not given).
-#[allow(clippy::type_complexity)] // a mark's three parts
-fn mark_words(text: &str) -> Result<(String, Whom, Option<Option<u32>>), String> {
+/// given but asked; `None`: not given), and whether `here` is, after whom (a mark may be named `here`).
+#[allow(clippy::type_complexity)] // a mark's four parts
+fn mark_words(text: &str) -> Result<(String, Whom, Option<Option<u32>>, bool), String> {
     let mut words = text.split_whitespace();
     let mark = words.next().ok_or_else(|| "a mark is named, then whom it's on: mark kick_voted player+target 1h".to_owned())?;
     let whom = Whom::parse(words.next().ok_or_else(|| format!("a mark is named, then whom it's on (player, target, killer, victim, or two joined by +): `{text}`"))?)?;
-    let mut time = None;
+    let (mut time, mut here) = (None, false);
     for word in words {
         if word.eq_ignore_ascii_case("here") {
+            here = true;
             continue;
         }
         if time.is_some() {
@@ -533,14 +674,15 @@ fn mark_words(text: &str) -> Result<(String, Whom, Option<Option<u32>>), String>
         }
         time = Some(Some(seconds_of("a mark's time", word)?));
     }
-    Ok((mark.to_owned(), whom, time))
+    Ok((mark.to_owned(), whom, time, here))
 }
 
 /// The steps' kinds, as a line starts.
-pub const STEPS: [&str; 43] = [
+pub const STEPS: [&str; 46] = [
     "say", "say_in_turn", "tell_player", "tell_staff", "cancel_vote", "shuffle", "move_player", "wait", "post", "kick", "kick_for", "mute", "say_random", "note", "balance",
     "voice", "count", "mark", "unmark", "poll", "dm", "allow_vote", "deny_vote", "start_vote", "pass_vote", "next_map", "queue_add", "queue_clear", "load", "next", "replay",
     "end_round", "end_game", "forge", "server_name", "max_ping", "team_count", "joins", "weight", "save_state", "save_forge", "restart_when_empty", "restart_after_game",
+    "panel", "panel_update", "panel_hide",
 ];
 
 /// The steps whose line is its fields alone, never a colon and a text after them (a map's name may hold a colon:
@@ -551,7 +693,7 @@ const WHOLE: [&str; 6] = ["next_map", "queue_add", "load", "weight", "forge", "s
 pub fn step(line: &str, names: &Names<'_>) -> Result<Step, String> {
     let (kind, rest) = split(line);
     // What comes before the line's text, and its text
-    let (head, text) = match rest.find(':') {
+    let (head, text) = match colon_of(&kind, rest) {
         Some(at) if !WHOLE.contains(&kind.as_str()) => (rest[..at].trim(), Some(rest[at + 1..].trim())),
         _ => (rest.trim(), None),
     };
@@ -637,6 +779,22 @@ pub fn step(line: &str, names: &Names<'_>) -> Result<Step, String> {
             Step::Weight { of, name, mode, weight }
         }
         "save_forge" => Step::SaveForge { name: (!head.is_empty()).then(|| head.to_owned()) },
+        "panel" | "panel_update" => {
+            let words: Vec<&str> = head.split_whitespace().collect();
+            let Some((id, parts)) = words.split_first() else {
+                return Err(format!("`{kind}` names its panel first: {kind} news …"));
+            };
+            let (slot, color, timeout, progress) = panel_head_parts(parts)?;
+            if kind == "panel" {
+                let text = text.ok_or_else(|| "a panel's title comes after a colon: panel news side 30s: Tonight's game || a line || buttons: Yes, No".to_owned())?;
+                let (title, lines, buttons) = panel_text(text, true)?;
+                Step::Panel { id: (*id).to_owned(), title, lines, buttons, progress, slot, color, timeout }
+            } else {
+                let (_, lines, buttons) = text.map(|t| panel_text(t, false)).transpose()?.unwrap_or_default();
+                Step::PanelUpdate { id: (*id).to_owned(), lines, buttons, progress, slot, color, timeout }
+            }
+        }
+        "panel_hide" => Step::PanelHide { id: head.to_owned() },
         "kick" => {
             if !head.is_empty() {
                 return Err(format!("a kick's time is kick_for's: kick_for {head}: <reason> (a kick keeps nobody out)"));
@@ -687,15 +845,15 @@ pub fn step(line: &str, names: &Names<'_>) -> Result<Step, String> {
             Step::Count { counter, change: Change::parse(rest)? }
         }
         "mark" => {
-            let (mark, whom, time) = mark_words(head)?;
-            Step::Mark { mark, whom, seconds: time.flatten(), here: head.to_lowercase().split_whitespace().any(|w| w == "here") }
+            let (mark, whom, time, here) = mark_words(head)?;
+            Step::Mark { mark, whom, seconds: time.flatten(), here }
         }
         "unmark" => {
-            let (mark, whom, time) = mark_words(head)?;
+            let (mark, whom, time, here) = mark_words(head)?;
             if time.is_some() {
                 return Err("`unmark` takes no time: unmark <name> <whom> [here]".to_owned());
             }
-            Step::Unmark { mark, whom, here: head.to_lowercase().split_whitespace().any(|w| w == "here") }
+            Step::Unmark { mark, whom, here }
         }
         "move_player" => Step::MovePlayer { team: head.to_owned() },
         "wait" => Step::Wait { seconds: number("a wait's seconds", head.trim_end_matches('s'))? },
@@ -721,7 +879,8 @@ pub fn step(line: &str, names: &Names<'_>) -> Result<Step, String> {
 /// restart switch (`restart reset` or `restart keep`).
 pub fn limits_line(rule: &EventRule) -> String {
     let restart = if rule.changes_live() || !rule.reset_at_restart { format!(", restart {}", if rule.reset_at_restart { "reset" } else { "keep" }) } else { String::new() };
-    format!("cooldown {}, per_hour {}, zone {}{restart}", rule.cooldown, rule.per_hour, rule.zone.as_deref().unwrap_or("local"))
+    let per_hour = if rule.per_hour == 0 { "none".to_owned() } else { rule.per_hour.to_string() };
+    format!("cooldown {}, per_hour {per_hour}, zone {}{restart}", rule.cooldown, rule.zone.as_deref().unwrap_or("local"))
 }
 
 /// The limits and zone read from a line (or lines) onto a rule: what isn't named stays.
@@ -730,6 +889,8 @@ pub fn limits(text: &str, rule: &mut EventRule) -> Result<(), String> {
         let (key, value) = split(part);
         match key.as_str() {
             "cooldown" => rule.cooldown = number("a cooldown", value.trim_end_matches('s'))?,
+            // None: no most (0)
+            "per_hour" if value.eq_ignore_ascii_case("none") => rule.per_hour = 0,
             "per_hour" => rule.per_hour = number("the most an hour", value)?,
             "zone" => rule.zone = (!value.eq_ignore_ascii_case("local") && !value.is_empty()).then(|| value.to_owned()),
             "restart" => {
@@ -745,10 +906,15 @@ pub fn limits(text: &str, rule: &mut EventRule) -> Result<(), String> {
     Ok(())
 }
 
-/// Where it runs as a line: `every server`, `Alpha, Bravo`.
+/// What a rule on no server runs on (every one unticked, or its servers removed), as a line writes it: an empty line is
+/// every server.
+pub const NOWHERE: &str = "nowhere";
+
+/// Where it runs as a line: `every server`, `Alpha, Bravo`, or `nowhere` (no server).
 pub fn servers_line(scope: &Scope, names: &Names<'_>) -> String {
     match scope {
         Scope::Every => "every server".to_owned(),
+        Scope::Some(list) if list.is_empty() => NOWHERE.to_owned(),
         Scope::Some(list) => list.iter().map(|id| server_name(*id, names)).collect::<Vec<_>>().join(", "),
     }
 }
@@ -759,11 +925,14 @@ pub fn servers(text: &str, names: &Names<'_>) -> Result<Scope, String> {
     if text.is_empty() || ["every server", "every", "all"].iter().any(|w| text.eq_ignore_ascii_case(w)) {
         return Ok(Scope::Every);
     }
+    if text.eq_ignore_ascii_case(NOWHERE) {
+        return Ok(Scope::Some(Vec::new()));
+    }
     text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| server(s, names)).collect::<Result<Vec<_>, _>>().map(Scope::Some)
 }
 
 /// Conditions, one a line (blank lines and `none` skipped): what's wrong names its line. An `any_of` line alone takes
-/// the `or` lines right after it as its alternatives.
+/// the `or` lines right after it as its alternatives, and so does a `not any_of` line (as [`condition_line`] writes one).
 pub fn conditions(text: &str, names: &Names<'_>) -> Result<Vec<Condition>, String> {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("none")).collect();
     let mut out = Vec::new();
@@ -775,7 +944,8 @@ pub fn conditions(text: &str, names: &Names<'_>) -> Result<Vec<Condition>, Strin
         if kind == "or" {
             return Err(format!("ONLY IF, line {first}: an `or` line follows an `any_of` line (or another `or`)"));
         }
-        if kind == "any_of" && rest.is_empty() {
+        let turned = kind == "not" && split(rest) == ("any_of".to_owned(), "");
+        if (kind == "any_of" && rest.is_empty()) || turned {
             let mut alternatives = Vec::new();
             at += 1;
             while at < lines.len() && split(lines[at]).0 == "or" {
@@ -783,7 +953,9 @@ pub fn conditions(text: &str, names: &Names<'_>) -> Result<Vec<Condition>, Strin
                 alternatives.push(condition(alternative, names).map_err(|why| format!("ONLY IF, line {}: {why}", at + 1))?);
                 at += 1;
             }
-            out.push(Condition::AnyOf { conditions: alternatives }.checked().map_err(|why| format!("ONLY IF, line {first}: {why}"))?);
+            let any = Condition::AnyOf { conditions: alternatives };
+            let any = if turned { Condition::Not { condition: Box::new(any) } } else { any };
+            out.push(any.checked().map_err(|why| format!("ONLY IF, line {first}: {why}"))?);
             continue;
         }
         out.push(condition(line, names).map_err(|why| format!("ONLY IF, line {first}: {why}"))?);
@@ -1132,6 +1304,67 @@ mod tests {
             assert!(step("quit", names).is_err() && step("reload", names).is_err(), "safety 9: never quit or reload");
             assert!(condition("device two words", names).is_err());
             assert!(trigger("vote_ended passed kick endgame").unwrap_err().contains("subject"));
+        });
+    }
+
+    #[test]
+    fn bots_and_panels_written_as_lines_read_back_the_same_and_a_button_never_runs_a_command() {
+        with(|names| {
+            for t in [
+                Trigger::BotJoin { name: None },
+                Trigger::BotJoin { name: Some("DJ1".into()) },
+                Trigger::BotLeave { name: Some("Two Words".into()) },
+                Trigger::PanelPress { panel: None, button: None },
+                Trigger::PanelPress { panel: Some("news".into()), button: None },
+                Trigger::PanelPress { panel: Some("news".into()), button: Some("Yes please".into()) },
+            ] {
+                assert_eq!(trigger(&trigger_line(&t)).unwrap(), t, "{}", trigger_line(&t));
+            }
+            assert_eq!(trigger("bot_join any").unwrap(), Trigger::BotJoin { name: None });
+            assert!(trigger("panel_press news! Yes").unwrap_err().contains("panel's id"));
+            assert_eq!(trigger("panel_press news Two words").unwrap(), Trigger::PanelPress { panel: Some("news".into()), button: Some("Two words".into()) }, "a label after the id, spaces and all");
+            assert!(trigger("panel_press news Yes=say hi").unwrap_err().contains("as a command"), "a press is named by a label, never a command");
+            let full = Step::Panel {
+                id: "news".into(),
+                title: "Tonight: {map}".into(),
+                lines: vec!["one".into(), "two: {players}".into()],
+                buttons: vec!["Yes".into(), "No: never".into()],
+                progress: Some("{count:votes}".into()),
+                slot: Some("side".into()),
+                color: Some("#33aaff".into()),
+                timeout: Some(30),
+            };
+            let line = step_line(&full, names);
+            assert_eq!(line, "panel news side #33aaff 30s progress {count:votes}: Tonight: {map} || one || two: {players} || buttons: Yes, No: never");
+            assert_eq!(step(&line, names).unwrap(), full);
+            let bare = Step::Panel { id: "n".into(), title: "T".into(), lines: vec![], buttons: vec![], progress: None, slot: None, color: Some("off".into()), timeout: Some(0) };
+            assert_eq!(step_line(&bare, names), "panel n color off stays: T");
+            assert_eq!(step(&step_line(&bare, names), names).unwrap(), bare);
+            let update = Step::PanelUpdate { id: "news".into(), lines: vec![], buttons: vec![], progress: Some("40".into()), slot: None, color: None, timeout: None };
+            assert_eq!(step_line(&update, names), "panel_update news progress 40");
+            assert_eq!(step(&step_line(&update, names), names).unwrap(), update);
+            let buttons = Step::PanelUpdate { id: "news".into(), lines: vec![], buttons: vec!["A".into(), "B".into()], progress: None, slot: None, color: None, timeout: None };
+            assert_eq!(step_line(&buttons, names), "panel_update news: buttons: A, B");
+            assert_eq!(step(&step_line(&buttons, names), names).unwrap(), buttons);
+            assert_eq!(step("panel_hide news", names).unwrap(), Step::PanelHide { id: "news".into() });
+            // In any order, any case
+            assert_eq!(step("panel news PROGRESS 40 5m Top: T || buttons: Yes", names).unwrap(), step("panel news top 5m progress 40: T || buttons: Yes", names).unwrap());
+            // What's refused as it's read
+            assert!(step("panel news: T || buttons: Yes=say hi", names).unwrap_err().contains("as a command"), "a label never carries a command");
+            assert!(step("panel news: T || buttons: =kick x", names).is_err());
+            assert!(step("panel news", names).unwrap_err().contains("title comes after a colon"));
+            assert!(step("panel news side:", names).unwrap_err().contains("title"));
+            assert!(step("panel news bottom: T", names).unwrap_err().contains("not `bottom`"));
+            assert!(step("panel news progress 101: T", names).unwrap_err().contains("0 to 100"));
+            assert!(step("panel news progress: T", names).is_err());
+            assert!(step("panel news: T || 1 || 2 || 3 || 4 || 5", names).unwrap_err().contains("4 lines at most"));
+            assert!(step("panel news: T || buttons: 1, 2, 3, 4, 5, 6, 7", names).unwrap_err().contains("6 buttons at most"));
+            assert!(step("panel news: T || buttons: Yes, yes", names).unwrap_err().contains("their own label"));
+            assert!(step("panel two words: T", names).unwrap_err().contains("not `words`"), "an id is one word: what follows it is a part");
+            // The server reads a title by its place: one that looks like a part is only words (seen on 0.10.15)
+            assert!(step("panel news: button:Yes=kick x", names).is_ok());
+            assert!(step("panel_update news", names).unwrap_err().contains("changes something"));
+            assert!(step("panel_hide two words", names).is_err());
         });
     }
 

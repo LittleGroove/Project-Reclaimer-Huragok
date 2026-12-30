@@ -39,12 +39,7 @@ impl Template {
         rule.name = self.name.to_owned();
         rule.servers = Scope::Every;
         rule.on = self.starts_on && !rule.starts_off();
-        for step in &mut rule.then {
-            if let Step::Post { channel: to, .. } = step {
-                *to = channel.unwrap_or_default().trim().to_owned();
-            }
-        }
-        rule
+        with_channel(rule, channel)
     }
 
     /// Whether it starts switched off (as picked, or it reads the teams' sizes): an editor offers to add it off
@@ -55,8 +50,23 @@ impl Template {
 
     /// Whether it posts to Discord (and so wants a channel).
     pub fn posts(&self) -> bool {
-        (self.build)().then.iter().any(|s| matches!(s, Step::Post { .. }))
+        posts_in(&(self.build)())
     }
+}
+
+/// Whether a rule posts to Discord, from THEN or OTHERWISE.
+pub fn posts_in(rule: &EventRule) -> bool {
+    rule.then.iter().chain(&rule.otherwise).any(|s| matches!(s, Step::Post { .. }))
+}
+
+/// The rule with every post, THEN's and OTHERWISE's, in `channel` (none: left for an editor to pick).
+pub fn with_channel(mut rule: EventRule, channel: Option<&str>) -> EventRule {
+    for step in rule.then.iter_mut().chain(rule.otherwise.iter_mut()) {
+        if let Step::Post { channel: to, .. } = step {
+            *to = channel.unwrap_or_default().trim().to_owned();
+        }
+    }
+    rule
 }
 
 /// The template by its key (any case).

@@ -4,8 +4,8 @@
 //! rank again), its answer drawn on the panel when it comes ([`Bot::rules_answered`]). Pages are read from the database
 //! between requests, as the other panels are; only a change, a dry run and a send go to Vergil.
 //!
-//! - **The list**: every rule (25 a page), on or off; a pick opens one. Templates (two picks: the 28 of them) and a
-//!   rule from scratch (a form of lines, `vergil::event_rules::lines`).
+//! - **The list**: every rule (25 a page), on or off; a pick opens one. Templates (two picks of 25 at most: every one of
+//!   them, a test says so) and a rule from scratch (a form of lines, `vergil::event_rules::lines`).
 //! - **A rule**: read back in words, its last runs; turn on or off, up, down, change its lines (a form), where it runs
 //!   (a pick of servers), where its posts go (Discord's own channel pick: any channel the bot can post in, as
 //!   decided), remove (asked first), and **try it** on a server: what each step would say or do, shown on the panel
@@ -27,8 +27,12 @@ const MARKS_PAGE: i64 = -1;
 
 /// How many rules a page lists (Discord's most in one pick).
 const RULES_A_PAGE: usize = 25;
-/// The longest a form's box of lines may be.
+/// The longest a form's box of lines may be (Discord's most for a box), the WHEN box's too: a chat trigger's 32 words
+/// or a medal trigger's every medal is longer than a short box (the editors' audit, 29 December 2026: Discord refused
+/// the form of such a rule).
 const LINES_MOST: usize = 4000;
+/// The most of an embed's description a page writes (Discord's is 4096).
+const DESCRIPTION_MOST: usize = 4000;
 
 /// Where an editor's answer from Vergil goes.
 #[derive(Clone, Debug)]
@@ -69,19 +73,56 @@ fn text_box(id: &str, label: &str, placeholder: &str, required: bool, long: bool
 fn rule_boxes(name: &str, when: &str, only_if: &str, then: &str, limits: &str) -> Vec<Value> {
     vec![
         text_box("name", "Name", "Welcome", true, false, er::words::NAME_MOST, name),
-        text_box("when", "WHEN (one line)", "join, every 30, full, medal Killjoy…", true, false, 200, when),
+        text_box("when", "WHEN (one line)", "join, every 30, full, medal Killjoy…", true, false, LINES_MOST, when),
         text_box("only_if", "ONLY IF (a line each, or none)", "players 1-16\nstaff_on moderator any", false, true, LINES_MOST, only_if),
         text_box("then", "THEN (a line each; otherwise: …)", "tell_player: Hi {player}\nsay: {player} joined\notherwise: …", true, true, LINES_MOST, then),
         text_box("limits", "Limits and clock", "cooldown 0, per_hour 120, zone local", false, false, 200, limits),
     ]
 }
 
-/// A post's channel as a form's line writes it: none (the channel is picked on the rule's page).
-fn step_for_form(step: &Step, names: &Names<'_>) -> String {
+/// A step as a form's line writes it: a post to the rule's own channel (`kept`, picked on its page) with none, `post:
+/// …`; one to another channel (a rule made in the window or the terminal may post in two) with its channel, so saving
+/// the form keeps it there (the editors' audit, 29 December 2026: it moved to the rule's own).
+fn step_for_form(step: &Step, names: &Names<'_>, kept: &str) -> String {
     match step {
-        Step::Post { text, .. } => format!("post: {text}"),
+        Step::Post { channel, text } if channel == kept => format!("post: {text}"),
         other => lines::step_line(other, names),
     }
+}
+
+/// The channel a rule's posts go to, THEN's or OTHERWISE's: its first post's (empty: not picked yet), or none for a
+/// rule that doesn't post.
+fn posts_to(rule: &EventRule) -> Option<String> {
+    rule.then.iter().chain(&rule.otherwise).find_map(|s| if let Step::Post { channel, .. } = s { Some(channel.clone()) } else { None })
+}
+
+/// A page's lines within Discord's description: those that fit, the one that doesn't cut short, then `rest` saying
+/// where the rest is read (never a page cut off with no word of it: the editors' audit, 29 December 2026).
+fn fitted(lines: &[String], rest: &str) -> String {
+    let whole = lines.join("\n");
+    if whole.chars().count() <= DESCRIPTION_MOST {
+        return whole;
+    }
+    let room = DESCRIPTION_MOST - rest.chars().count() - 1;
+    let mut out = String::new();
+    for line in lines {
+        let used = out.chars().count() + usize::from(!out.is_empty());
+        let left = room.saturating_sub(used);
+        if line.chars().count() > left {
+            if left > 1 {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(&cut(line, left));
+            }
+            break;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(line);
+    }
+    format!("{out}\n{rest}")
 }
 
 impl Bot {
@@ -150,7 +191,8 @@ impl Bot {
             last.push(button("More", &format!("huragok:s:rules:page:{}", page + 1), 2));
         }
         rows.push(row(last));
-        json!({"embeds": [{"title": "Event rules", "description": cut(&lines.join("\n"), 4000), "color": colour}], "components": rows})
+        let rest = "…cut here, as Discord shows 4000 characters at most: `huragok event-rules` lists them all.";
+        json!({"embeds": [{"title": "Event rules", "description": fitted(&lines, rest), "color": colour}], "components": rows})
     }
 
     /// One rule's page: read back, its last runs, what can be done with it. `tried`: a dry run to show, with Send it once.
@@ -167,7 +209,12 @@ impl Bot {
         if let Some(tried) = tried {
             lines.push(format!("**A dry run on {}**: nothing was sent. It would:", clean(&tried.server_name)));
             lines.extend(tried.said.iter().map(|l| format!("• {}", clean(l))));
-            lines.push("**Send it once** does exactly that, as a test run that never counts toward its limits.".to_owned());
+            // A dry run says OTHERWISE's steps too; Send it once sends THEN's alone
+            lines.push(if rule.otherwise.is_empty() {
+                "**Send it once** does exactly that, as a test run that never counts toward its limits.".to_owned()
+            } else {
+                "**Send it once** sends its THEN steps exactly so (never its OTHERWISE ones), as a test run that never counts toward its limits.".to_owned()
+            });
             lines.push(String::new());
         }
         lines.push(format!("**{}** · rule {}", if rule.on { "On" } else { "Off" }, rule.id));
@@ -203,8 +250,7 @@ impl Bot {
         }));
         let most = where_options.len();
         rows.push(row(vec![json!({"type": 3, "custom_id": format!("huragok:s:rule={id}:servers"), "placeholder": "Where it runs", "options": where_options, "min_values": 1, "max_values": most})]));
-        let posting = rule.then.iter().find_map(|s| if let Step::Post { channel, .. } = s { Some(channel.clone()) } else { None });
-        if let Some(channel) = posting {
+        if let Some(channel) = posts_to(rule) {
             let mut select = json!({"type": 8, "custom_id": format!("huragok:s:rule={id}:channel"), "placeholder": "Where its posts go: pick a channel", "channel_types": [0, 5], "min_values": 1, "max_values": 1});
             if !channel.is_empty() {
                 select["default_values"] = json!([{"id": channel, "type": "channel"}]);
@@ -216,7 +262,8 @@ impl Bot {
             last.push(button(&format!("Send it once on {}", tried.server_name), &format!("huragok:s:rule={id}:send:{}", tried.trial), 4));
         }
         rows.push(row(last));
-        json!({"embeds": [{"title": cut(&format!("Event rule: {}", rule.name), 240), "description": cut(&lines.join("\n"), 4000), "color": colour}], "components": rows})
+        let rest = format!("…cut here, as Discord shows 4000 characters at most: the whole rule is in Huragok's window, or `huragok event-rules show {id}`.");
+        json!({"embeds": [{"title": cut(&format!("Event rule: {}", rule.name), 240), "description": fitted(&lines, &rest), "color": colour}], "components": rows})
     }
 
     /// A template's page: what it does, read back; its channel picked when it posts; added as it is, or changed first.
@@ -261,7 +308,8 @@ impl Bot {
         }
         buttons.push(button("Event rules", "huragok:s:rules", 2));
         rows.push(row(buttons));
-        json!({"embeds": [{"title": cut(&format!("Template: {}", template.name), 240), "description": cut(&lines.join("\n"), 4000), "color": colour}], "components": rows})
+        let rest = format!("…cut here, as Discord shows 4000 characters at most: `huragok event-rules add --template {key}` adds it whole.");
+        json!({"embeds": [{"title": cut(&format!("Template: {}", template.name), 240), "description": fitted(&lines, &rest), "color": colour}], "components": rows})
     }
 
     /// Whether the bot can post in a channel picked: `None` when it can, else why not.
@@ -272,9 +320,10 @@ impl Bot {
         Some(format!("The bot can't post in <#{channel}>: give its role View Channel and Send Messages there, or pick another."))
     }
 
-    /// A request on its way to Vergil, as the member who pressed: the panel says so until the answer comes.
     /// The rules' marks (whom each is on and about, where, how long it has left) and counters, read from the view, with a
-    /// mark picked to lift (asked first). `lift`: the mark picked, by its place in the list.
+    /// mark picked to lift (asked first). `lift`: the mark picked, by its place in the list. As many as fit Discord's
+    /// description are listed, then how many more (the editors' audit, 29 December 2026: past about 28 long-named marks
+    /// the page was cut, the count of the rest with it).
     pub(crate) fn marks_page(&self, view: &RulesView, said: &str, lift: Option<usize>) -> Value {
         let mut lines = Vec::new();
         if !said.is_empty() {
@@ -283,33 +332,60 @@ impl Bot {
         let place = |server: i64| if server == 0 { "every server".to_owned() } else { view.servers.iter().find(|s| s.id == server).map_or_else(|| format!("server {server}"), |s| clean(&s.name)) };
         let left = |left: Option<i64>| left.map_or_else(|| "for good".to_owned(), |s| format!("{} left", vergil::describe_time(u64::try_from(s).unwrap_or(0).max(1))));
         let about = |m: &vergil::MarkShown| if m.about.is_empty() { String::new() } else { format!(" about **{}**", clean(&m.about_name)) };
+        let marks: Vec<String> =
+            view.marks.iter().enumerate().take(MARKS_LISTED).map(|(n, m)| format!("{}. `{}` on **{}**{}, {}, {}", n + 1, m.mark, clean(&m.player_name), about(m), place(m.server), left(m.left))).collect();
+        let counters: Vec<String> = view
+            .counters
+            .iter()
+            .take(MARKS_LISTED)
+            .map(|c| {
+                let whose = match (c.player_name.as_str(), c.server) {
+                    ("", 0) => "all".to_owned(),
+                    ("", server) => place(server),
+                    (player, _) => clean(player),
+                };
+                format!("`{}` ({whose}): {}", c.counter, c.value)
+            })
+            .collect();
+        let asked = lift.and_then(|n| view.marks.get(n)).map(|m| format!("Lift `{}` on **{}**{}?", m.mark, clean(&m.player_name), about(m)));
+        // The room left for the two lists: what else the page says, and a line each for how many more
+        let size = |text: &str| text.chars().count() + 1;
+        let fixed: usize = lines.iter().map(|l| size(l)).sum::<usize>() + asked.as_deref().map_or(0, size) + 2 * 120 + 2 * 40;
+        let room = DESCRIPTION_MOST.saturating_sub(fixed);
+        let fit = |items: &[String], room: usize| -> usize {
+            let mut used = 0;
+            items.iter().take_while(|item| {
+                used += size(item);
+                used <= room
+            }).count()
+        };
+        let counters_room = counters.iter().map(|c| size(c)).sum::<usize>().min(room / 2);
+        let counters_shown = fit(&counters, counters_room);
+        let marks_shown = fit(&marks, room - counters[..counters_shown].iter().map(|c| size(c)).sum::<usize>());
         if view.marks.is_empty() {
             lines.push("No marks: the rules' mark steps put them on, and each holds for its time or for good.".to_owned());
         } else {
             lines.push(format!("**Marks** ({}):", view.marks_kept));
-            for (n, m) in view.marks.iter().enumerate().take(MARKS_LISTED) {
-                lines.push(format!("{}. `{}` on **{}**{}, {}, {}", n + 1, m.mark, clean(&m.player_name), about(m), place(m.server), left(m.left)));
-            }
-            let more = view.marks_kept.saturating_sub(view.marks.len().min(MARKS_LISTED));
+            lines.extend(marks[..marks_shown].iter().cloned());
+            let more = view.marks_kept.saturating_sub(marks_shown);
             if more > 0 {
                 lines.push(format!("…and {more} more (`huragok event-rules marks` lists them all)."));
             }
         }
         if !view.counters.is_empty() {
             lines.push(format!("**Counters** ({}):", view.counters_kept));
-            for c in view.counters.iter().take(MARKS_LISTED) {
-                let whose = match (c.player_name.as_str(), c.server) {
-                    ("", 0) => "all".to_owned(),
-                    ("", server) => place(server),
-                    (player, _) => clean(player),
-                };
-                lines.push(format!("`{}` ({whose}): {}", c.counter, c.value));
+            lines.extend(counters[..counters_shown].iter().cloned());
+            let more = view.counters_kept.saturating_sub(counters_shown);
+            if more > 0 {
+                lines.push(format!("…and {more} more (`huragok event-rules marks` lists them all)."));
             }
+        }
+        if let Some(asked) = asked {
+            lines.push(asked);
         }
         let mut rows = Vec::new();
         match lift.and_then(|n| view.marks.get(n).map(|m| (n, m))) {
-            Some((n, m)) => {
-                lines.push(format!("Lift `{}` on **{}**{}?", m.mark, clean(&m.player_name), about(m)));
+            Some((n, _)) => {
                 rows.push(row(vec![button("Lift it", &format!("huragok:s:marks:lift:{n}"), 4), button("Keep it", "huragok:s:marks", 2)]));
             }
             None if !view.marks.is_empty() => {
@@ -325,9 +401,10 @@ impl Bot {
             None => {}
         }
         rows.push(row(vec![button("Back", "huragok:s:rules", 2)]));
-        json!({"embeds": [{"title": "The rules' marks and counters", "description": cut(&lines.join("\n"), 4000), "color": 0x5865F2}], "components": rows})
+        json!({"embeds": [{"title": "The rules' marks and counters", "description": cut(&lines.join("\n"), DESCRIPTION_MOST), "color": 0x5865F2}], "components": rows})
     }
 
+    /// A request on its way to Vergil, as the member who pressed: the panel says so until the answer comes.
     fn rules_ask(&mut self, cx: &Cx<'_>, i: &Interaction, edit: RuleEdit, after: Option<i64>, interim: Value) {
         self.next_ask += 1;
         let ask = self.next_ask;
@@ -451,11 +528,12 @@ impl Bot {
         let servers: Vec<(i64, String)> = self.servers.values().map(|s| (s.id, s.name.clone())).collect();
         let names = Names { servers: &servers, channels: &channels };
         let only_if: Vec<String> = rule.only_if.iter().map(|c| lines::condition_line(c, &names)).collect();
+        let kept = posts_to(rule).unwrap_or_default();
         let then: Vec<String> = rule
             .then
             .iter()
-            .map(|s| step_for_form(s, &names))
-            .chain(rule.otherwise.iter().map(|s| format!("{} {}", lines::OTHERWISE, step_for_form(s, &names))))
+            .map(|s| step_for_form(s, &names, &kept))
+            .chain(rule.otherwise.iter().map(|s| format!("{} {}", lines::OTHERWISE, step_for_form(s, &names, &kept))))
             .collect();
         rule_boxes(&rule.name, &lines::trigger_line(&rule.when), &only_if.join("\n"), &then.join("\n"), &lines::limits_line(rule))
     }
@@ -477,7 +555,11 @@ impl Bot {
             }
             ["edit"] => {
                 let boxes = self.boxes_of(&rule);
-                let long = boxes.iter().any(|b| b["component"]["value"].as_str().is_some_and(|v| v.chars().count() > LINES_MOST));
+                // Each box against its own most (Discord refuses a form whose box starts longer)
+                let long = boxes.iter().any(|b| {
+                    let most = b["component"]["max_length"].as_u64().unwrap_or(LINES_MOST as u64);
+                    b["component"]["value"].as_str().is_some_and(|v| v.chars().count() as u64 > most)
+                });
                 if long {
                     let body = self.rule_page(view, id, "It's too long to change here: change it in Huragok's window, or with huragok event-rules.", None);
                     self.update(cx, i, body);
@@ -522,12 +604,8 @@ impl Bot {
                     self.update(cx, i, body);
                     return;
                 }
-                let mut changed = rule.clone();
-                for step in &mut changed.then {
-                    if let Step::Post { channel, .. } = step {
-                        channel.clone_from(&picked);
-                    }
-                }
+                // THEN's posts and OTHERWISE's
+                let changed = templates::with_channel(rule.clone(), Some(&picked));
                 let interim = self.interim(view, Some(id), "Saving where its posts go…");
                 self.rules_ask(cx, i, RuleEdit::Save { rule: changed }, Some(id), interim);
             }
@@ -579,7 +657,7 @@ impl Bot {
             rule.only_if = lines::conditions(&i.field("only_if"), &names)?;
             let (mut then, mut otherwise) = lines::then_and_otherwise(&i.field("then"), &names)?;
             // A post written without its channel keeps the one this rule's posts go to
-            let kept = base.then.iter().chain(&base.otherwise).find_map(|s| if let Step::Post { channel, .. } = s { Some(channel.clone()) } else { None }).unwrap_or_default();
+            let kept = posts_to(&base).unwrap_or_default();
             for step in then.iter_mut().chain(otherwise.iter_mut()) {
                 if let Step::Post { channel, .. } = step
                     && channel.is_empty()
@@ -587,8 +665,10 @@ impl Bot {
                     channel.clone_from(&kept);
                 }
             }
-            if then.iter().chain(&otherwise).any(|s| matches!(s, Step::Post { channel, .. } if channel.is_empty())) {
-                return Err("THEN: a post needs its channel: write it as post #channel: …, a channel the bot can post in".to_owned());
+            for (part, steps) in [("THEN", &then), ("OTHERWISE", &otherwise)] {
+                if steps.iter().any(|s| matches!(s, Step::Post { channel, .. } if channel.is_empty())) {
+                    return Err(format!("{part}: a post needs its channel: write it as post #channel: …, a channel the bot can post in"));
+                }
             }
             rule.then = then;
             rule.otherwise = otherwise;

@@ -722,10 +722,10 @@ fn findings(gui: &mut Gui, ui: &mut Ui, findings: &[FindingLine], acts: &[ActRow
                 |r| format!("{} ({})", r.name, r.steps_text),
             );
             ui.horizontal(|ui| {
-                // Read by its label (a screen reader, and the tests)
-                let label = ui.label(RichText::new(format!("{}:", act.said)).strong());
+                // Read by its label (a screen reader, and the tests), the shared drop-down's way
                 let mut picked: Option<Option<i64>> = None;
-                let shown = egui::ComboBox::new(&key, "").selected_text(current).show_ui(ui, |ui| {
+                let width = ui.spacing().combo_width;
+                crate::editors::combo(ui, &key, RichText::new(format!("{}:", act.said)).strong(), current, width, |ui| {
                     if ui.selectable_label(act.rule.is_none(), "Report only").clicked() {
                         picked = Some(None);
                     }
@@ -735,7 +735,6 @@ fn findings(gui: &mut Gui, ui: &mut Ui, findings: &[FindingLine], acts: &[ActRow
                         }
                     }
                 });
-                shown.response.labelled_by(label.id);
                 if let Some(rule) = picked.filter(|rule| *rule != act.rule) {
                     gui.lift_said.remove(&key);
                     gui.ask(Request::Setting { key: act.key.clone(), value: rule.map(|id| id.to_string()) }, Asked::Lift(key.clone()));

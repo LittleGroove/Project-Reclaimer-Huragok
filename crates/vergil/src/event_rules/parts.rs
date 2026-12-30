@@ -172,10 +172,11 @@ impl Span {
         Ok(self)
     }
 
-    /// As a line writes it: `10-`, `-5`, `3-8`, `4`.
+    /// As a line writes it: `10-`, `-5`, `3-8`, `4`; one number below 0 as a range of it alone (`-5--5`), as `-5` is 5 or
+    /// fewer (the editors' audit, 29 December 2026: it was read back so).
     pub fn word(self) -> String {
         match (self.least, self.most) {
-            (Some(l), Some(m)) if l == m => l.to_string(),
+            (Some(l), Some(m)) if l == m && l >= 0 => l.to_string(),
             (Some(l), Some(m)) => format!("{l}-{m}"),
             (Some(l), None) => format!("{l}-"),
             (None, Some(m)) => format!("-{m}"),
@@ -274,7 +275,7 @@ impl CounterOf {
         match self {
             CounterOf::Each(someone) => format!("{}'s", someone.said()),
             CounterOf::Server => "this server's".to_owned(),
-            CounterOf::All => "the one".to_owned(),
+            CounterOf::All => "one for everything".to_owned(),
         }
     }
 }

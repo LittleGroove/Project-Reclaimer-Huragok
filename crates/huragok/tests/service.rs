@@ -598,6 +598,102 @@ fn the_commands_edit_what_the_window_edits_through_the_running_service() {
     install.ok(&["stop"]);
 }
 
+/// A line `event-rules show` printed for `edit`, as the shell hands it back (its quotes taken off).
+fn shown_value(quoted: &str) -> String {
+    if let Some(inner) = quoted.strip_prefix('"').and_then(|q| q.strip_suffix('"')) {
+        return inner.to_owned();
+    }
+    let inner = quoted.strip_prefix('\'').and_then(|q| q.strip_suffix('\'')).unwrap_or_else(|| panic!("not quoted: {quoted}"));
+    if cfg!(windows) { inner.replace("''", "'") } else { inner.replace("'\\''", "'") }
+}
+
+/// The editors' audit (stage 9, 29 December 2026), `huragok event-rules`: a rule at its most from its lines (8
+/// conditions with an `any_of` and a `not any_of`, 8 steps, 8 OTHERWISE steps, the longest text, a name with spaces,
+/// quotes and a `$`), shown as it was saved: its lines given back to `edit` change nothing. A wrong line names its line
+/// and why and exits 1, as an unknown server, a rule that isn't there and a mark that isn't do.
+#[test]
+fn the_event_rules_terminal_takes_a_rule_at_its_most_and_shows_it_as_it_was_saved() {
+    let install = Install::new("rules-audit");
+    let name = r#"The "biggest" rule: it's $5 & 100% long"#;
+    let long = format!("Ünïcödé, {{player}}: {}", "x".repeat(215));
+    let mut args: Vec<String> = ["event-rules", "add", name, "--when", "vote kick"].iter().map(|w| (*w).to_owned()).collect();
+    let conditions = [
+        "any_of",
+        "or first_time",
+        "or not linked",
+        "not any_of",
+        "or muted",
+        r#"or name_is O"Brien"#,
+        r#"name_is John "Halo" O'Brien"#,
+        "marked here player+target",
+        "counter kills_today player -5--5",
+        "visits 1-",
+        "target_rank member+",
+        "player_rank player+",
+    ];
+    for line in conditions {
+        args.extend(["--if".to_owned(), line.to_owned()]);
+    }
+    let steps = [
+        format!("say_in_turn: {long} || {long}"),
+        "say_random: a, b || c: d".to_owned(),
+        "tell_player: You can't call a kick vote on {target} yet ({left} left).".to_owned(),
+        "next_map Last Resort ||".to_owned(),
+        "mark here player+target 1h".to_owned(),
+        "count kills_today player -1".to_owned(),
+        "wait 300".to_owned(),
+        "cancel_vote".to_owned(),
+    ];
+    for line in steps {
+        args.extend(["--then".to_owned(), line]);
+    }
+    for n in 1..=8 {
+        args.extend(["--then".to_owned(), format!("otherwise: say: {n}: {long}")]);
+    }
+    args.extend(["--limits".to_owned(), "cooldown 0, per_hour none, zone UTC".to_owned()]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let made = install.ok(&args);
+    assert!(made.contains("is made (rule 1), off"), "{made}");
+    let shown = install.ok(&["event-rules", "show", name]);
+    assert!(shown.contains("AND THEN set the next game to Last Resort (in the mode played now)"), "{shown}");
+    assert!(shown.contains("the player is anyone, with a rank or without"), "{shown}");
+    // Its lines, given back to edit as the shell would hand them on: nothing to change
+    let mut again: Vec<String> = vec!["event-rules".into(), "edit".into(), "1".into()];
+    for line in shown.lines().skip_while(|l| !l.starts_with("As lines")).skip(1).take_while(|l| l.starts_with("  --")) {
+        let (flag, quoted) = line.trim_start().split_once(' ').unwrap();
+        again.extend([flag.to_owned(), shown_value(quoted)]);
+    }
+    assert_eq!(again.iter().filter(|w| *w == "--if").count(), conditions.len(), "{shown}");
+    assert_eq!(again.iter().filter(|w| *w == "--then").count(), 16, "{shown}");
+    let again: Vec<&str> = again.iter().map(String::as_str).collect();
+    let unchanged = install.run(&again);
+    assert_eq!(unchanged.status.code(), Some(2), "{}{}", String::from_utf8_lossy(&unchanged.stdout), String::from_utf8_lossy(&unchanged.stderr));
+    assert!(String::from_utf8_lossy(&unchanged.stdout).contains("Nothing to change"), "what show printed is what was saved: {unchanged:?}");
+    // What's wrong names its line and why, and exits 1
+    for (args, said) in [
+        (&["event-rules", "add", "Bad", "--when", "join", "--then", "say: fine", "--then", "otherwise: say hi"][..], "Not saved: OTHERWISE, line 2: `say` says something: write it after a colon"),
+        (&["event-rules", "add", "Bad", "--when", "join", "--if", "players 2-x", "--then", "balance"][..], "Not saved: ONLY IF, line 1: at most is a whole number, not `x`"),
+        (&["event-rules", "add", "Bad", "--when", "every 0", "--then", "balance"][..], "Not saved: --when: minutes goes from 1 to 10080, not 0"),
+        (&["event-rules", "edit", "1", "--on-servers", "Zulu"][..], "Not saved: --on-servers: there's no server called `Zulu`"),
+        (&["event-rules", "show", "No such rule"][..], "There's no event rule No such rule"),
+        (&["event-rules", "unmark", "1"][..], "There's no mark 1"),
+        (&["event-rules", "unmark", "0"][..], "There's no mark 0"),
+        (&["event-rules", "unmark", "x"][..], "There's no mark x"),
+    ] {
+        let output = install.run(args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(said), "{args:?}: {stderr}");
+    }
+    let nine: Vec<&str> = ["event-rules", "edit", "1"].into_iter().chain((0..9).flat_map(|_| ["--then", "balance"])).collect();
+    let refused = install.run(&nine);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("1 to 8 steps"), "{refused:?}");
+    assert!(install.ok(&["event-rules", "marks"]).contains("No marks"));
+    assert_eq!(install.count("SELECT count(*) FROM event_rules"), 1, "nothing wrong was kept");
+    install.ok(&["stop"]);
+}
+
 #[test]
 fn the_commands_say_what_they_need() {
     let install = Install::new("usage");

@@ -6,8 +6,8 @@
 //! Seen on Project Reclaimer 0.10.12, 2 December 2026, and 0.10.15, 23 December 2026 (`design/surface-guards.md`): a
 //! server of its own, a headless player joining it, and every command below sent and answered; on 0.10.15, combat
 //! bots playing too, whose kills are the `kill` events seen. Kinds the `RCON.md`s name but no real server here could
-//! show (a player's chat or private command, a poll, a bot) are known by their kind only: their fields aren't checked
-//! until they're seen.
+//! show (a player's chat or private command, a panel's press) are known by their kind only: their fields aren't checked
+//! until they're seen. A poll and a `reclaimer-bot`'s coming and going were seen on 0.10.15 (29 December 2026).
 
 use serde_json::{Map, Value};
 use surfaces::{Fields, Reader, Unexpected, Version};
@@ -81,6 +81,10 @@ pub fn event_fields(kind: &str, data: &Map<String, Value>) -> Option<&'static [&
         "vote_gate" => &["call", "caller", "kind", "target"],
         // A poll opened, cancelled or decided (0.10.15, research R5): `winner` and `command` once decided
         "poll" => &["answers", "by", "command", "id", "question", "state", "winner"],
+        // A `reclaimer-bot` came or went (0.10.15, 29 December 2026, a real bot: `design/event-rules-bots-panels.md` Q3):
+        // `reason` only when the server removed it (`kick`, `ban`, or the words about its role)
+        "bot_join" => &["id", "name"],
+        "bot_leave" => &["id", "name", "reason"],
         "phase" => &["map", "mode", "phase"],
         "server_phase" => &["phase", "since"],
         "saved" | "save_failed" => &["by", "by_id", "kind", "result"],

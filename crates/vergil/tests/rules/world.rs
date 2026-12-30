@@ -82,6 +82,21 @@ pub struct Console {
     /// The calls waiting at its vote gate, and those answered: (call, `allow`/`deny`, reason).
     pub gate_waiting: Vec<u64>,
     pub gate_answers: Vec<(u64, String, String)>,
+    // ---- bots and panels, as `design/event-rules-bots-panels.md` saw 0.10.15 answer (29 December 2026)
+    /// A vote or a poll on screen: a poll asked now waits its turn ("The poll opens after the vote or poll on screen.").
+    pub poll_on_screen: bool,
+    /// The panels showing: (id, title, lines, buttons as sent, `button:` and all after it).
+    pub panels: Vec<Panel>,
+}
+
+/// A panel as the fake console shows it: its id, title, lines and buttons (each as sent after `button:`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Panel {
+    pub id: String,
+    pub title: String,
+    pub lines: Vec<String>,
+    pub buttons: Vec<String>,
+    pub progress: Option<String>,
 }
 
 impl Console {
@@ -1046,10 +1061,100 @@ fn run_line(console: &mut Console, line: &Line, now: i64) -> (Answer, Vec<(Strin
             if answers.len() < 2 || answers.len() > 6 {
                 return (Answer::Reply { ok: false, text: "A poll has 2 to 6 answers.".to_owned(), data: Value::Null }, events);
             }
+            if console.poll_on_screen {
+                return (ok("The poll opens after the vote or poll on screen."), events);
+            }
             events.push(("poll".to_owned(), json!({"answers": answers, "by": line.by.clone().unwrap_or_default(), "id": 1, "question": question, "state": "opened"})));
             ok(&format!("Poll opened: {question}"))
         }
+        // The console's side of panels, as 0.10.15 answered (`design/event-rules-bots-panels.md` Q5; the words found in
+        // the program): show, update and hide send no event
+        "panel" => panel_line(console, args),
         _ => ok("sent"),
     };
     (answer, events)
+}
+
+/// `panel show|update|hide`, as 0.10.15 answers it (seen 29 December 2026): an id of 16 characters at most, told apart by
+/// case; a title of 1 to 40 (blank refused); 4 panels at most, 4 lines of 1 to 80 characters, 6 buttons of 24 (a button
+/// may carry `=<command>`: the server takes it; a rule never sends one). A panel shown again with its id replaces it
+/// whole; an update's lines or buttons replace all of them.
+fn panel_line(console: &mut Console, args: &[String]) -> Answer {
+    let refuse = |text: &str| Answer::Reply { ok: false, text: text.to_owned(), data: Value::Null };
+    let ok = |text: &str| Answer::Reply { ok: true, text: text.to_owned(), data: Value::Null };
+    let id = args.get(1).cloned().unwrap_or_default();
+    if id.chars().count() > 16 {
+        return refuse("A panel's id is one word of 16 characters at most.");
+    }
+    let at = console.panels.iter().position(|p| p.id == id);
+    /// A panel's lines, buttons and progress, as sent.
+    type Parts = (Vec<String>, Vec<String>, Option<String>);
+    let parts_from = |from: usize| -> Result<Parts, String> {
+        let (mut lines, mut buttons, mut progress) = (Vec::new(), Vec::new(), None);
+        for part in args.iter().skip(from) {
+            if let Some(line) = part.strip_prefix("line:") {
+                lines.push(line.to_owned());
+            } else if let Some(button) = part.strip_prefix("button:") {
+                buttons.push(button.to_owned());
+            } else if let Some(p) = part.strip_prefix("progress:") {
+                progress = Some(p.to_owned());
+            } else if !["slot:", "color:", "timeout:", "title:"].iter().any(|w| part.starts_with(w)) {
+                return Err(format!("'{part}': write parts as line:, button:, progress:, slot:, color:, timeout:, title:"));
+            }
+        }
+        if lines.len() > 4 || lines.iter().any(|l| l.trim().is_empty() || l.chars().count() > 80) {
+            return Err("Up to 4 lines of 80 characters.".to_owned());
+        }
+        if buttons.len() > 6 || buttons.iter().any(|b| b.split('=').next().is_none_or(|l| l.is_empty() || l.chars().count() > 24)) {
+            return Err("Up to 6 buttons of 24 characters.".to_owned());
+        }
+        Ok((lines, buttons, progress))
+    };
+    match args.first().map(String::as_str) {
+        Some("show") => {
+            let (lines, buttons, progress) = match parts_from(3) {
+                Ok(parts) => parts,
+                Err(why) => return refuse(&why),
+            };
+            let title = args.get(2).cloned().unwrap_or_default();
+            if title.trim().is_empty() || title.chars().count() > 40 {
+                return refuse("A panel's title is one line of 40 characters at most.");
+            }
+            if at.is_none() && console.panels.len() >= 4 {
+                return refuse("4 panels show already: hide one first.");
+            }
+            let panel = Panel { id: id.clone(), title, lines, buttons, progress };
+            match at {
+                Some(at) => console.panels[at] = panel,
+                None => console.panels.push(panel),
+            }
+            ok(&format!("Panel {id} shows."))
+        }
+        Some("update") => {
+            let Some(at) = at else { return refuse(&format!("No panel {id} shows.")) };
+            let (lines, buttons, progress) = match parts_from(2) {
+                Ok(parts) => parts,
+                Err(why) => return refuse(&why),
+            };
+            let panel = &mut console.panels[at];
+            if !lines.is_empty() {
+                panel.lines = lines;
+            }
+            if !buttons.is_empty() {
+                panel.buttons = buttons;
+            }
+            if progress.is_some() {
+                panel.progress = progress;
+            }
+            ok(&format!("Panel {id} changed."))
+        }
+        Some("hide") => match at {
+            Some(at) => {
+                console.panels.remove(at);
+                ok(&format!("Panel {id} hidden."))
+            }
+            None => refuse(&format!("No panel {id} shows.")),
+        },
+        _ => refuse("Usage: panel show|update|hide|list …"),
+    }
 }

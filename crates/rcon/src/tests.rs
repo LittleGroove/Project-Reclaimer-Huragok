@@ -1040,6 +1040,10 @@ fn what_the_rules_research_saw_on_0_10_15_is_known() {
         json!({"caller": "the server", "event": "vote", "state": "passed", "subject": "end the game", "time": 1798534222, "type": "event"}),
         json!({"caller": "Recomp (A71)", "event": "vote", "state": "failed", "subject": "kick Recomp (FAF)", "time": 1798534250, "type": "event"}),
         json!({"event": "refused", "id": ID, "ip": "127.0.0.1", "reason": "The host is getting every player's next map ready.", "time": 1798536300, "type": "event"}),
+        // A bot's coming and going (`design/event-rules-bots-panels.md` Q3): no reason when it quit or went quiet
+        json!({"event": "bot_join", "id": ID, "name": "DJ1", "time": 1798540000, "type": "event"}),
+        json!({"event": "bot_leave", "id": ID, "name": "DJ1", "reason": "kick", "time": 1798540010, "type": "event"}),
+        json!({"event": "bot_leave", "id": ID, "name": "DJ1", "time": 1798540020, "type": "event"}),
     ] {
         let (name, data) = event_of(raw.clone());
         assert_eq!(known::check_event(&name, &data), vec![], "{raw}");

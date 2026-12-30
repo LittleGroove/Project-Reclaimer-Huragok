@@ -58,6 +58,16 @@ pub fn made_up(rule: &EventRule, server: i64) -> (Firing, Option<u32>) {
         Trigger::Refused => firing.reason = Some("an example of why the server turns someone away".to_owned()),
         Trigger::TeamScore { .. } => firing.team = Some("Red".to_owned()),
         Trigger::PollAnswered { answer } => firing.answer = Some(answer.clone().unwrap_or_else(|| "Example Answer".to_owned())),
+        // A bot is made up as a player is: nobody who plays
+        Trigger::BotJoin { name } => firing.bot = Some(Who::new(EXAMPLE_ID, name.as_deref().unwrap_or("Example Bot"))),
+        Trigger::BotLeave { name } => {
+            firing.bot = Some(Who::new(EXAMPLE_ID, name.as_deref().unwrap_or("Example Bot")));
+            firing.reason = Some(super::play::bot_left(None));
+        }
+        Trigger::PanelPress { panel, button } => {
+            firing.panel = Some(panel.clone().unwrap_or_else(|| "example".to_owned()));
+            firing.button = Some(button.clone().unwrap_or_else(|| "Example Button".to_owned()));
+        }
         _ => {}
     }
     if matches!(rule.when, Trigger::Death | Trigger::Suicide) {
@@ -264,6 +274,22 @@ pub enum Planned {
         /// Once this game ends (else once nobody is on).
         after_game: bool,
     },
+    /// A panel shown, changed or hidden on a server (the console's `panel show|update|hide`): what Huragok keeps of it is
+    /// its buttons' labels, for a press that names a button by its place.
+    Panel {
+        /// The server.
+        server: i64,
+        /// The step's kind (`panel`, `panel_update`, `panel_hide`: the version guard's).
+        kind: &'static str,
+        /// The panel's id.
+        id: String,
+        /// The labels it shows now (none: a hide, or an update that leaves them).
+        buttons: Option<Vec<String>>,
+        /// The command: its word, then its arguments.
+        command: Vec<String>,
+        /// In a few words.
+        said: String,
+    },
     /// A Discord direct message to a player's linked account, through the bot.
     Dm {
         /// Whom.
@@ -313,7 +339,7 @@ impl Planned {
             Planned::Mark { key, seconds } => format!("mark {}{}", mark_words(key), seconds.map(|s| format!(" for {}", seconds_word(s))).unwrap_or_else(|| " for good".to_owned())),
             Planned::Unmark { key } => format!("unmark {}", mark_words(key)),
             Planned::Coloured { server, color, .. } => format!("say on {} in {color}", world.name(*server)),
-            Planned::Console { server, said, .. } | Planned::Live { server, said, .. } => format!("{said} on {}", world.name(*server)),
+            Planned::Console { server, said, .. } | Planned::Live { server, said, .. } | Planned::Panel { server, said, .. } => format!("{said} on {}", world.name(*server)),
             Planned::Gate { server, call, allow: true, .. } => format!("allow call {call} on {}", world.name(*server)),
             Planned::Gate { server, call, allow: false, .. } => format!("deny call {call} on {}", world.name(*server)),
             Planned::StartVote { server, vote, player } => match player {
@@ -335,6 +361,7 @@ impl Planned {
             Planned::Coloured { text, .. } | Planned::Dm { text, .. } => format!("{}: “{text}”", self.words(world)),
             Planned::Gate { reason, allow: false, .. } => format!("{}: “{reason}”", self.words(world)),
             Planned::Console { commands, .. } => format!("{} (the console's {})", self.words(world), commands.iter().map(|c| c.join(" ")).collect::<Vec<_>>().join(", then ")),
+            Planned::Panel { command, .. } => format!("{} (the console's {})", self.words(world), command.join(" ")),
             Planned::Live { command, reset, .. } => {
                 let restart = if *reset { "put back at its next restart" } else { "kept through a restart" };
                 format!("{} (the console's {}; {restart})", self.words(world), command.join(" "))
@@ -551,6 +578,18 @@ pub fn values(rule: &EventRule, firing: &Firing, world: &World<'_>) -> HashMap<&
             v.insert("deaths", tally.deaths.to_string());
             v.insert("kd", format!("{:.2}", f64::from(tally.kills) / f64::from(tally.deaths.max(1))));
         }
+    }
+    if let Some(bot) = &firing.bot {
+        v.insert("bot", shown(bot));
+        if !bot.id.is_empty() {
+            v.insert("bot_id", bot.id.clone());
+        }
+    }
+    if let Some(panel) = &firing.panel {
+        v.insert("panel", panel.clone());
+    }
+    if let Some(button) = &firing.button {
+        v.insert("button", button.clone());
     }
     if let Some(until) = world.left.get() {
         v.insert("left", until.map_or_else(|| "for good".to_owned(), |t| crate::time::describe_time(u64::try_from(t - world.wall).unwrap_or(0).max(1))));
@@ -769,6 +808,33 @@ fn plan_steps(rule: &EventRule, steps: &[Step], first: usize, firing: &Firing, w
             },
             Step::StartVote { vote } => out.push(Planned::StartVote { server: here, vote: vote.clone(), player: None }),
             Step::RestartWhenEmpty | Step::RestartAfterGame => out.push(Planned::Restart { server: here, after_game: matches!(step, Step::RestartAfterGame) }),
+            Step::Panel { id, title, lines, buttons, progress, slot, color, timeout } => {
+                let labels = labels_now(buttons, &filled);
+                let title = text_now(&filled(title), super::play::PANEL_TITLE_MOST);
+                if title.is_empty() {
+                    // The server refuses an empty or blank title
+                    out.push(Planned::Nothing(format!("show the panel {id} on {}: no title to show (its placeholders filled in nothing)", world.name(here))));
+                    continue;
+                }
+                let mut command = vec!["panel".to_owned(), "show".to_owned(), id.clone(), title];
+                command.extend(panel_parts(lines, &labels, progress.as_deref(), slot.as_deref(), color.as_deref(), *timeout, &filled));
+                out.push(Planned::Panel { server: here, kind: step.kind(), id: id.clone(), buttons: Some(labels), command, said: format!("show the panel {id}") });
+            }
+            Step::PanelUpdate { id, lines, buttons, progress, slot, color, timeout } => {
+                let labels = labels_now(buttons, &filled);
+                let parts = panel_parts(lines, &labels, progress.as_deref(), slot.as_deref(), color.as_deref(), *timeout, &filled);
+                if parts.is_empty() {
+                    out.push(Planned::Nothing(format!("change the panel {id} on {}: nothing to change (its placeholders filled in nothing)", world.name(here))));
+                    continue;
+                }
+                let command = ["panel".to_owned(), "update".to_owned(), id.clone()].into_iter().chain(parts).collect();
+                let buttons = (!labels.is_empty()).then_some(labels);
+                out.push(Planned::Panel { server: here, kind: step.kind(), id: id.clone(), buttons, command, said: format!("change the panel {id}") });
+            }
+            Step::PanelHide { id } => {
+                let command = vec!["panel".to_owned(), "hide".to_owned(), id.clone()];
+                out.push(Planned::Panel { server: here, kind: step.kind(), id: id.clone(), buttons: None, command, said: format!("hide the panel {id}") });
+            }
             Step::ServerName { .. } | Step::MaxPing { .. } | Step::TeamCount { .. } | Step::Joins { .. } | Step::Weight { .. } => {
                 let (setting, command, said) = live_of(step, &filled);
                 out.push(Planned::Live { server: here, kind: step.kind(), setting, command, reset: rule.reset_at_restart, said });
@@ -779,7 +845,58 @@ fn plan_steps(rule: &EventRule, steps: &[Step], first: usize, firing: &Firing, w
             }
         }
     }
-    out
+    // A line its placeholders filled in to nothing (a vote's target on a join) is never sent as an empty line (the
+    // window's audit, V3: such a `say` went as a job of no lines, and its run read "refused ()")
+    out.into_iter()
+        .map(|planned| match &planned {
+            Planned::Say { server, text } | Planned::Coloured { server, text, .. } if text.trim().is_empty() => {
+                Planned::Nothing(format!("say on {}: nothing to say (its placeholders filled in nothing)", world.name(*server)))
+            }
+            Planned::Tell { server, player, text } if text.trim().is_empty() => {
+                Planned::Nothing(format!("tell {} on {}: nothing to tell (its placeholders filled in nothing)", shown(player), world.name(*server)))
+            }
+            Planned::Live { server, kind: "server_name", command, .. } if command.get(1).is_none_or(|name| name.trim().is_empty()) => {
+                Planned::Nothing(format!("rename {}: no name to give it (its placeholders filled in nothing)", world.name(*server)))
+            }
+            _ => planned,
+        })
+        .collect()
+}
+
+/// A panel's title or line as it goes, filled: trimmed and cut to `most` characters (the server refuses a longer one,
+/// and the whole panel with it). Empty when its placeholders filled in nothing. A title goes as an argument of its own,
+/// read by its place, so one that starts `button:` is only words (seen on 0.10.15, 29 December 2026).
+fn text_now(filled: &str, most: usize) -> String {
+    filled.trim().chars().take(most).collect::<String>().trim_end().to_owned()
+}
+
+/// A panel's buttons' labels as they go, filled: a `=` a placeholder brought in made a `-` (a label never carries a
+/// command), cut to [`super::play::PANEL_LABEL_MOST`]; one filled in to nothing is left out (the server refuses an empty
+/// label, and the whole panel with it).
+fn labels_now(buttons: &[String], filled: &dyn Fn(&str) -> String) -> Vec<String> {
+    buttons.iter().map(|b| text_now(&filled(b).replace('=', "-"), super::play::PANEL_LABEL_MOST)).filter(|l| !l.is_empty()).collect()
+}
+
+/// A panel's progress as it goes: `off`, or the number it fills to, clamped to 0-100 (a counter with no value: 0).
+fn progress_now(progress: &str, filled: &dyn Fn(&str) -> String) -> String {
+    if progress == "off" {
+        return progress.to_owned();
+    }
+    filled(progress).trim().parse::<i64>().map_or(0, |n| n.clamp(0, 100)).to_string()
+}
+
+/// A panel's parts as the console's arguments (`line:…`, `button:…`, `progress:…`, `slot:…`, `color:…`, `timeout:…`),
+/// in that order, each filled. A line filled in to nothing is left out: the server refuses an empty `line:`, and the
+/// whole panel with it (seen on 0.10.15, 29 December 2026).
+#[allow(clippy::too_many_arguments)] // a panel's parts
+fn panel_parts(lines: &[String], labels: &[String], progress: Option<&str>, slot: Option<&str>, color: Option<&str>, timeout: Option<u32>, filled: &dyn Fn(&str) -> String) -> Vec<String> {
+    let mut parts: Vec<String> = lines.iter().map(|l| text_now(&filled(l), super::play::PANEL_LINE_MOST)).filter(|l| !l.is_empty()).map(|l| format!("line:{l}")).collect();
+    parts.extend(labels.iter().map(|l| format!("button:{l}")));
+    parts.extend(progress.map(|p| format!("progress:{}", progress_now(p, filled))));
+    parts.extend(slot.map(|s| format!("slot:{s}")));
+    parts.extend(color.map(|c| format!("color:{c}")));
+    parts.extend(timeout.map(|t| format!("timeout:{}", super::play::panel_timeout(t))));
+    parts
 }
 
 /// A game's words as a command's arguments: its map, then its mode if it has one.
